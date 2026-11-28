@@ -20,6 +20,8 @@ before changing it.
 | [0012](0012-declarative-app-shell.md) | A declarative app shell |
 | [0013](0013-media-session-without-playback.md) | The media module is a system media session and does not play audio |
 | [0014](0014-high-refresh-rate-is-opt-in.md) | High refresh rate is opt-in |
+| [0015](0015-keep-the-name.md) | Keep the name `qt-native-extras` |
+| [0016](0016-system-scroll-edge-effect.md) | The scroll edge effect is the system's where it works over Qt content, drawn by Qt elsewhere (proposed) |
 
 ## Adding a record
 

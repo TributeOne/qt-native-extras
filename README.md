@@ -1,18 +1,57 @@
 # qt-native-extras
 
-Add-on modules for Qt Quick (C++/QML) that make an app feel at home on a phone: iOS-style
-scroll physics, page transitions with a back swipe that follows the finger, an app shell
-with the system's own tab bar, navigation bar and search on iOS 26, and a media session
-that connects the app's own player to the system's media controls. Each module is a static library with a QML module; an app links only the ones
-it wants.
+Add-on modules for Qt Quick that make an app feel at home on a phone, starting with iOS:
 
-**Status: early, step 2 of 4.** The modules were extracted from a working experiment. The
-scroll physics and page transitions are checked numerically against a reference. The app
-shell is new in its general form: its Qt Quick backend runs on macOS and iOS, its native
-iOS backend builds but still has to pass its hand test on a device
-(`tests/manual/shell.md`). The media session has an automated test of its
-platform-independent part; its iOS backend builds and awaits its hand test
-(`tests/manual/media.md`). The APIs are not stable and nothing is packaged.
+- **Real system bars over Qt content.** On iOS 26 the tab bar, navigation bar and search
+  field are UIKit's own, made of Liquid Glass, while Qt Quick renders everything beneath
+  them. Content that scrolls under the bars gets a scroll edge effect: the system's own
+  on iOS 27, one drawn by Qt Quick on iOS 26, where the system's does not work over Qt
+  content. That effect on iOS 26 is the only thing that is imitated.
+- **Scroll physics and page transitions that feel native.** The iOS bounce, fling and
+  back swipe, ported from Flutter and checked against it numerically.
+- **A media session.** What the app's own player plays shows up on the lock screen and in
+  Control Center, and their buttons come back to the app.
+
+Each module is a static library with a QML module (C++/QML, BSD 3-Clause). An app links
+only the ones it wants and describes its shell once in QML:
+
+```qml
+AppShell {
+    ShellTab {
+        title: qsTr("Home")
+        icon.name: "house"
+        PageNavigator { initialPage: homePage }
+    }
+    ShellTab {
+        title: qsTr("Search")
+        role: ShellTab.Search
+        onSearchTextChanged: results.filter(searchText)
+    }
+}
+```
+
+On iOS 26 this gives the native bars; everywhere else, and on request, plain Qt Quick
+Controls with the same interface.
+
+<!-- screenshots -->
+
+## Status
+
+Early. The APIs are not stable and nothing is packaged.
+
+| Part | State |
+|---|---|
+| Scroll physics, page transitions | Compared with a reference of the Flutter classes in automated tests; used on an iPhone at 120 Hz |
+| App shell, native backend | iOS 26 or later; passed its hand test (`tests/manual/shell.md`) on iPhones with iOS 26.7 and iOS 27.2. The scroll edge effect is the system's on iOS 27 and drawn by Qt Quick on iOS 26 |
+| App shell, Qt Quick backend | Runs on macOS and iOS |
+| Media session | iOS backend, passed its hand test on an iPhone with iOS 27.2 (`tests/manual/media.md`); automated test of the platform-independent part. No other backends yet |
+| Android, Linux, Windows backends | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
+
+The modules grow with what real apps need ([decision 0005](docs/decisions/0005-scope-driven-by-real-apps.md)).
+Why things are the way they are is recorded in [docs/decisions](docs/decisions/README.md).
+The approach was first proven in an experiment,
+[qt-native-ios-shell](https://github.com/TributeOne/qt-native-ios-shell), which also holds
+the measurements.
 
 This project is not affiliated with or endorsed by The Qt Company or Google. Qt is a
 trademark of The Qt Company; Flutter is a trademark of Google LLC.
@@ -24,7 +63,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames) and `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks). See [docs/core.md](docs/core.md) |
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute` |
-| `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
+| `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
 | `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backend: iOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
 
 Dependencies: Core ← Physics ← Navigation ← Shell. Media stands alone. Linking a module
