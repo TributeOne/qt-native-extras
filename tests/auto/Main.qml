@@ -2,41 +2,41 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import NativeExtras.Core
 import NativeExtras.Media
 import NativeExtras.Navigation
 import NativeExtras.Physics
+import NativeExtras.Shell
 import NativeExtrasTestHost
 
-// Host app of the automated tests: two tabs, each a PageNavigator with a long list page
-// whose rows open a detail page. tools/compare_physics.py and tools/compare_route.py start
-// it with a test switch; without one it can be used by hand.
+// Host app of the automated tests: an AppShell with two tabs, each a PageNavigator with a
+// long list page whose rows open a detail page, and a search tab.
+// tools/compare_physics.py and tools/compare_route.py start it with a test switch; without
+// one it can be used by hand.
 //
 // Switches: --physics-test=<scenario|all|live-fling> [--physics-out=<file or directory>]
 //           [--physics-dpr=<x>]  --route-test=<scenario|all> [--route-out=<file or directory>]
 //           --frame-log (frame episodes on the console)  --back-swipe (opens an item and
 //           swipes back in real time)  --media (logs SystemMedia.available)
+//           --shell=native|qtquick (the shell's backend; default: native where available)
+//           --tab=<index> --open=<item> --accessory (start in that tab, with that item's
+//           page open, with the accessory bar: for screenshots of a device, which cannot
+//           be tapped from a script)
 Window {
     id: win
 
     readonly property list<string> args: Qt.application.arguments
     readonly property int itemCount: 400
-    // the list's margins: the bars below cover them (and give the physics tests the content
-    // extent their reference numbers were recorded with)
-    readonly property real topInset: 88
-    readonly property real bottomInset: 146
+    // a test runs: the list's margins are fixed (the content extent the physics tests'
+    // reference numbers were recorded with); else they are what the shell's bars cover
+    readonly property bool testing: argValue("physics-test") !== "" || argValue("route-test") !== ""
+    readonly property real topInset: testing ? 88 : shell.topInset
+    readonly property real bottomInset: testing ? 146 : shell.bottomInset
 
     property int currentTab: 0
     readonly property list<PageNavigator> stacks: [stack0, stack1]
     readonly property PageNavigator stack: stacks[currentTab]
-
-    // Bar model: what an app with a navigation bar outside the navigator (e.g. a native
-    // one) would forward to it. A push is reported in openItem, a pop in goBack and when
-    // the navigator's back swipe decided to pop (gesturePopped). The route test checks that
-    // each page change is reported exactly once (tests/auto/routetest.cpp).
-    property int barPushes: 0
-    property int barPops: 0
-    property list<int> barDepths: [0, 0]
 
     function argValue(name: string): string {
         const prefix = "--" + name + "=";
@@ -47,35 +47,22 @@ Window {
         return "";
     }
 
-    function changeBarDepth(tab: int, delta: int) {
-        const depths = [barDepths[0], barDepths[1]];
-        depths[tab] = Math.max(0, depths[tab] + delta);
-        barDepths = depths;
-    }
-
-    function resetBars() {
-        barDepths = [0, 0];
-    }
-
     // immediate: without the transition, like an initial page. Untyped parameters: the
     // route test calls this with QVariant arguments.
     function openItem(index, immediate) {
         stack.push(detailPage, { item: index }, immediate === true);
-        barPushes++;
-        changeBarDepth(currentTab, 1);
     }
 
-    // The back button. It belongs to the page in Flutter's terms, and a page ignores
-    // touches while a back swipe runs.
+    // a page of controls, without a scroller
+    function openControls(immediate) {
+        stack.push(controlsPage, {}, immediate === true);
+    }
+
+    // A back button inside the page, in Flutter's terms: a page ignores touches while a
+    // back swipe runs. (The shell's own back button waits for the swipe's end instead.)
     function goBack() {
-        if (stack.userGestureInProgress || !stack.pop())
-            return;
-        reportPop(currentTab);
-    }
-
-    function reportPop(tab: int) {
-        barPops++;
-        changeBarDepth(tab, -1);
+        if (!stack.userGestureInProgress)
+            stack.pop();
     }
 
     // the route test uses the reference's 430 lp (iPhone 15 Pro Max)
@@ -83,12 +70,19 @@ Window {
     height: 860
     visible: true
     color: "#0b0b0f"
-    title: "NativeExtras test host"
+    // not on iOS: Qt's VoiceOver bridge reads a window title as an element over everything
+    title: Qt.platform.os === "ios" ? "" : "NativeExtras test host"
+    // the content extends under the status bar and the home indicator
+    flags: Qt.platform.os === "ios" ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
 
     Component.onCompleted: {
         FrameLog.window = win;
         if (args.includes("--media"))
             console.log("SystemMedia.available:", SystemMedia.available);
+        if (argValue("tab") !== "")
+            currentTab = parseInt(argValue("tab"));
+        if (argValue("open") !== "")
+            openItem(parseInt(argValue("open")), true);
     }
 
     // scroll physics test on the current page's scroller (physicstest.cpp), then quit
@@ -173,31 +167,6 @@ Window {
         bottomMargin: win.bottomInset
     }
 
-    component BarButton: Rectangle {
-        id: button
-
-        property alias text: label.text
-        property bool highlighted: false
-
-        signal clicked
-
-        width: label.implicitWidth + 28
-        height: 36
-        radius: 18
-        color: highlighted ? "#40ffffff" : "#20ffffff"
-
-        Text {
-            id: label
-
-            anchors.centerIn: parent
-            color: "white"
-            font.pixelSize: 15
-        }
-        TapHandler {
-            onTapped: button.clicked()
-        }
-    }
-
     // The list page: row taps come from the scroller, which takes every touch.
     Component {
         id: listPage
@@ -231,6 +200,14 @@ Window {
 
             property int item: 0
 
+            NavigationBar.title: "Item " + (item + 1)
+            NavigationBar.trailingActions: [
+                ShellAction {
+                    text: "Back"
+                    icon.name: "arrow.uturn.backward"
+                    onTriggered: win.goBack()
+                }
+            ]
             model: 24
             header: Item {
                 width: detail.width
@@ -271,86 +248,90 @@ Window {
         }
     }
 
-    // one page stack per tab
-    PageNavigator {
-        id: stack0
+    // A page of plain controls: no scroller, so the back swipe is the navigator's own edge
+    // strip. The button lies inside the strip (the route test taps and drags it at y = 400).
+    Component {
+        id: controlsPage
 
-        property int tab: 0
+        Item {
+            id: controls
+
+            property int clicks: 0
+
+            NavigationBar.title: "Controls"
+
+            Button {
+                x: 4
+                y: 380
+                width: 160
+                height: 40
+                text: "Clicked " + controls.clicks
+                onClicked: controls.clicks++
+            }
+        }
+    }
+
+    AppShell {
+        id: shell
 
         anchors.fill: parent
-        visible: win.currentTab === tab
-        pageColor: win.color
-        initialPage: listPage
-        onGesturePopped: win.reportPop(tab)
-    }
-    PageNavigator {
-        id: stack1
-
-        property int tab: 1
-
-        anchors.fill: parent
-        visible: win.currentTab === tab
-        pageColor: win.color
-        initialPage: listPage
-        onGesturePopped: win.reportPop(tab)
-    }
-
-    // top bar: back button, title and the frame rate of the last frame episode
-    Rectangle {
-        width: win.width
-        height: win.topInset
-        color: "#c0101016"
-
-        BarButton {
-            x: 12
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            visible: win.stack.depth > 1
-            text: "Back"
-            onClicked: win.goBack()
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 16
-            text: win.stack.depth > 1 ? "Detail" : "Tab " + (win.currentTab + 1)
-            color: "white"
-            font.pixelSize: 17
-            font.bold: true
-        }
-        Text {
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 16
-            text: FrameLog.fps + " fps"
-            color: "#a0a0aa"
-            font.pixelSize: 14
-        }
-    }
-
-    // bottom bar: the tabs
-    Rectangle {
-        y: win.height - height
-        width: win.width
-        height: win.bottomInset
-        color: "#c0101016"
-
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 16
-            spacing: 12
-
-            Repeater {
-                model: 2
-
-                BarButton {
-                    required property int index
-
-                    text: "Tab " + (index + 1)
-                    highlighted: win.currentTab === index
-                    onClicked: win.currentTab = index
+        backend: win.argValue("shell") === "qtquick" ? AppShell.QtQuick
+                 : win.argValue("shell") === "native" ? AppShell.Native : AppShell.Automatic
+        currentIndex: win.currentTab
+        onCurrentIndexChanged: win.currentTab = currentIndex
+        accessory: ShellAccessory {
+            visible: win.args.includes("--accessory")
+            title: "Test host"
+            // the frame rate of the last frame episode
+            subtitle: FrameLog.fps + " fps"
+            actions: [
+                ShellAction {
+                    text: "Open item"
+                    icon.name: "plus"
+                    onTriggered: win.openItem(0, false)
                 }
+            ]
+        }
+
+        // one page stack per tab
+        ShellTab {
+            title: "Tab 1"
+            icon.name: "1.circle"
+
+            PageNavigator {
+                id: stack0
+
+                property int tab: 0
+
+                pageColor: win.color
+                initialPage: listPage
+            }
+        }
+        ShellTab {
+            title: "Tab 2"
+            icon.name: "2.circle"
+
+            PageNavigator {
+                id: stack1
+
+                property int tab: 1
+
+                pageColor: win.color
+                initialPage: listPage
+            }
+        }
+        ShellTab {
+            id: searchTab
+
+            title: "Search"
+            role: ShellTab.Search
+
+            Text {
+                x: 24
+                y: shell.topInset + 24
+                text: "Search text: \"" + searchTab.searchText + "\""
+                color: "white"
+                font.pixelSize: 17
             }
         }
     }

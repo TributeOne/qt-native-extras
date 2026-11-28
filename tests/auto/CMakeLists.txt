@@ -7,15 +7,24 @@ qt_add_qml_module(NativeExtrasTestHost
     URI NativeExtrasTestHost
     QML_FILES Main.qml
     SOURCES testdriver.h testdriver.cpp physicstest.h physicstest.cpp routetest.h routetest.cpp
+        testshellbackend.h
     IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH}"
 )
 
+# routetest.cpp reports touches like a platform plugin does (QWindowSystemInterface), as
+# Qt's own tests do; that interface is private API of Qt Gui
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.10)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+endif()
+
 target_link_libraries(NativeExtrasTestHost PRIVATE
     Qt6::Quick
+    Qt6::GuiPrivate
     NativeExtras::Core
     NativeExtras::Physics
     NativeExtras::Navigation
     NativeExtras::Media
+    NativeExtras::Shell
 )
 
 # Pass your own on the command line: -DNATIVEEXTRAS_TEST_BUNDLE_ID=com.yourdomain.testhost
@@ -29,9 +38,7 @@ set_target_properties(NativeExtrasTestHost PROPERTIES
 )
 
 if(IOS)
-    # Apple Development team ID (10 characters), the OU field of your signing certificate.
-    # Leave empty to pick the team in Xcode (Signing & Capabilities) instead.
-    set(NATIVEEXTRAS_DEVELOPMENT_TEAM "" CACHE STRING "Apple Development team ID for code signing")
+    # NATIVEEXTRAS_DEVELOPMENT_TEAM: see the top-level CMakeLists.txt
     if(NATIVEEXTRAS_DEVELOPMENT_TEAM)
         set_target_properties(NativeExtrasTestHost PROPERTIES
             XCODE_ATTRIBUTE_DEVELOPMENT_TEAM ${NATIVEEXTRAS_DEVELOPMENT_TEAM})

@@ -1,14 +1,16 @@
 # qt-native-extras
 
 Add-on modules for Qt Quick (C++/QML) that make an app feel at home on a phone: iOS-style
-scroll physics, page transitions with a back swipe that follows the finger, and the
-system's media controls. Each module is a static library with a QML module; an app links
-only the ones it wants.
+scroll physics, page transitions with a back swipe that follows the finger, an app shell
+with the system's own tab bar, navigation bar and search on iOS 26, and the system's media
+controls. Each module is a static library with a QML module; an app links only the ones
+it wants.
 
-**Status: early, step 1 of 4.** The modules were extracted from a working experiment and
-are checked numerically against a reference, but the APIs are not stable, nothing is
-packaged, and only macOS (tests) and an iOS device build have been verified. Native iOS
-bars and a gallery app are planned for later steps.
+**Status: early, step 2 of 4.** The modules were extracted from a working experiment. The
+scroll physics and page transitions are checked numerically against a reference. The app
+shell is new in its general form: its Qt Quick backend runs on macOS and iOS, its native
+iOS backend builds but still has to pass its hand test on a device
+(`tests/manual/shell.md`). The APIs are not stable and nothing is packaged.
 
 This project is not affiliated with or endorsed by The Qt Company or Google. Qt is a
 trademark of The Qt Company; Flutter is a trademark of Google LLC.
@@ -20,10 +22,11 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here) and `FrameLog` (QML singleton: frame rate and frame phases per run of frames) |
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute` |
+| `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
 | `NativeExtras.Media` | `NativeExtras::Media` | `SystemMedia` (QML singleton): lock screen, Control Center, remote commands and audio session on iOS; a stub elsewhere. Still shaped by the demo it came from (it plays bundled test tones) |
 
-Dependencies: Core ← Physics ← Navigation. Media stands alone. Linking a module brings the
-ones it depends on.
+Dependencies: Core ← Physics ← Navigation ← Shell. Media stands alone. Linking a module
+brings the ones it depends on. Shell's Qt Quick backend uses Qt Quick Controls.
 
 The scroll and transition code follows Flutter 3.41.7 (see `docs/flutter-reference.md` and
 `THIRD_PARTY_NOTICES.md`). The tests compare it with a Python port of the Flutter
@@ -54,7 +57,8 @@ Window {
         ListView {
             id: list
 
-            // PageNavigator looks for a property with this name (back swipe, touch rules)
+            // PageNavigator looks for a property with this name: the scroller takes every
+            // touch over the page, so the back swipe competes with scrolling in it
             readonly property BouncingScroller scroller: BouncingScroller {
                 target: list
                 tapEnabled: true
@@ -91,6 +95,15 @@ Things to know:
   physics need every event.
 - `BouncingScroller` takes every touch over its target: rows get `tapped(x, y)`; controls
   inside the list get no touches. One finger at a time.
+- Every page of a `PageNavigator` except the first can be swiped back from the left edge
+  (`edgeWidth`), whatever it contains. A control inside the strip still gets taps; a
+  horizontal drag that starts there becomes the back swipe once it passes the touch slop.
+- With `AppShell`, the pages fill the whole window and the bars lie over them: give lists
+  `topMargin: AppShell.topInset` and `bottomMargin: AppShell.bottomInset`, and on iOS set
+  the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint` (Qt 6.9 or later). See
+  `examples/gallery/Main.qml`.
+- 120 Hz on ProMotion iPhones needs `CADisableMinimumFrameDurationOnPhone` in the app's
+  `Info.plist`; the matching request on Qt's display link comes with `NativeExtras.Core`.
 - iOS: use CMake's Xcode generator. The iOS backends are Objective-C++ and Swift; a
   project that adds this one with `add_subdirectory()` should call
   `enable_language(OBJCXX Swift)` in its top-level `CMakeLists.txt`.
@@ -118,38 +131,69 @@ Both compare scripts start the test host
 switch and exit with 0 when every scenario is within its limit. The test code lives in
 `tests/auto` and is not part of the libraries.
 
+The gallery shows every module on a page of its own, inside an `AppShell`:
+
+```sh
+open build-macos/examples/gallery/NativeExtrasGallery.app
+```
+
+On macOS it uses the Qt Quick backend of the shell.
+
 ### iOS (device build)
 
 ```sh
 ~/Qt/6.11.3/ios/bin/qt-cmake -S . -B build-ios -G Xcode \
   -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DQT_HOST_PATH=$HOME/Qt/6.11.3/macos
-xcodebuild -project build-ios/NativeExtras.xcodeproj -scheme NativeExtrasTestHost \
+xcodebuild -project build-ios/NativeExtras.xcodeproj -scheme NativeExtrasGallery \
   -configuration Release -sdk iphoneos -destination generic/platform=iOS \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-To install on a device, drop `CODE_SIGNING_ALLOWED=NO` and pass your own
+The scheme `NativeExtrasTestHost` builds the test host the same way.
+
+To run the gallery on a device, configure with your own
 `-DNATIVEEXTRAS_DEVELOPMENT_TEAM=<team id>` and
-`-DNATIVEEXTRAS_TEST_BUNDLE_ID=<com.yourdomain.testhost>`.
+`-DNATIVEEXTRAS_GALLERY_BUNDLE_ID=<com.yourdomain.gallery>` (for the test host:
+`-DNATIVEEXTRAS_TEST_BUNDLE_ID=<com.yourdomain.testhost>`), build without
+`CODE_SIGNING_ALLOWED=NO` and with `-allowProvisioningUpdates`, then:
+
+```sh
+xcrun devicectl device install app --device <device id> \
+  build-ios/examples/gallery/Release-iphoneos/NativeExtrasGallery.app
+xcrun devicectl device process launch --device <device id> <com.yourdomain.gallery>
+```
+
+On iOS 26 or later the gallery starts with the native bars; its page "Tabs and navigation
+bar" switches between the native and the Qt Quick backend while it runs. What to check by
+hand is listed in `tests/manual/shell.md`.
+
+The iOS Simulator is of limited use: Qt 6.11's iOS kit has only an x86_64 simulator
+slice, and the iOS 26 simulator runtimes are arm64 only, so the native bars cannot be
+seen there. An iOS 17 simulator (x86_64 under Rosetta, configure with
+`-DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=x86_64`) runs the gallery
+with the Qt Quick backend.
 
 ### CMake options
 
 | Option | Default | Effect |
 |---|---|---|
 | `NATIVEEXTRAS_BUILD_TESTS` | on when built on its own | Build the test host in `tests/auto` |
-| `NATIVEEXTRAS_BUILD_EXAMPLES` | on when built on its own | Reserved for the gallery (no examples yet) |
+| `NATIVEEXTRAS_BUILD_EXAMPLES` | on when built on its own | Build the gallery in `examples/gallery` |
+| `NATIVEEXTRAS_DEVELOPMENT_TEAM` | empty | iOS: Apple Development team ID for signing the gallery and the test host |
+| `NATIVEEXTRAS_GALLERY_BUNDLE_ID` | `com.example.nativeextras.gallery` | Bundle identifier of the gallery |
+| `NATIVEEXTRAS_TEST_BUNDLE_ID` | `com.example.nativeextras.testhost` | Bundle identifier of the test host |
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `src/core`, `src/physics`, `src/navigation`, `src/media` | The modules |
+| `src/core`, `src/physics`, `src/navigation`, `src/shell`, `src/media` | The modules |
 | `tests/auto` | Test host app and the comparison tests |
-| `tests/manual` | Reserved for hand tests on a device |
+| `tests/manual` | Hand tests on a device (the shell's native backend) |
 | `tools` | Python reference of the Flutter behavior and the compare scripts |
-| `examples/gallery` | Placeholder for the gallery app |
-| `docs` | `flutter-reference.md`: the Flutter behavior the ports follow |
+| `examples/gallery` | The gallery app: one page per feature, the shell's host and example |
+| `docs` | `shell.md`: the app shell, its backends and their constraints. `flutter-reference.md`: the Flutter behavior the ports follow. `decisions/`: why things are the way they are |
 
 ## License
 

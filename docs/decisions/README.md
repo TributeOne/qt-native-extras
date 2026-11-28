@@ -17,6 +17,7 @@ before changing it.
 | [0009](0009-follow-qt-conventions.md) | Follow Qt's own conventions |
 | [0010](0010-separate-from-the-experiment.md) | A new repo, separate from the experiment |
 | [0011](0011-plain-gallery.md) | A plain gallery, separate from the test host |
+| [0012](0012-declarative-app-shell.md) | A declarative app shell |
 
 ## Adding a record
 

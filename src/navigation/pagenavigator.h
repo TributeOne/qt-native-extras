@@ -11,6 +11,7 @@
 #include "flutterroute.h"
 
 #include <QColor>
+#include <QEventPoint>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQuickItem>
@@ -35,10 +36,10 @@ class BouncingScroller;
 //   curve and easeInToLinear. Curve directions stay latched like CurvedAnimation's.
 // - barrier Color(0x18000000) with Curves.ease over the page below, edge shadow 0x04000000
 //   to transparent over 5 % of the width, outside the left edge of the moving page.
-// - back swipe from the left edge strip (edgeWidth) of the top page, through the page's
-//   BouncingScroller (its gesture arena): while a user gesture runs every position is linear
-//   in the controller value; on release the LSQ velocity (widths per second, fling from 1.0)
-//   or the position (> 0.5) decides, then 350 ms of fastEaseInToSlowEaseOut on the value.
+// - back swipe from the left edge strip (edgeWidth) of the top page, whatever the page
+//   contains (below): while a user gesture runs every position is linear in the controller
+//   value; on release the LSQ velocity (widths per second, fling from 1.0) or the position
+//   (> 0.5) decides, then 350 ms of fastEaseInToSlowEaseOut on the value.
 // - the routes below a pushed route follow its animation as their secondary animation,
 //   with Flutter's announcements (didChangeNext/didPopNext) and train hopping when a push
 //   meets a running pop.
@@ -59,8 +60,20 @@ class BouncingScroller;
 // nothing jumps in the grab frame, all of them follow the finger and they meet Flutter's
 // linear values at both ends. Release, decision and the 350 ms drop are Flutter's.
 //
-// The page component may declare `property BouncingScroller scroller` (the back swipe and the
-// pointer rules go through it). popped routes stay visible until their animation ends.
+// The edge strip (Flutter: a translucent _CupertinoBackGestureDetector over the page) has two
+// implementations, chosen per page:
+// - a page that declares `property BouncingScroller scroller`: the scroller takes every touch
+//   over the page anyway, so the strip's horizontal drag is a member of its gesture arena
+//   (against the vertical scroll drag and a row tap), and the route's pointer rules go
+//   through it too;
+// - any other page: the navigator watches the touches and mouse presses that go to its
+//   children (childMouseEventFilter, like Flickable). One that starts in the strip stays
+//   with the control under it, so a tap there works; once it has travelled more than the
+//   touch slop horizontally, the navigator takes the grab (the control sees a cancel) and
+//   the drag is the back swipe from that point on (DragStartBehavior.start). If the vertical
+//   travel passes the slop first, the strip gives up, like the scroller's strip outside its
+//   page. The page needs nothing for this.
+// Popped routes stay visible until their animation ends.
 class PageNavigator : public QQuickItem
 {
     Q_OBJECT
@@ -68,7 +81,7 @@ class PageNavigator : public QQuickItem
     Q_PROPERTY(QQmlComponent *initialPage READ initialPage WRITE setInitialPage NOTIFY initialPageChanged)
     Q_PROPERTY(QVariantMap initialProperties MEMBER m_initialProperties NOTIFY initialPageChanged)
     // background of every page (Flutter's pages are opaque, the QML pages are not)
-    Q_PROPERTY(QColor pageColor MEMBER m_pageColor NOTIFY pageColorChanged)
+    Q_PROPERTY(QColor pageColor READ pageColor WRITE setPageColor NOTIFY pageColorChanged)
     // width of the back swipe strip: max(20, left safe area) in Flutter
     Q_PROPERTY(qreal edgeWidth MEMBER m_edgeWidth NOTIFY edgeWidthChanged)
     // number of present routes (popping ones not counted) and the top one's page
@@ -85,8 +98,13 @@ public:
 
     QQmlComponent *initialPage() const { return m_initialPage; }
     void setInitialPage(QQmlComponent *page);
+    QColor pageColor() const { return m_pageColor; }
+    void setPageColor(const QColor &color);
     int depth() const;
     QQuickItem *currentItem() const;
+    // the pages of the present routes (popping ones not counted), first route first; what a
+    // bar outside the navigator mirrors (NativeExtras.Shell)
+    QList<QQuickItem *> pages() const;
     bool userGestureInProgress() const { return m_userGestures > 0; }
 
     // Navigator.push; immediate = like an initial route (didAdd, no animation)
@@ -124,6 +142,13 @@ protected:
     void componentComplete() override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
     void itemChange(ItemChange change, const ItemChangeData &value) override;
+    // the edge strip of pages without a scroller (see above)
+    bool childMouseEventFilter(QQuickItem *item, QEvent *event) override;
+    void touchEvent(QTouchEvent *event) override;
+    void touchUngrabEvent() override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseUngrabEvent() override;
 
 private:
     friend class RouteTest; // tests/auto/routetest.cpp; not part of the library
@@ -187,8 +212,20 @@ private:
 
     void onEdgeStart(int id, qreal x);
     void onEdgeUpdate(int id, qreal x);
-    void onEdgeEnd(int id, qreal timestamp);
+    void onEdgeEnd(int id, const flutter::LsqVelocityTracker &tracker, qreal timestamp);
+    void onEdgeCancel(int id);
     void dragEnd(Route *r, double velocity);
+
+    // the navigator's own edge strip, for pages without a scroller
+    bool edgeGestureEnabled(const Route *r) const;
+    Route *edgeRouteAt(QPointF pos) const;
+    bool edgePress(QPointF scene, double timestamp, int point, bool mouse);
+    bool edgeMove(QPointF scene, double timestamp);
+    void edgeRelease(double timestamp);
+    void edgeCancel();
+    QPointF edgeScenePosition(const QEventPoint &point) const;
+    bool filterEdgeTouch(QTouchEvent *event);
+    bool filterEdgeMouse(QMouseEvent *event);
 
     Visible visible(const Route *r) const;
     bool pushGrabbable(const Route *r) const;
@@ -213,6 +250,18 @@ private:
     QQuickItem *m_lastCurrent = nullptr;
     bool m_lastGesture = false;
     bool m_completed = false;
+
+    // the touch (or mouse press) the navigator's own edge strip follows
+    struct EdgeTouch {
+        enum State { None, Possible, Dragging } state = None;
+        int route = -1;
+        int point = -1;     // id of the touch point
+        bool mouse = false;
+        QPointF lastScene;  // window coordinates: the page moves under the finger
+        double lastTimestamp = 0;
+        double pendingX = 0, pendingY = 0; // travel before the slop decided
+        flutter::LsqVelocityTracker tracker; // down and moves, not the up
+    } m_edgeTouch;
 
     bool m_testMode = false;
     bool m_inTick = false;

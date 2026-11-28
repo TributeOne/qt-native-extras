@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # NativeExtras.Core: the frame clock the other modules animate on, and frame measurement.
 if(IOS)
-    set(platform_sources framelog_ios.mm framelog_p.h)
+    set(platform_sources framelog_ios.mm)
 else()
     set(platform_sources framelog_stub.cpp)
 endif()

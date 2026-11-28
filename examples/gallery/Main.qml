@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: BSD-3-Clause
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import NativeExtras.Navigation
+import NativeExtras.Shell
+
+// The gallery: an AppShell with a tab for the pages and a search tab. The start page lists
+// the entries of `pages`; a new page is one file and one entry here.
+Window {
+    id: window
+
+    readonly property list<PageEntry> pages: [
+        PageEntry {
+            title: qsTr("Scroll physics")
+            description: qsTr("BouncingScroller on a long list")
+            page: Component {
+                ScrollPhysicsPage {}
+            }
+        },
+        PageEntry {
+            title: qsTr("Navigation")
+            description: qsTr("PageNavigator: push, pop and back swipe")
+            page: Component {
+                NavigationPage {
+                    navigator: navigator
+                }
+            }
+        },
+        PageEntry {
+            title: qsTr("Tabs and navigation bar")
+            description: qsTr("AppShell: titles, actions, back button, backend")
+            page: Component {
+                BarsPage {
+                    shell: shell
+                    navigator: navigator
+                }
+            }
+        },
+        PageEntry {
+            title: qsTr("Search")
+            description: qsTr("The search tab and its live search text")
+            page: Component {
+                SearchPage {
+                    searchText: searchTab.searchText
+
+                    NavigationBar.title: qsTr("Search")
+                }
+            }
+        },
+        PageEntry {
+            title: qsTr("Accessory bar")
+            description: qsTr("ShellAccessory: show it, change it, its action")
+            page: Component {
+                AccessoryPage {
+                    accessory: accessory
+                    taps: accessory.taps
+                    actionsTriggered: accessory.actionsTriggered
+                }
+            }
+        },
+        PageEntry {
+            title: qsTr("Media")
+            description: qsTr("SystemMedia: play a test tone (provisional API)")
+            page: Component {
+                MediaPage {}
+            }
+        }
+    ]
+
+    width: 420
+    height: 800
+    visible: true
+    color: systemPalette.window
+    // not on iOS: Qt's VoiceOver bridge reads a window title as an element over everything
+    title: Qt.platform.os === "ios" ? "" : qsTr("NativeExtras Gallery")
+    // the content extends under the status bar and the home indicator; the shell's insets
+    // say what the bars cover
+    flags: Qt.platform.os === "ios" ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
+
+    SystemPalette {
+        id: systemPalette
+    }
+
+    AppShell {
+        id: shell
+
+        anchors.fill: parent
+        accessory: ShellAccessory {
+            id: accessory
+
+            property int taps: 0
+            property int actionsTriggered: 0
+            property bool flagged: false
+
+            title: qsTr("Accessory")
+            subtitle: qsTr("A bar above the tab bar")
+            visible: false
+            actions: [
+                ShellAction {
+                    text: accessory.flagged ? qsTr("Remove flag") : qsTr("Flag")
+                    icon.name: accessory.flagged ? "flag.fill" : "flag"
+                    onTriggered: {
+                        accessory.flagged = !accessory.flagged;
+                        accessory.actionsTriggered++;
+                    }
+                }
+            ]
+            onTapped: taps++
+        }
+
+        ShellTab {
+            title: qsTr("Gallery")
+            icon.name: "square.grid.2x2"
+
+            PageNavigator {
+                id: navigator
+
+                pageColor: systemPalette.window
+                initialPage: StartPage {
+                    pages: window.pages
+                    onPageRequested: page => navigator.push(page)
+                }
+            }
+        }
+        ShellTab {
+            id: searchTab
+
+            title: qsTr("Search")
+            role: ShellTab.Search
+
+            SearchPage {
+                anchors.fill: parent
+                searchText: searchTab.searchText
+            }
+        }
+    }
+}

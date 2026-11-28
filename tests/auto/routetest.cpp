@@ -10,25 +10,17 @@
 // The host's window is the root object. The test needs from it (see Main.qml):
 // - at least two PageNavigators as children, each with a QML property `tab` (0, 1), and
 //   `currentTab`, which shows one of them;
-// - openItem(index, immediate): pushes a page on the current tab's navigator; goBack(): pops;
-// - the bar model: `barPushes`, `barPops` (counters) and `barDepths` (depth per tab), plus
-//   resetBars(). It stands in for a navigation bar outside the navigator that an app keeps
-//   in step: the host reports a push in openItem, a pop in goBack and one when the
-//   navigator emits gesturePopped. The checks use it to see that each page change is
-//   reported exactly once and at the right moment.
+// - openItem(index, immediate): pushes a page on the current tab's navigator; goBack(): pops
+//   (a back button inside the page);
+// - openControls(immediate): pushes a page without a scroller that has a button in the
+//   back swipe strip at y = 400 and counts its clicks in `clicks`;
+// - an AppShell whose ShellTabs hold those navigators.
 //
-// PARKED FOR STEP 2 (native shell): in the experiment this test came from, the bar model
-// was the NativeChrome singleton's stub (--native-stub), which could also tap its own back
-// button (testBackTap(): the bar pops itself and asks the app to follow). The checks that
-// need that are kept below inside `#if NATIVEEXTRAS_TEST_SHELL` blocks, in the place of the
-// logic scenario where they ran, with NativeChrome's API as it was. They do not compile
-// here: step 2 has to bring the NativeChrome singleton (setUp() must fetch `chrome`) and
-// the host's goBack(fromNative) with its pending-back counter. They are:
-//   - "native stub active (--native-stub)"
-//   - "native back: Qt pops, no native pop call", "native back: page removed"
-//   - "native double back: two Qt pops", "native double back: pages removed"
-//   - "native back during swipe, swipe canceled: pop afterwards"
-//   - "native back during swipe, swipe completes: one pop in all"
+// The bar model: while the test runs, the shell's backend is TestShellBackend
+// (testshellbackend.h), a backend without bars that counts what the shell tells it: pushes and pops of each tab's
+// bar and its depth. The checks use it to see that the shell reports each page change
+// exactly once and at the right moment. It can also tap its own back button (backTap()),
+// as a native bar does: the "native back" checks of the logic scenario.
 //
 // CSV: comment lines "# key=value ..." (width, samples, decision, bar model counts),
 // "# check name: OK|FAIL" lines, then "t_ms,controller,top_x,bottom_x,shadow_alpha,barrier_alpha".
@@ -36,8 +28,10 @@
 // then one row per frame after the release ("# release", t = ms since the first frame).
 #include "routetest.h"
 
+#include "appshell.h"
 #include "bouncingscroller.h"
 #include "pagenavigator.h"
+#include "testshellbackend.h"
 
 #include <QColor>
 #include <QCoreApplication>
@@ -50,6 +44,8 @@
 #include <QTextStream>
 #include <QTimer>
 #include <QTouchEvent>
+#include <QtGui/private/qhighdpiscaling_p.h>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <memory>
 
@@ -66,7 +62,8 @@ public:
     {
         return { "push", "pop", "backswipe-complete", "backswipe-cancel", "decide-200-v500",
                  "decide-100-v0", "decide-300-v-500", "during-push-100-complete", "during-push-100-cancel",
-                 "during-push-250-complete", "during-push-250-cancel", "logic" };
+                 "during-push-250-complete", "during-push-250-cancel", "backswipe-plain-complete",
+                 "backswipe-plain-cancel", "logic" };
     }
 
     bool setUp()
@@ -78,8 +75,11 @@ public:
         for (PageNavigator *nav : w->findChildren<PageNavigator *>())
             navs.append(nav);
         std::sort(navs.begin(), navs.end(), [](auto *a, auto *b) { return tabOf(a) < tabOf(b); });
-        if (navs.size() < 2 || !root()->property("barDepths").isValid())
+        shell = w->findChild<AppShell *>();
+        if (navs.size() < 2 || !shell)
             return false;
+        // the test's backend instead of the host's bars, until tearDown
+        backend = TestShellBackend::install(shell);
         for (PageNavigator *nav : navs) {
             nav->m_testMode = true; // frames come from here, not from the FrameClock
             nav->finish();
@@ -93,6 +93,8 @@ public:
             nav->popToRoot();
             nav->m_testMode = false;
         }
+        backend = nullptr;
+        TestShellBackend::uninstall(shell);
     }
 
     bool run(const QString &name)
@@ -109,6 +111,12 @@ public:
             return backswipe(swipe(2, 150), 8);
         if (name == "backswipe-cancel")
             return backswipe(swipe(2, 60), 8);
+        // the same two on a page of controls, without a scroller: the navigator's own edge
+        // strip; the touch goes down on a button
+        if (name == "backswipe-plain-complete")
+            return backswipe(swipe(2, 150), 8, true);
+        if (name == "backswipe-plain-cancel")
+            return backswipe(swipe(2, 60), 8, true);
         // the selftest cases of flutter_ref.py at 500 lp/s
         if (name == "decide-200-v500")
             return backswipe(swipe(4, 50), 8);
@@ -142,10 +150,13 @@ private:
     using Route = PageNavigator::Route;
     PageNavigator *n;
     QQuickWindow *w = nullptr;
+    AppShell *shell = nullptr;
+    TestShellBackend *backend = nullptr; // owned by the shell
     QList<PageNavigator *> navs;
     double now = 0;           // frame clock of the test, ms
     double touchBase = 100000;
     int pushes0 = 0, pops0 = 0;
+    bool platformTouches = false; // see platformTouch()
 
     static QString num(double v) { return QString::number(v, 'g', 10); }
     void line(const QString &l) { out += l + '\n'; }
@@ -164,17 +175,16 @@ private:
     }
     void openItem(int i, bool immediate) { call("openItem", i, immediate); }
     void goBack() { QMetaObject::invokeMethod(root(), "goBack"); }
+    // a page of controls without a scroller, with a button in the edge strip at y = 400
+    void openControls(bool immediate) { call("openControls", immediate); }
+    int buttonClicks() const { return top()->page->property("clicks").toInt(); }
     void setTab(int tab) { root()->setProperty("currentTab", tab); }
     static int tabOf(const PageNavigator *nav) { return nav->property("tab").toInt(); }
 
-    // the host's bar model (see the top of this file)
-    int pushes() const { return root()->property("barPushes").toInt() - pushes0; }
-    int pops() const { return root()->property("barPops").toInt() - pops0; }
-    int barDepth(int tab) const
-    {
-        const QVariantList d = root()->property("barDepths").toList();
-        return tab < d.size() ? d[tab].toInt() : -1;
-    }
+    // the bar model (see the top of this file)
+    int pushes() const { return backend->pushes - pushes0; }
+    int pops() const { return backend->pops - pops0; }
+    int barDepth(int tab) const { return backend->depths.value(tab, -1); }
     QString barInfo() const
     {
         return QStringLiteral("(pushes %1, pops %2, bar depths %3/%4, Qt depths %5/%6, routes %7, gestures %8)")
@@ -199,14 +209,13 @@ private:
         setTab(tabOf(n));
         for (PageNavigator *nav : navs)
             nav->popToRoot();
-        QMetaObject::invokeMethod(root(), "resetBars");
         advance(1);
         baseline();
     }
     void baseline()
     {
-        pushes0 = root()->property("barPushes").toInt();
-        pops0 = root()->property("barPops").toInt();
+        pushes0 = backend->pushes;
+        pops0 = backend->pops;
     }
 
     // ---------------------------------------------------------------- reading items
@@ -236,9 +245,37 @@ private:
         static QPointingDevice device("route-test touch", 4712, QInputDevice::DeviceType::TouchScreen,
                                       QPointingDevice::PointerType::Finger,
                                       QInputDevice::Capability::Position, 1, 0);
+        if (platformTouches) {
+            platformTouch(state, scene);
+            return;
+        }
         QTouchEvent ev(type, &device, Qt::NoModifier, { QEventPoint(1, state, scene, w->mapToGlobal(scene)) });
         ev.setTimestamp(quint64(touchBase + now));
         QCoreApplication::sendEvent(w, &ev);
+    }
+    // The same touch as the platform plugin reports one, delivered at once. An event sent to
+    // the window (above) cannot carry its position, so Qt Quick hit tests it at (0, 0);
+    // enough for a page whose scroller covers everything, not for a control that has to be
+    // hit. This is how Qt's own tests make touches (QTest::touchEvent), with the test's time
+    // stamp.
+    void platformTouch(QEventPoint::State state, QPointF scene)
+    {
+        static QPointingDevice *device = nullptr;
+        if (!device) {
+            device = new QPointingDevice("route-test platform touch", 4714,
+                                         QInputDevice::DeviceType::TouchScreen,
+                                         QPointingDevice::PointerType::Finger,
+                                         QInputDevice::Capability::Position, 1, 0);
+            QWindowSystemInterface::registerInputDevice(device);
+        }
+        QWindowSystemInterface::TouchPoint point;
+        point.id = 1;
+        point.state = state;
+        point.pressure = state == QEventPoint::Released ? 0 : 1;
+        const QPointF global = QHighDpi::toNativePixels(QPointF(w->mapToGlobal(scene)), w);
+        point.area = QRectF(global - QPointF(0.5, 0.5), QSizeF(1, 1));
+        QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+                w, ulong(touchBase + now), device, { point });
     }
     void press(QPointF p) { touch(QEvent::TouchBegin, QEventPoint::Pressed, p); }
     void move(QPointF p) { touch(QEvent::TouchUpdate, QEventPoint::Updated, p); }
@@ -314,9 +351,13 @@ private:
     }
 
     // a back swipe through real touch events: rows per move, release, rows per frame
-    bool backswipe(const QList<double> &xs, double liftAfter)
+    bool backswipe(const QList<double> &xs, double liftAfter, bool plain = false)
     {
-        openItem(5, true);
+        if (plain)
+            openControls(true);
+        else
+            openItem(5, true);
+        platformTouches = plain;
         advance(1);
         baseline();
         Route *t = top();
@@ -365,6 +406,7 @@ private:
             }
         }
         now += done + 1;
+        platformTouches = false;
         line(QStringLiteral("# done_ms=%1").arg(done));
         check("after the release: gesture over, depth right", !n->userGestureInProgress()
                   && n->depth() == (popped ? 1 : 2) && int(n->m_routes.size()) == n->depth()
@@ -499,9 +541,7 @@ private:
             ok &= cond;
             check(name, cond, detail);
         };
-#if NATIVEEXTRAS_TEST_SHELL // PARKED for step 2, see the top of this file
-        c("native stub active (--native-stub)", chrome->available() && chrome->enabled());
-#endif
+        c("test backend active", TestShellBackend::installed(shell) == backend);
 
         // push: one push reported. While it runs the edge strip is ON: deliberate deviation
         // from Flutter (popGestureEnabled waits for the completed push).
@@ -567,10 +607,9 @@ private:
         settle();
         c("swipe complete: page removed, gesture over", routes(a) == 1 && !a->userGestureInProgress());
 
-#if NATIVEEXTRAS_TEST_SHELL // PARKED for step 2, see the top of this file
-        // native back button: the stub pops itself and reports backRequested; no pop call
+        // native back button: the bar asks the shell to go back; no pop reported to the bar
         openItem(4, true);
-        chrome->testBackTap();
+        backend->backTap();
         c("native back: Qt pops, no native pop call", pops() == 1 && a->depth() == 1 && barDepth(0) == 0
               && top()->popping, barInfo());
         settle();
@@ -579,12 +618,11 @@ private:
         // double tap on the native back button
         openItem(1, true);
         openItem(2, true);
-        chrome->testBackTap();
-        chrome->testBackTap();
+        backend->backTap();
+        backend->backTap();
         c("native double back: two Qt pops", a->depth() == 1 && barDepth(0) == 0 && pops() == 1, barInfo());
         settle();
         c("native double back: pages removed", routes(a) == 1);
-#endif
 
         // double tap on the back button during the pop
         openItem(1, true);
@@ -636,15 +674,14 @@ private:
         setTab(0);
 
         const int popsMid = pops();
-#if NATIVEEXTRAS_TEST_SHELL // PARKED for step 2, see the top of this file
-        // native back while swiping (its bar has popped itself): Qt waits for the swipe's end
-        // (in Flutter the page's back button ignores touches during a swipe). Swipe canceled:
-        // then the pending pop runs; no native pop call from Qt.
+        // native back while swiping: the shell waits for the swipe's end (in Flutter the
+        // page's back button ignores touches during a swipe). Swipe canceled: then the
+        // pending pop runs; no pop reported to the bar.
         openItem(4, true);
         p = QPointF(5, y);
         press(p);
         drag(p, 100, 2);
-        chrome->testBackTap();
+        backend->backTap();
         const bool waited = !top()->popping && a->depth() == 2 && barDepth(0) == 0;
         drag(p, 20, 2);
         advance(8);
@@ -658,18 +695,17 @@ private:
           waited && canceled && poppedAfter && pops() == popsMid && routes(a) == 1 && barDepth(0) == 0
               && !a->userGestureInProgress(), barInfo());
 
-        // the same with a swipe that completes: its pop is the pending one, no native pop call
+        // the same with a swipe that completes: its pop is the pending one, none reported
         openItem(4, true);
         p = QPointF(5, y);
         press(p);
         drag(p, 300, 4);
-        chrome->testBackTap();
+        backend->backTap();
         advance(60);
         release(p);
         settle();
         c("native back during swipe, swipe completes: one pop in all", pops() == popsMid && routes(a) == 1
               && a->depth() == 1 && barDepth(0) == 0 && !a->userGestureInProgress(), barInfo());
-#endif
 
         // swipe right after the push completed (501 ms)
         openItem(2, false);
@@ -701,6 +737,88 @@ private:
         settle();
         c("second swipe during the drop animation", secondAtDown && routes(a) == 1 && a->depth() == 1
               && barDepth(0) == 0 && pops() == popsMid + 3 && !a->userGestureInProgress(), barInfo());
+
+        // a page of controls, without a scroller: the navigator's own edge strip. A tap on a
+        // button inside the strip reaches the button.
+        openControls(true);
+        advance(1);
+        platformTouches = true;
+        const int popsPlain = pops();
+        c("plain page: no scroller", !top()->scroller && a->depth() == 2);
+        tap(QPointF(10, y));
+        c("plain page: tap in the edge strip reaches the button", buttonClicks() == 1
+              && !a->userGestureInProgress() && a->depth() == 2,
+          QStringLiteral("clicks %1").arg(buttonClicks()));
+        // a drag from the button: the button's until the slop, then the back swipe; the
+        // button is not clicked
+        p = QPointF(5, y);
+        press(p);
+        const bool plainAtDown = a->userGestureInProgress();
+        drag(p, 16, 2);
+        const bool plainBeforeSlop = a->userGestureInProgress();
+        drag(p, 64, 2);
+        c("plain page: edge drag wins past the slop, not before",
+          !plainAtDown && !plainBeforeSlop && a->userGestureInProgress()
+              && top()->controller.value() < 1.0 && rootScroller()->m_contentIgnored,
+          num(top()->controller.value()));
+        advance(8);
+        release(p);
+        c("plain page: swipe cancel: no pop, no click", pops() == popsPlain && a->depth() == 2
+              && buttonClicks() == 1, barInfo());
+        settle();
+        c("plain page: swipe cancel: back in place", top()->controller.value() == 1.0
+              && !a->userGestureInProgress());
+        // a vertical drag in the strip is not a back swipe
+        p = QPointF(5, 600);
+        press(p);
+        for (int i = 0; i < 20; ++i) {
+            advance(8);
+            p.ry() -= 4;
+            move(p);
+        }
+        drag(p, 60, 4);
+        const bool verticalSwiped = a->userGestureInProgress();
+        release(p);
+        c("plain page: vertical drag in the strip is no back swipe", !verticalSwiped && a->depth() == 2);
+        // swipe and complete from the page's background
+        p = QPointF(5, 600);
+        press(p);
+        drag(p, 300, 4);
+        advance(60);
+        release(p);
+        c("plain page: swipe complete: one pop reported at once", pops() == popsPlain + 1 && a->depth() == 1
+              && barDepth(0) == 0, barInfo());
+        settle();
+        c("plain page: swipe complete: page removed, gesture over", routes(a) == 1
+              && !a->userGestureInProgress());
+        // while a push runs the strip grabs a plain page too (deliberate deviation)
+        openControls(false);
+        advance(100);
+        p = QPointF(5, 600);
+        press(p);
+        drag(p, 40, 4);
+        const bool plainGrabbed = a->userGestureInProgress() && !top()->controller.isAnimating()
+                && top()->grab.has_value();
+        release(p);
+        settle();
+        c("plain page: push running: back swipe grabs the page", plainGrabbed && routes(a) == 1
+              && pops() == popsPlain + 2 && !a->userGestureInProgress(), barInfo());
+        platformTouches = false;
+
+        // pageColor changed while pages exist (the system's appearance switches): every
+        // route's background follows, also the first one's
+        openControls(true);
+        const QColor colorBefore = a->pageColor();
+        const QColor newColor(0x12, 0x34, 0x56);
+        const auto background = [](const Route *r) {
+            return r->frame->property("pageColor").value<QColor>();
+        };
+        a->setProperty("pageColor", newColor);
+        c("pageColor change reaches the existing routes", background(first()) == newColor
+              && background(top()) == newColor, background(first()).name());
+        a->setProperty("pageColor", colorBefore);
+        goBack();
+        settle();
 
         line(QStringLiteral("# logic=%1").arg(ok ? "OK" : "FAIL"));
         return true;

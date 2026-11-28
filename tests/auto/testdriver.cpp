@@ -3,15 +3,24 @@
 
 #include "physicstest.h"
 #include "routetest.h"
+#include "testshellbackend.h"
 
 #include "bouncingscroller.h"
 #include "pagenavigator.h"
+
+#include <QQuickWindow>
 
 namespace NativeExtras {
 
 bool TestDriver::runPhysicsTest(QQuickItem *scroller, const QString &scenario,
                                 const QString &outPath)
 {
+    // without the host's bars (testshellbackend.h); they stay away, the host quits after
+    // the test
+    if (scroller && scroller->window()) {
+        if (auto *shell = scroller->window()->findChild<AppShell *>())
+            TestShellBackend::install(shell);
+    }
     return NativeExtras::runPhysicsTest(qobject_cast<BouncingScroller *>(scroller), scenario,
                                         outPath);
 }

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# NativeExtras.Shell: the app shell (tab bar, navigation bar per tab, search tab, accessory
+# bar) behind one QML interface, with the system's bars on iOS 26 or later and Qt Quick
+# Controls everywhere. It follows the PageNavigator of each tab, so Navigation is a
+# dependency; Core has the frame clock both run on. The Qt Quick backend (QtQuickBars.qml)
+# imports QtQuick.Controls and QtQuick.Layouts: an app needs Qt Quick Controls at run time
+# (statically linked apps get it through the import scan of this module's QML file).
+
+if(IOS)
+    set(platform_sources
+        shellbackend_ios.mm shellaccessibility_ios.mm shellaccessibility_p.h
+        ios/ShellController.swift ios/NavigationBarController.swift
+        ios/AccessoryBarView.swift ios/PassthroughHostView.swift
+        ios/ShellAccessibility.swift)
+else()
+    set(platform_sources shellbackend_stub.cpp)
+endif()
+
+# the Qt Quick backend's bars: created by quickshellbackend.cpp, not a type for apps
+set_source_files_properties(QtQuickBars.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
+
+nativeextras_add_module(Shell
+    SOURCES appshell.h appshell.cpp shelltab.h shelltab.cpp
+        shellaction.h shellaction.cpp shellicon.h shellicon.cpp
+        shellaccessory.h shellaccessory.cpp navigationbar.h navigationbar.cpp
+        shellbackend_p.h quickshellbackend.cpp ${platform_sources}
+    QML_FILES QtQuickBars.qml
+    QML_DEPENDENCIES NativeExtras.Navigation
+    PRIVATE_LIBRARIES NativeExtrasNavigation NativeExtrasCore
+    IMPORT_MODULES Navigation
+)
+
+if(IOS)
+    nativeextras_ios_backend(NativeExtrasShell shellbackend_ios.mm shellaccessibility_ios.mm)
+    # shellbackend_ios.mm reads the Swift classes through the generated NativeExtrasShell-Swift.h
+    set_target_properties(NativeExtrasShell PROPERTIES
+        XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
+        XCODE_ATTRIBUTE_SWIFT_OBJC_INTERFACE_HEADER_NAME NativeExtrasShell-Swift.h
+        XCODE_ATTRIBUTE_DEFINES_MODULE YES
+        XCODE_ATTRIBUTE_PRODUCT_MODULE_NAME NativeExtrasShell
+        Swift_LANGUAGE_VERSION 5
+    )
+    target_link_libraries(NativeExtrasShell PRIVATE "-framework UIKit" "-framework QuartzCore")
+endif()

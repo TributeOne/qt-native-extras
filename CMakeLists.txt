@@ -16,7 +16,7 @@ else()
     set(nativeextras_default_dev OFF)
 endif()
 option(NATIVEEXTRAS_BUILD_TESTS "Build the test host app (tests/auto)" ${nativeextras_default_dev})
-option(NATIVEEXTRAS_BUILD_EXAMPLES "Build the examples (none yet)" ${nativeextras_default_dev})
+option(NATIVEEXTRAS_BUILD_EXAMPLES "Build the gallery app (examples/gallery)" ${nativeextras_default_dev})
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
 qt_standard_project_setup(REQUIRES 6.8)
@@ -38,21 +38,22 @@ endif()
 set(NATIVEEXTRAS_QML_IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH}" CACHE INTERNAL
     "Import path of the NativeExtras QML modules in the build directory (for tooling)")
 
-# nativeextras_add_module(<Name> SOURCES ... [QML_FILES ...] [PUBLIC_LIBRARIES ...]
-#                         [PRIVATE_LIBRARIES ...] [IMPORT_MODULES ...])
+# nativeextras_add_module(<Name> SOURCES ... [QML_FILES ...] [QML_DEPENDENCIES ...]
+#                         [PUBLIC_LIBRARIES ...] [PRIVATE_LIBRARIES ...] [IMPORT_MODULES ...])
 # Creates the static library NativeExtras<Name> with the QML module NativeExtras.<Name>, its
 # plugin NativeExtras<Name>plugin and the target to link, NativeExtras::<Name>.
+# QML_DEPENDENCIES: QML modules whose types the C++ types refer to (besides QtQuick).
 # IMPORT_MODULES: other modules of this repo (their names) whose plugins come along.
 function(nativeextras_add_module name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" ""
-        "SOURCES;QML_FILES;PUBLIC_LIBRARIES;PRIVATE_LIBRARIES;IMPORT_MODULES")
+        "SOURCES;QML_FILES;QML_DEPENDENCIES;PUBLIC_LIBRARIES;PRIVATE_LIBRARIES;IMPORT_MODULES")
     set(target NativeExtras${name})
     qt_add_qml_module(${target}
         STATIC
         URI NativeExtras.${name}
         VERSION 1.0
         OUTPUT_DIRECTORY "${NATIVEEXTRAS_QML_IMPORT_PATH}/NativeExtras/${name}"
-        DEPENDENCIES QtQuick
+        DEPENDENCIES QtQuick ${arg_QML_DEPENDENCIES}
         SOURCES ${arg_SOURCES}
         QML_FILES ${arg_QML_FILES}
     )
@@ -82,7 +83,21 @@ add_subdirectory(src/core)
 add_subdirectory(src/physics)
 add_subdirectory(src/navigation)
 add_subdirectory(src/media)
+add_subdirectory(src/shell)
+
+if(NATIVEEXTRAS_BUILD_EXAMPLES)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS QuickControls2) # the gallery's own pages
+endif()
+
+if(IOS AND (NATIVEEXTRAS_BUILD_TESTS OR NATIVEEXTRAS_BUILD_EXAMPLES))
+    # Apple Development team ID (10 characters), the OU field of your signing certificate.
+    # Leave empty to pick the team in Xcode (Signing & Capabilities) instead.
+    set(NATIVEEXTRAS_DEVELOPMENT_TEAM "" CACHE STRING "Apple Development team ID for code signing")
+endif()
 
 if(NATIVEEXTRAS_BUILD_TESTS)
     add_subdirectory(tests/auto)
+endif()
+if(NATIVEEXTRAS_BUILD_EXAMPLES)
+    add_subdirectory(examples/gallery)
 endif()

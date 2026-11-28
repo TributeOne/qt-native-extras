@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // iOS part of FrameLog: what decides the frame rate besides Qt (thermal state, Low Power
-// Mode, the screen, the display links' requested range). Read only. The display links come
-// from a provider the app registers (framelog_p.h). Compiled with ARC (see CMakeLists.txt).
+// Mode, the screen, the display links' requested range), and the request for 120 Hz on
+// every display link (below), which is why the links are known here at all. Compiled with
+// ARC (see CMakeLists.txt).
 #include "framelog.h"
-#include "framelog_p.h"
 
 #include <QDebug>
 #include <QGuiApplication>
@@ -11,17 +11,48 @@
 
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+
+// 120 Hz on ProMotion iPhones. Qt 6.11 drives QQuickWindow updates from a CADisplayLink
+// (QIOSScreen) without a preferredFrameRateRange, so it fires at 60 Hz even with
+// CADisableMinimumFrameDurationOnPhone in the app's Info.plist (both are needed; measured:
+// key only 55 fps, range only 57, both 120). So every display link is asked for 80 to
+// 120 Hz as it is added to a run loop; +load runs before main, i.e. before Qt creates its
+// link. This file is part of every app that links a module of this repo (the modules use
+// FrameLog), so the request needs nothing from the app but the Info.plist key.
+// The links are also remembered (weakly) for the frame log below, which only reads them.
+// UIKit adds some links on a queue of its own (its in-process animation manager, e.g. for
+// the navigation bar), so the table is only touched under its lock.
+static NSHashTable<CADisplayLink *> *g_displayLinks;
+
+@implementation CADisplayLink (NativeExtrasFrameRate)
++ (void)load
+{
+    g_displayLinks = [NSHashTable weakObjectsHashTable];
+    method_exchangeImplementations(
+        class_getInstanceMethod(self, @selector(addToRunLoop:forMode:)),
+        class_getInstanceMethod(self, @selector(nativeextras_addToRunLoop:forMode:)));
+}
+- (void)nativeextras_addToRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode
+{
+    self.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    @synchronized (g_displayLinks) {
+        [g_displayLinks addObject:self];
+    }
+    [self nativeextras_addToRunLoop:runLoop forMode:mode]; // the original, after the swap
+}
+@end
 
 namespace NativeExtras {
 
 namespace {
 
-DisplayLinkProvider g_linkProvider = nil;
-
-// the display links the registered provider knows of (framelog_p.h); none without one
+// the display links added to a run loop so far that still exist
 NSArray<CADisplayLink *> *displayLinks()
 {
-    return g_linkProvider ? (g_linkProvider() ?: @[]) : @[];
+    @synchronized (g_displayLinks) {
+        return g_displayLinks.allObjects ?: @[];
+    }
 }
 
 const char *thermalName(NSProcessInfoThermalState state)
@@ -57,11 +88,6 @@ void logPowerState()
 }
 
 } // namespace
-
-void setFrameLogDisplayLinkProvider(DisplayLinkProvider provider)
-{
-    g_linkProvider = [provider copy];
-}
 
 void frameLogLogLinks(const QString &reason)
 {

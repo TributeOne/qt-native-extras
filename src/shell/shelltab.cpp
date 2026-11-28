@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "shelltab.h"
+
+#include "appshell.h"
+#include "navigationbar.h"
+#include "pagenavigator.h"
+
+namespace NativeExtras {
+
+ShellTab::ShellTab(QQuickItem *parent) : QQuickItem(parent), m_icon(new ShellIcon(this))
+{
+    connect(m_icon, &ShellIcon::nameChanged, this, &ShellTab::iconChanged);
+    connect(m_icon, &ShellIcon::sourceChanged, this, &ShellTab::iconChanged);
+    connect(this, &ShellTab::iconChanged, this, &ShellTab::notifyTabChanged);
+}
+
+ShellTab::~ShellTab() = default;
+
+void ShellTab::setTitle(const QString &title)
+{
+    if (title == m_title)
+        return;
+    m_title = title;
+    emit titleChanged();
+    notifyTabChanged();
+}
+
+void ShellTab::setRole(Role role)
+{
+    if (role == m_role)
+        return;
+    m_role = role;
+    if (role != Search)
+        setSearchText(QString());
+    emit roleChanged();
+    notifyTabChanged();
+}
+
+PageNavigator *ShellTab::navigator() const
+{
+    return m_navigator;
+}
+
+void ShellTab::setNavigator(PageNavigator *navigator)
+{
+    m_navigatorSet = navigator != nullptr;
+    attachNavigator(navigator ? navigator : childNavigator(nullptr));
+}
+
+// the first PageNavigator among the children, `except` left out
+PageNavigator *ShellTab::childNavigator(const QQuickItem *except) const
+{
+    for (QQuickItem *child : childItems()) {
+        auto *navigator = qobject_cast<PageNavigator *>(child);
+        if (navigator && navigator != except)
+            return navigator;
+    }
+    return nullptr;
+}
+
+void ShellTab::attachNavigator(PageNavigator *navigator)
+{
+    if (navigator == m_navigator)
+        return;
+    if (m_navigator)
+        m_navigator->disconnect(this);
+    m_navigator = navigator;
+    m_pendingBacks = 0;
+    if (navigator) {
+        // depth and current item change together on a push or pop; each call is cheap
+        connect(navigator, &PageNavigator::depthChanged, this, &ShellTab::syncPages);
+        connect(navigator, &PageNavigator::currentItemChanged, this, &ShellTab::syncPages);
+        connect(navigator, &PageNavigator::gesturePopped, this, &ShellTab::gesturePopped);
+        connect(navigator, &PageNavigator::userGestureInProgressChanged, this,
+                &ShellTab::gestureChanged);
+        connect(navigator, &PageNavigator::transitionChanged, this,
+                [this](qreal top, qreal below, int routes, bool running) {
+                    if (m_shell)
+                        m_shell->tabTransitionChanged(this, top, below, routes, running);
+                });
+        connect(navigator, &QObject::destroyed, this, [this] { syncPages(); });
+        if (navigator->parentItem() == this)
+            navigator->setSize(size());
+    }
+    emit navigatorChanged();
+    syncPages();
+}
+
+// The navigator pushed or popped: take over its pages and follow their NavigationBar
+// objects. Runs inside the navigator's call, before it reports the transition's first
+// values, so the bar already has the new page when those arrive.
+void ShellTab::syncPages()
+{
+    QList<QPointer<QQuickItem>> pages;
+    if (m_navigator) {
+        for (QQuickItem *page : m_navigator->pages())
+            pages.append(page);
+    }
+    if (pages == m_pages && !pages.isEmpty())
+        return;
+    m_pages = pages;
+    for (const QPointer<NavigationBarAttached> &bar : std::as_const(m_bars)) {
+        if (bar)
+            bar->disconnect(this);
+    }
+    m_bars.clear();
+    for (const QPointer<QQuickItem> &page : std::as_const(m_pages)) {
+        if (NavigationBarAttached *bar = NavigationBar::of(page)) {
+            connect(bar, &NavigationBarAttached::titleChanged, this, &ShellTab::barContentChanged);
+            connect(bar, &NavigationBarAttached::trailingActionsChanged, this,
+                    &ShellTab::barContentChanged);
+            m_bars.append(bar);
+        }
+    }
+    barContentChanged();
+}
+
+void ShellTab::barContentChanged()
+{
+    if (m_shell)
+        m_shell->tabPagesChanged(this);
+}
+
+void ShellTab::notifyTabChanged()
+{
+    if (m_shell)
+        m_shell->tabChanged(this);
+}
+
+QList<ShellTab::BarPage> ShellTab::barPages() const
+{
+    QList<BarPage> out;
+    for (const QPointer<QQuickItem> &page : m_pages) {
+        if (!page)
+            continue;
+        BarPage entry;
+        entry.item = page;
+        if (const NavigationBarAttached *bar = NavigationBar::of(page)) {
+            entry.title = bar->title();
+            entry.trailingActions = bar->trailingActionList();
+            entry.trailingActions.removeAll(nullptr);
+        }
+        if (out.isEmpty() && entry.title.isEmpty())
+            entry.title = m_title;
+        out.append(entry);
+    }
+    if (out.isEmpty())
+        out.append(BarPage{ const_cast<ShellTab *>(this), m_title, {} });
+    return out;
+}
+
+// In Flutter's terms the back button belongs to the page, and a page ignores touches while
+// a back swipe runs; the shell's button lies outside the page, so its tap waits for the
+// swipe's end (gestureChanged) or is answered by the swipe's own pop (gesturePopped).
+void ShellTab::requestBack()
+{
+    if (!m_navigator)
+        return;
+    if (m_navigator->userGestureInProgress()) {
+        ++m_pendingBacks;
+        return;
+    }
+    m_navigator->pop();
+}
+
+void ShellTab::gesturePopped()
+{
+    if (m_pendingBacks > 0)
+        --m_pendingBacks;
+}
+
+void ShellTab::gestureChanged()
+{
+    while (m_pendingBacks > 0 && m_navigator && !m_navigator->userGestureInProgress()) {
+        --m_pendingBacks;
+        if (!m_navigator->pop())
+            m_pendingBacks = 0;
+    }
+}
+
+void ShellTab::setSearchText(const QString &text)
+{
+    if (text == m_searchText)
+        return;
+    m_searchText = text;
+    emit searchTextChanged();
+}
+
+void ShellTab::setInsets(qreal top, qreal bottom)
+{
+    if (top == m_topInset && bottom == m_bottomInset)
+        return;
+    m_topInset = top;
+    m_bottomInset = bottom;
+    emit insetsChanged();
+}
+
+void ShellTab::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickItem::itemChange(change, value);
+    if (m_navigatorSet)
+        return;
+    if (change == ItemChildAddedChange && !m_navigator) {
+        if (auto *navigator = qobject_cast<PageNavigator *>(value.item))
+            attachNavigator(navigator);
+    } else if (change == ItemChildRemovedChange && value.item == m_navigator) {
+        attachNavigator(childNavigator(value.item));
+    }
+}
+
+void ShellTab::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
+{
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    if (m_navigator && m_navigator->parentItem() == this)
+        m_navigator->setSize(newGeometry.size());
+}
+
+} // namespace NativeExtras
