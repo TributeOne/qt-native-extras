@@ -1,0 +1,88 @@
+# Roadmap
+
+Where the project is heading and in which order. It is a plan, not a promise: a step is
+taken when an app needs it ([decision 0005](decisions/0005-scope-driven-by-real-apps.md)),
+and the order follows the first app's needs, which is mobile first.
+
+Every step keeps the existing rule: one interface per feature, one backend per platform
+([decision 0004](decisions/0004-one-interface-per-feature.md)), and the platform's own
+component wherever the platform has one users know
+([decision 0002](decisions/0002-native-components-over-qt-content.md)).
+
+## Where it stands
+
+| Module | iOS | Android | macOS | Linux | Windows |
+|---|---|---|---|---|---|
+| Physics (scroll) | iOS physics, verified | – | – | – | – |
+| Navigation (page transitions) | iOS transition, verified | – | – | – | – |
+| Shell (bars, search) | native on iOS 26 and 27 | Qt Quick backend | Qt Quick backend | Qt Quick backend | Qt Quick backend |
+| Media (media session) | native | – | – | – | – |
+
+"Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Android,
+Linux or Windows. "–" means the module compiles nowhere else or does nothing there.
+
+## 1. Round off iOS
+
+- A plain `ListView` (without `BouncingScroller`) can start under the bar when the insets
+  arrive after its first layout; solve it in the shell instead of in each page.
+- Hand test of the media session on iOS 26 (done on iOS 27 only).
+- The scroll edge effect drawn on iOS 26 should respect Reduce Transparency and Increase
+  Contrast.
+- Pick up `NavigationBar` properties that are set after a page was pushed.
+
+## 2. Android: foundation
+
+- Build the gallery for Android and run it in the emulator, with the Qt Quick backend.
+- Edge to edge: content under the status bar and the gesture bar, insets reported through
+  the same `AppShell` insets as on iOS.
+- The system back gesture pops the `PageNavigator`, including the predictive back preview
+  where the system offers it.
+- A way to run the automated comparison tests and to drive the gallery in the emulator.
+
+## 3. Android: media session
+
+- Backend for `MediaSession` on Android: the system media session, the media notification
+  with its controls, audio focus (interruptions) and the "becoming noisy" event
+  (headphones unplugged), behind the existing interface.
+- What the app must provide itself (a foreground service while playing) is documented
+  like the `audio` background mode on iOS.
+
+## 4. Android: scroll physics and page transitions
+
+- Port Flutter's Android scroll behavior (clamping physics with the stretch overscroll)
+  and its Android page transition, verified against the Python reference like the iOS
+  ports.
+- `BouncingScroller` and `PageNavigator` then choose the platform's behavior by default,
+  with the other one selectable. This probably means renaming `BouncingScroller`; that is
+  a decision of its own.
+
+## 5. Android: native bars
+
+- A native backend for `AppShell` on Android with the platform's own Material
+  components (navigation bar, top app bar, search), over the Qt content, as on iOS.
+- Open question to decide first: these components come from a library built into the app,
+  not from the system, so the case for them rests on dynamic color, exact motion,
+  TalkBack and predictive back rather than on something Qt cannot draw. A decision record
+  comes before the work.
+
+## 6. Desktop: media session
+
+- macOS backend (the system's Now Playing; works on current macOS, no Liquid Glass
+  needed).
+- Linux backend over MPRIS, tested with KDE Plasma.
+- Windows backend over the system media transport controls.
+
+## 7. Desktop: shell
+
+- On KDE Plasma the platform's components are Qt's own (Kirigami and the Breeze style),
+  so the Qt Quick backend is the native one there; the work is to make sure it picks up
+  the desktop's style and fits a window instead of a phone screen.
+- macOS 26 has Liquid Glass and a different window structure (sidebar, toolbar). A design
+  decision comes first; development needs macOS 26, in a virtual machine or on the host.
+
+## Testing
+
+- iOS: real devices (the simulator cannot run Qt's kit on iOS 26, see the README).
+- Android: the emulator for function and looks; a real device for feel and frame rate
+  before a step counts as done.
+- Linux and macOS 26: virtual machines.
