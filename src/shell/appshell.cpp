@@ -174,6 +174,10 @@ void AppShell::updateEdgeBlur()
     m_edgeBlur->setProperty("topDistance", tab ? tab->m_scrollEdges->top() : 0);
     m_edgeBlur->setProperty("bottomDistance", tab ? tab->m_scrollEdges->bottom() : 0);
     m_edgeBlur->setProperty("hard", m_scrollEdgeEffect == HardEdgeEffect);
+    m_edgeBlur->setProperty("reduceTransparency",
+                            m_shellBackend && m_shellBackend->reduceTransparency());
+    m_edgeBlur->setProperty("increaseContrast",
+                            m_shellBackend && m_shellBackend->increaseContrast());
 }
 
 qreal AppShell::topInset() const

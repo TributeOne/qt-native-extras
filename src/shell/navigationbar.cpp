@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "navigationbar.h"
 
+#include "shelltab.h"
+
 namespace NativeExtras {
 
 NavigationBarAttached::NavigationBarAttached(QObject *parent) : QObject(parent) { }
@@ -35,7 +37,9 @@ QQmlListProperty<ShellAction> NavigationBarAttached::trailingActions()
 
 NavigationBarAttached *NavigationBar::qmlAttachedProperties(QObject *object)
 {
-    return new NavigationBarAttached(object);
+    auto *bar = new NavigationBarAttached(object);
+    ShellTab::barCreated(object, bar);
+    return bar;
 }
 
 NavigationBarAttached *NavigationBar::of(QObject *page)

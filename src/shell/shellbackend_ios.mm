@@ -77,6 +77,21 @@ public:
             if (self && self->m_accessory)
                 emit self->m_accessory->tapped();
         };
+        // the accessibility settings the drawn scroll edge effect follows, also when the
+        // user changes them while the app runs
+        const auto observe = [self](NSNotificationName name) {
+            return [NSNotificationCenter.defaultCenter addObserverForName:name
+                                                                  object:nil
+                                                                   queue:NSOperationQueue.mainQueue
+                                                              usingBlock:^(NSNotification *) {
+                if (self)
+                    self->scrollEdgeAppearanceChanged();
+            }];
+        };
+        m_accessibilityObservers = @[
+            observe(UIAccessibilityReduceTransparencyStatusDidChangeNotification),
+            observe(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification)
+        ];
         install();
     }
 
@@ -88,6 +103,8 @@ public:
         m_controller.onSearchText = nil;
         m_controller.onInsetsChanged = nil;
         m_controller.onAccessoryTapped = nil;
+        for (id observer in m_accessibilityObservers)
+            [NSNotificationCenter.defaultCenter removeObserver:observer];
         setAccessibilityShell(nullptr);
         if (m_installed)
             [m_controller uninstall];
@@ -150,6 +167,14 @@ public:
             return ScrollEdgeEffect::System;
         return ScrollEdgeEffect::Drawn;
     }
+
+    // The system's bars follow these two settings by themselves, and so does its scroll
+    // edge effect on iOS 27; the drawn one is told.
+    bool reduceTransparency() const override
+    {
+        return UIAccessibilityIsReduceTransparencyEnabled();
+    }
+    bool increaseContrast() const override { return UIAccessibilityDarkerSystemColorsEnabled(); }
 
     void scrollEdgeEffectChanged() override
     {
@@ -287,6 +312,7 @@ private:
     }
 
     NEShellController *m_controller = nil;
+    NSArray *m_accessibilityObservers = nil;
     bool m_installed = false;
     int m_installTries = 0;
     QHash<int, QList<QMetaObject::Connection>> m_pageConnections;

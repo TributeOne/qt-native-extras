@@ -10,7 +10,8 @@ import NativeExtras.Shell
 import NativeExtrasTestHost
 
 // Host app of the automated tests: an AppShell with two tabs, each a PageNavigator with a
-// long list page whose rows open a detail page, and a search tab.
+// long list page whose rows open a detail page, and a search tab. Two more pages exist for
+// the route test's shell checks only (openInsetPage).
 // tools/compare_physics.py and tools/compare_route.py start it with a test switch; without
 // one it can be used by hand.
 //
@@ -55,6 +56,22 @@ Window {
     // a page of controls, without a scroller
     function openControls(immediate) {
         stack.push(controlsPage, {}, immediate === true);
+    }
+
+    // A list page whose margins are the insets the shell gives it (AppShell.topInset), also
+    // while a test runs: a plain ListView, or one with a BouncingScroller. It sets no
+    // NavigationBar property.
+    function openInsetPage(plain) {
+        stack.push(plain === true ? plainPage : insetPage, {}, true);
+    }
+
+    // NavigationBar properties of the top page, set for the first time after its push
+    function setTopTitle(title) {
+        (stack.currentItem as Item).NavigationBar.title = title;
+    }
+
+    function addTopAction() {
+        (stack.currentItem as Item).NavigationBar.trailingActions.push(lateAction);
     }
 
     // A back button inside the page, in Flutter's terms: a page ignores touches while a
@@ -145,6 +162,15 @@ Window {
             text: "Item " + (row.index + 1)
             color: "white"
             font.pixelSize: 17
+        }
+        // one pixel high: the thinnest thing a page can scroll under the bars, for the
+        // route test's check of the drawn scroll edge effect
+        Rectangle {
+            x: 16
+            y: parent.height - height
+            width: parent.width - 16
+            height: 1 / Screen.devicePixelRatio
+            color: "#48484a"
         }
     }
 
@@ -266,6 +292,36 @@ Window {
                 onClicked: controls.clicks++
             }
         }
+    }
+
+    // The pages of openInsetPage(): their margins follow the shell's insets
+    Component {
+        id: plainPage
+
+        ListView {
+            currentIndex: -1
+            topMargin: AppShell.topInset
+            bottomMargin: AppShell.bottomInset
+            model: 60
+            delegate: ItemRow {}
+        }
+    }
+
+    Component {
+        id: insetPage
+
+        ScrollPage {
+            topMargin: AppShell.topInset
+            bottomMargin: AppShell.bottomInset
+            model: 60
+            delegate: ItemRow {}
+        }
+    }
+
+    ShellAction {
+        id: lateAction
+
+        text: "Late"
     }
 
     AppShell {

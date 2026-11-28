@@ -5,8 +5,8 @@
 # dependency; Core has the frame clock both run on. The Qt Quick backend (QtQuickBars.qml)
 # imports QtQuick.Controls and QtQuick.Layouts: an app needs Qt Quick Controls at run time
 # (statically linked apps get it through the import scan of this module's QML file). The
-# scroll edge effect drawn by the shell (ScrollEdgeBlur.qml) imports QtQuick.Effects in the
-# same way.
+# scroll edge effect drawn by the shell (ScrollEdgeBlur.qml) has its own shaders
+# (scrolledge*.frag), compiled by Qt Shader Tools when the module is built.
 
 if(IOS)
     set(platform_sources
@@ -33,6 +33,12 @@ nativeextras_add_module(Shell
     QML_DEPENDENCIES NativeExtras.Navigation
     PRIVATE_LIBRARIES NativeExtrasNavigation NativeExtrasCore
     IMPORT_MODULES Navigation
+)
+
+# next to ScrollEdgeBlur.qml in the resources, which names them without a path
+qt_add_shaders(NativeExtrasShell "nativeextras_shell_shaders"
+    PREFIX "/qt/qml/NativeExtras/Shell"
+    FILES scrolledgereduce.frag scrolledgeblur.frag scrolledgeband.frag
 )
 
 if(IOS)

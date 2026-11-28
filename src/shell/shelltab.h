@@ -77,6 +77,7 @@ protected:
 
 private:
     friend class AppShell;
+    friend class NavigationBar;
     friend class ShellBackend;
 
     // One entry of the tab's navigation bar: the page it stands for (the tab itself without
@@ -93,6 +94,12 @@ private:
     PageNavigator *childNavigator(const QQuickItem *except) const;
     void attachNavigator(PageNavigator *navigator);
     void syncPages();
+    // follows the NavigationBar object of a page of this tab
+    void followBar(NavigationBarAttached *bar);
+    // A NavigationBar object was created for `page`. If that is a page some tab has taken
+    // over already, i.e. the page sets its first NavigationBar property after its push, the
+    // tab follows the object from now on.
+    static void barCreated(QObject *page, NavigationBarAttached *bar);
     void barContentChanged();
     void notifyTabChanged();
     // the bar's back button: pops the navigator, after a running back swipe has ended

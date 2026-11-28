@@ -14,13 +14,19 @@
 //   (a back button inside the page);
 // - openControls(immediate): pushes a page without a scroller that has a button in the
 //   back swipe strip at y = 400 and counts its clicks in `clicks`;
-// - an AppShell whose ShellTabs hold those navigators.
+// - an AppShell whose ShellTabs hold those navigators;
+// - openInsetPage(plain): pushes a list page whose margins are AppShell.topInset and
+//   AppShell.bottomInset and that sets no NavigationBar property, as a plain ListView or
+//   with a BouncingScroller; setTopTitle(title) and addTopAction() set NavigationBar
+//   properties of the top page.
 //
 // The bar model: while the test runs, the shell's backend is TestShellBackend
 // (testshellbackend.h), a backend without bars that counts what the shell tells it: pushes and pops of each tab's
 // bar and its depth. The checks use it to see that the shell reports each page change
 // exactly once and at the right moment. It can also tap its own back button (backTap()),
-// as a native bar does: the "native back" checks of the logic scenario.
+// as a native bar does: the "native back" checks of the logic scenario. It also reports
+// insets and accessibility settings as bars would (the "insets", "late bar" and "drawn
+// effect" checks of the logic scenario, see insetChecks, lateBarChecks, drawnEffectChecks).
 //
 // CSV: comment lines "# key=value ..." (width, samples, decision, bar model counts),
 // "# check name: OK|FAIL" lines, then "t_ms,controller,top_x,bottom_x,shadow_alpha,barrier_alpha".
@@ -38,6 +44,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
 #include <QPointingDevice>
 #include <QQmlEngine>
 #include <QQuickWindow>
@@ -47,6 +54,7 @@
 #include <QtGui/private/qhighdpiscaling_p.h>
 #include <qpa/qwindowsysteminterface.h>
 
+#include <functional>
 #include <memory>
 
 using namespace flutter;
@@ -528,6 +536,359 @@ private:
         advance(700);
     }
 
+    using Check = std::function<void(const QString &, bool, const QString &)>;
+
+    // ScrollEdgeTracker::limit: the distance the shell reports for content far under a bar
+    static constexpr double ScrollEdgeLimit = 64;
+    // Of the mean luma of a band, in steps of an 8 bit channel. The flicker was 0.5 to 1;
+    // a line that moves on under the blur changes the mean by a few hundredths.
+    static constexpr double FlickerLimit = 0.15;
+
+    // a list's scroll position and where it rests at its top and at its end
+    static double contentY(const QQuickItem *list) { return list->property("contentY").toDouble(); }
+    static double restTop(const QQuickItem *list)
+    {
+        return list->property("originY").toDouble() - list->property("topMargin").toDouble();
+    }
+    static double restEnd(const QQuickItem *list)
+    {
+        return list->property("originY").toDouble() + list->property("contentHeight").toDouble()
+                + list->property("bottomMargin").toDouble() - list->height();
+    }
+    static bool near(double a, double b) { return std::abs(a - b) < 0.5; }
+    static QString where(const QQuickItem *list)
+    {
+        return QStringLiteral("(contentY %1, top %2, end %3, margins %4/%5)")
+                .arg(num(contentY(list)), num(restTop(list)), num(restEnd(list)),
+                     num(list->property("topMargin").toDouble()),
+                     num(list->property("bottomMargin").toDouble()));
+    }
+    void openInsetPage(bool plain) { QMetaObject::invokeMethod(root(), "openInsetPage", Q_ARG(QVariant, plain)); }
+
+    // A list that rests at its top (or at its end) stays there when the bars' insets, and
+    // with them its margins, change. A plain ListView keeps its contentY when a margin
+    // grows, so without the shell its first rows end up under the bars. The test backend
+    // reports the insets as bars would.
+    void insetChecks(const Check &c)
+    {
+        PageNavigator *a = navs[0];
+        PageNavigator *b = navs[1];
+        const auto topPage = [](PageNavigator *nav) { return nav->m_routes.back()->page; };
+
+        // First show: the pages exist before the bars report anything. One in the tab that
+        // is shown, one in a tab that was never shown and takes the first report as well.
+        setTab(1);
+        openInsetPage(true);
+        QQuickItem *hidden = topPage(b);
+        setTab(0);
+        openInsetPage(true);
+        QQuickItem *list = topPage(a);
+        const bool before = near(contentY(list), 0) && near(contentY(hidden), 0);
+        backend->reportInsets(0, 100, 80);
+        c("insets: plain list stays at its top when the insets arrive after its layout",
+          before && list->property("topMargin").toDouble() == 100 && near(contentY(list), -100),
+          where(list));
+        c("insets: also in a tab that was not shown yet", !hidden->isVisible()
+              && hidden->property("topMargin").toDouble() == 100 && near(contentY(hidden), -100),
+          where(hidden));
+        setTab(1);
+        c("insets: that tab shown: its list is at its top", near(contentY(hidden), restTop(hidden)),
+          where(hidden));
+        QMetaObject::invokeMethod(root(), "goBack");
+        settle();
+        setTab(0);
+
+        // a page that is pushed with the bars in place: its margins come with its place in
+        // the tab, after it was created
+        openInsetPage(true);
+        QQuickItem *second = topPage(a);
+        c("insets: plain list pushed with the bars in place starts below them",
+          second->property("topMargin").toDouble() == 100 && near(contentY(second), -100),
+          where(second));
+        // ... while the page below it is covered: rotation, or the accessory bar
+        backend->reportInsets(0, 130, 80);
+        c("insets: a covered page's list stays at its top too", !list->isVisible()
+              && near(contentY(list), -130) && near(contentY(second), -130), where(list));
+        goBack();
+        settle();
+
+        // a list that was scrolled keeps its place
+        list->setProperty("contentY", 300);
+        backend->reportInsets(0, 100, 140);
+        const bool grown = near(contentY(list), 300);
+        backend->reportInsets(0, 130, 80);
+        c("insets: a scrolled list is left alone", grown && near(contentY(list), 300), where(list));
+
+        // at its end: the accessory bar comes (the bottom inset grows) and goes
+        list->setProperty("contentY", restEnd(list));
+        backend->reportInsets(0, 130, 140);
+        const bool atEnd = list->property("bottomMargin").toDouble() == 140
+                && near(contentY(list), restEnd(list));
+        const QString grownEnd = where(list);
+        backend->reportInsets(0, 130, 80);
+        c("insets: a list at its end stays there when the bottom bars grow and shrink",
+          atEnd && near(contentY(list), restEnd(list)), grownEnd + ' ' + where(list));
+
+        // the top inset shrinks (rotation to landscape)
+        list->setProperty("contentY", restTop(list));
+        backend->reportInsets(0, 60, 80);
+        c("insets: at its top when the top inset shrinks", near(contentY(list), -60), where(list));
+
+        // a finger on the list: the insets change during the drag, the list is the finger's
+        platformTouches = true;
+        QPointF p(200, 500);
+        press(p);
+        for (int i = 0; i < 10; ++i) {
+            advance(8);
+            p.ry() -= 8;
+            move(p);
+        }
+        const bool dragging = list->property("dragging").toBool();
+        const double dragged = contentY(list);
+        backend->reportInsets(0, 100, 80);
+        const bool untouched = contentY(list) == dragged;
+        release(p);
+        QMetaObject::invokeMethod(list, "cancelFlick");
+        platformTouches = false;
+        c("insets: a list under the finger is not moved", dragging && dragged > -60 + 1 && untouched,
+          QStringLiteral("dragging %1 %2").arg(dragging).arg(where(list)));
+        goBack();
+        settle();
+
+        // BouncingScroller pages keep their own rule: the place relative to the content's
+        // start, so the top stays the top and a scrolled list moves with the margin
+        openInsetPage(false);
+        QQuickItem *bouncing = topPage(a);
+        const bool startsAtTop = near(contentY(bouncing), -100);
+        backend->reportInsets(0, 120, 80);
+        const bool staysAtTop = near(contentY(bouncing), -120);
+        bouncing->setProperty("contentY", 300);
+        backend->reportInsets(0, 100, 80);
+        c("insets: BouncingScroller page as before (top stays the top, a scrolled list keeps its place in the content)",
+          startsAtTop && staysAtTop && near(contentY(bouncing), 320), where(bouncing));
+        bouncing->setProperty("contentY", restEnd(bouncing));
+        backend->reportInsets(0, 100, 140);
+        c("insets: BouncingScroller page at its end stays there", near(contentY(bouncing), restEnd(bouncing)),
+          where(bouncing));
+        goBack();
+        settle();
+        backend->reportInsets(0, 0, 0);
+        baseline();
+    }
+
+    // NavigationBar properties that a page sets for the first time after its push: the
+    // attached object does not exist when the shell takes the page over.
+    void lateBarChecks(const Check &c)
+    {
+        openInsetPage(true);
+        const QString before = backend->titles.value(0);
+        const int actionsBefore = backend->actions.value(0);
+        QMetaObject::invokeMethod(root(), "setTopTitle", Q_ARG(QVariant, QStringLiteral("Late")));
+        c("late bar: a title set for the first time after the push reaches the bar",
+          before.isEmpty() && backend->titles.value(0) == "Late", backend->titles.value(0));
+        QMetaObject::invokeMethod(root(), "setTopTitle", Q_ARG(QVariant, QStringLiteral("Later")));
+        c("late bar: and its later changes", backend->titles.value(0) == "Later", backend->titles.value(0));
+        QMetaObject::invokeMethod(root(), "addTopAction");
+        c("late bar: an action added after the push reaches the bar",
+          actionsBefore == 0 && backend->actions.value(0) == 1,
+          QString::number(backend->actions.value(0)));
+        // the first page of the other tab, which is not shown: its title replaces the tab's
+        setTab(1);
+        const QString tabTitle = backend->titles.value(1);
+        QMetaObject::invokeMethod(root(), "setTopTitle", Q_ARG(QVariant, QStringLiteral("First")));
+        const QString first = backend->titles.value(1);
+        QMetaObject::invokeMethod(root(), "setTopTitle", Q_ARG(QVariant, QString()));
+        setTab(0);
+        c("late bar: a first page's late title replaces the tab's title, and gives way to it again",
+          tabTitle == "Tab 2" && first == "First" && backend->titles.value(1) == "Tab 2", first);
+        c("late bar: no push or pop reported for it", pushes() == 1 && pops() == 0, barInfo());
+        goBack();
+        settle();
+        baseline();
+    }
+
+    // The effect the shell draws for a backend without a system effect over Qt content
+    // (iOS 26): the test backend asks for it, and the item gets the accessibility settings
+    // the backend reports, also when they change.
+    void drawnEffectChecks(const Check &c)
+    {
+        backend->edgeEffect = ShellBackend::ScrollEdgeEffect::Drawn;
+        TestShellBackend::updateScrollEdges(shell);
+        const QQuickItem *blur = TestShellBackend::edgeBlur(shell);
+        const auto flag = [&](const char *name) { return blur && blur->property(name).toBool(); };
+        c("drawn effect: created for a backend that asks for it, settings off",
+          blur && !flag("reduceTransparency") && !flag("increaseContrast"), {});
+        backend->setAccessibility(true, false);
+        const bool reduced = flag("reduceTransparency") && !flag("increaseContrast");
+        backend->setAccessibility(false, true);
+        const bool contrast = !flag("reduceTransparency") && flag("increaseContrast");
+        backend->setAccessibility(false, false);
+        c("drawn effect: follows Reduce Transparency and Increase Contrast while it runs",
+          reduced && contrast && !flag("reduceTransparency") && !flag("increaseContrast"), {});
+        drawnEffectScrollChecks(c, blur);
+        backend->edgeEffect = ShellBackend::ScrollEdgeEffect::None;
+        TestShellBackend::updateScrollEdges(shell);
+        c("drawn effect: gone with a backend that has none", !TestShellBackend::edgeBlur(shell), {});
+    }
+
+    // Mean luma of a part of the window as it is rendered now, in steps of an 8 bit
+    // channel: rows y0..y1 (lp) of the columns right of the rows' squares and texts, where
+    // only the rows' dividing lines are. `sharpest`: how far the mean of one pixel row is
+    // from that of its neighbour at most, which is large where a line is not blurred.
+    double bandLuma(double y0, double y1, double *sharpest = nullptr)
+    {
+        const QImage image = w->grabWindow().convertToFormat(QImage::Format_Grayscale8);
+        const double scale = image.width() / w->width();
+        const int left = int(0.55 * image.width());
+        const int right = int(0.97 * image.width());
+        const int first = qBound(0, int(y0 * scale), image.height() - 1);
+        const int last = qBound(first + 1, int(y1 * scale), image.height());
+        double sum = 0;
+        double before = 0;
+        for (int row = first; row < last; ++row) {
+            const uchar *pixels = image.constScanLine(row);
+            long rowSum = 0;
+            for (int column = left; column < right; ++column)
+                rowSum += pixels[column];
+            const double mean = double(rowSum) / (right - left);
+            if (sharpest && row > first)
+                *sharpest = qMax(*sharpest, std::abs(mean - before));
+            before = mean;
+            sum += mean;
+        }
+        return sum / (last - first);
+    }
+
+    // The drawn effect while a finger moves a list slowly under the bars, with both looks.
+    // What drives the effect (the distances the shell gives it) must come in without going
+    // back and then hold still, and the rendered bands must not change from one frame to
+    // the next by more than a small part of one step of an 8 bit channel: on a screen with
+    // three pixels per logical pixel the blur of a row's dividing line used to come and go
+    // from frame to frame, a full step over the whole width, which showed as a flicker.
+    void drawnEffectScrollChecks(const Check &c, const QQuickItem *blur)
+    {
+        if (!blur)
+            return;
+        const AppShell::ScrollEdgeEffect effectBefore = shell->scrollEdgeEffect();
+        const double topBar = 100;
+        const double bottomBar = 140;
+        // inside the part of each band that is opaque with the soft look too
+        const double height = shell->height();
+        const double top0 = 8;
+        const double top1 = 0.7 * topBar;
+        const double bottom0 = height - 0.7 * bottomBar;
+        const double bottom1 = height - 8;
+        const auto distance = [&](const char *name) { return blur->property(name).toDouble(); };
+        for (const bool hard : { false, true }) {
+            const QString look = hard ? QStringLiteral("hard") : QStringLiteral("soft");
+            shell->setScrollEdgeEffect(hard ? AppShell::HardEdgeEffect : AppShell::SoftEdgeEffect);
+            openInsetPage(false);
+            backend->reportInsets(0, topBar, bottomBar);
+            const QQuickItem *list = n->m_routes.back()->page;
+            const bool rests = near(contentY(list), restTop(list)) && distance("topDistance") == 0
+                    && distance("bottomDistance") == ScrollEdgeLimit;
+
+            platformTouches = true;
+            QPointF p(200, 500);
+            press(p);
+            // the list goes under the top bars: the top distance only grows, through the
+            // range in which the band fades in, and the bottom one stays
+            bool grows = true;
+            bool fades = false;
+            bool bottomStays = true;
+            double last = 0;
+            for (int i = 0; i < 300; ++i) {
+                advance(8);
+                p.ry() -= 0.5;
+                move(p);
+                const double now = distance("topDistance");
+                grows &= now >= last;
+                fades |= now > 0 && now < 12;
+                bottomStays &= distance("bottomDistance") == ScrollEdgeLimit;
+                last = now;
+            }
+            c(QStringLiteral("drawn effect (%1): nothing at rest; the top distance only grows as a list goes under the bars").arg(look),
+              rests && grows && fades && last == ScrollEdgeLimit && bottomStays,
+              QStringLiteral("rests %1 grows %2 fades %3 top %4 %5").arg(rests).arg(grows).arg(fades)
+                      .arg(num(last), where(list)));
+
+            // back and forth under the finger, a third of a logical pixel per frame
+            bool still = true;
+            double topJump = 0;
+            double bottomJump = 0;
+            double blurred = 0;
+            double topBefore = 0;
+            double bottomBefore = 0;
+            for (int i = 0; i < 120; ++i) {
+                advance(8);
+                p.ry() += (i / 30) % 2 ? 1.0 / 3 : -1.0 / 3;
+                move(p);
+                still &= distance("topDistance") == ScrollEdgeLimit
+                        && distance("bottomDistance") == ScrollEdgeLimit;
+                const double topNow = bandLuma(top0, top1, &blurred);
+                const double bottomNow = bandLuma(bottom0, bottom1, &blurred);
+                if (i > 0) {
+                    topJump = qMax(topJump, std::abs(topNow - topBefore));
+                    bottomJump = qMax(bottomJump, std::abs(bottomNow - bottomBefore));
+                }
+                topBefore = topNow;
+                bottomBefore = bottomNow;
+            }
+            release(p);
+            QMetaObject::invokeMethod(n->m_routes.back()->page, "cancelFlick");
+            platformTouches = false;
+            // the rows between the bars, for comparison
+            double sharp = 0;
+            bandLuma(topBar + 20, height - bottomBar - 30, &sharp);
+            const double backdrop = qGray(w->color().rgb());
+            c(QStringLiteral("drawn effect (%1): the distances hold still while the list moves under the bars").arg(look),
+              still, {});
+            // a dividing line that is not blurred makes its pixel row differ by tens of
+            // steps; blurred it lightens the window's color by less than one
+            c(QStringLiteral("drawn effect (%1): the bands show the blurred rows on the window's color").arg(look),
+              sharp > 10 && blurred < 2 && topBefore > backdrop && topBefore < backdrop + 3
+                  && bottomBefore > backdrop && bottomBefore < backdrop + 3,
+              QStringLiteral("sharpest row step: %1 between the bars, %2 in the bands; luma: top %3, bottom %4, window %5")
+                      .arg(num(sharp), num(blurred), num(topBefore), num(bottomBefore), num(backdrop)));
+            c(QStringLiteral("drawn effect (%1): no flicker in the bands while the list moves slowly").arg(look),
+              topJump < FlickerLimit && bottomJump < FlickerLimit,
+              QStringLiteral("largest change between two frames: top %1, bottom %2 (limit %3)")
+                      .arg(num(topJump), num(bottomJump), num(FlickerLimit)));
+            goBack();
+            settle();
+            backend->reportInsets(0, 0, 0);
+            baseline();
+        }
+        shell->setScrollEdgeEffect(effectBefore);
+    }
+
+    // The Qt Quick backend instead of the test's: its bars lie over the pages too and
+    // report their heights after the pages exist; a switch of the backend at run time takes
+    // the insets away and brings new ones.
+    void backendSwitchChecks(const Check &c)
+    {
+        openInsetPage(true);
+        QQuickItem *list = n->m_routes.back()->page;
+        backend = nullptr;
+        TestShellBackend::uninstall(shell);
+        // the bars are laid out with the next frame
+        QElapsedTimer waited;
+        waited.start();
+        while (shell->bottomInset() == 0 && waited.elapsed() < 2000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        const double top = shell->topInset();
+        c("backend switch: plain list rests below the Qt Quick backend's bars",
+          TestShellBackend::installed(shell) && top > 0 && shell->bottomInset() > 0
+              && list->property("topMargin").toDouble() == top && near(contentY(list), -top),
+          QStringLiteral("insets %1/%2 %3").arg(num(top), num(shell->bottomInset()), where(list)));
+        backend = TestShellBackend::install(shell);
+        c("backend switch: and at its top without bars again",
+          list->property("topMargin").toDouble() == 0 && near(contentY(list), 0), where(list));
+        goBack();
+        settle();
+        baseline();
+    }
+
     bool logic()
     {
         PageNavigator *a = navs[0];
@@ -819,6 +1180,11 @@ private:
         a->setProperty("pageColor", colorBefore);
         goBack();
         settle();
+
+        insetChecks(c);
+        lateBarChecks(c);
+        drawnEffectChecks(c);
+        backendSwitchChecks(c);
 
         line(QStringLiteral("# logic=%1").arg(ok ? "OK" : "FAIL"));
         return true;

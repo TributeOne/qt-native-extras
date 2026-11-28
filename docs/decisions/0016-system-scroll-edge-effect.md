@@ -50,9 +50,10 @@ place (`IosShellBackend::scrollEdgeEffect()`):
   its empty content, so the effect comes and goes as under a UIKit list.
 - **iOS 26: an effect drawn by Qt Quick**, by the shell itself, with no code in a page
   (`ScrollEdgeBlur.qml`, taken from the experiment's `EdgeBlur.qml` in its mode `mask`):
-  the strip of the current tab under the bars is captured, blurred with `MultiEffect`
-  and shown through a gradient mask (soft) or over the bars' area with a hairline
-  (hard). It is driven by the same distances, so it is absent, and costs nothing, while
+  the strip of the current tab under the bars is captured, blurred (with
+  `MultiEffect` at first, since with the shell's own shaders, see below) and shown
+  faded out towards the page (soft) or over the bars' area with a hairline (hard). It
+  is driven by the same distances, so it is absent, and costs nothing, while
   nothing is under the bars.
 
 The Qt Quick backend gets no effect: its bars are opaque.
@@ -99,11 +100,17 @@ system's.
   reads a few properties and sets one content offset in UIKit. The frame rate with the
   effect still has to be measured on a device.
 - iOS 26: a second rendering pass of the strip under the bars and a blur, on frames that
-  change while content is under the bars; 60 fps on an iPhone 16 (60 Hz). The app needs
-  the Qt Quick Effects module. The look is the shell's guess, set by eye against iOS 27:
+  change while content is under the bars; 60 fps on an iPhone 16 (60 Hz) with
+  `MultiEffect`, which drew the blur at first. It flickered there while a list moved
+  slowly (the faint blur of a thin line changed its strength from frame to frame and
+  was rounded to 8 bits), so the blur is now three passes of the shell's own shaders:
+  building the module needs Qt Shader Tools, and an app no longer needs the Qt Quick
+  Effects module. The look is the shell's guess, set by eye against iOS 27:
   it only blurs where the system also lightens, its hard look has the hairline of iOS 27
-  where the hard style of iOS 26 itself has none, its soft look blurs where the soft
-  style of iOS 26 itself only fades, and it ignores the accessibility settings.
+  where the hard style of iOS 26 itself has none, and its soft look blurs where the soft
+  style of iOS 26 itself only fades. Of the accessibility settings it follows Reduce
+  Transparency and Increase Contrast, by rules of the shell's own (`docs/shell.md`); it
+  ignored them when this record was written.
 - On iOS 27 the look belongs to the system and changes with it. These things were found
   by trying (iPhone 15 Pro Max, iOS 27.2.1), not in the documentation, and a later iOS
   version may

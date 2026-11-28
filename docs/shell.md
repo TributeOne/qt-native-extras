@@ -77,13 +77,36 @@ The app never tells the bars to push, pop or move. The shell follows each tab's
 the bar's titles with the pages on every frame of a transition or back swipe. A tap on the
 bar's back button pops the navigator.
 
+A page may set its `NavigationBar` properties at any time, also for the first time after
+it was pushed (a title that comes with a network reply, set from a handler with
+`page.NavigationBar.title = ...`): the bar follows.
+
+The margins are all a list needs. The insets reach a page after its first layout (the
+bars report them once they are shown, and a page learns them when it is put into its
+tab), and they change later: with the search field and the keyboard, with the accessory
+bar, on rotation, with another backend. A `Flickable` keeps its `contentY` when a margin
+grows, which would leave a list that rests at its top with its first rows under the bars.
+So the shell keeps such a list where it rests: when the margins of a page's list change
+while it is at its top, it is at its top afterwards, and likewise at its end (the last
+row stays above the accessory bar or the keyboard that came up). This holds for every
+page of a tab, covered pages and tabs that are not shown included, with both backends
+and whether or not there is a scroll edge effect. A list that was scrolled somewhere else
+keeps its place, and a list that is moving (under a finger or in a fling) is not touched.
+Lists with a `BouncingScroller` did this for their top before and behave as they did.
+The list is found as for the [scroll edge effect](#scroll-edge-effect): the page itself
+if it is a `Flickable`, else the first `Flickable` among its descendants that is not
+hidden, looked up when the shell takes the page over and again when its tab is shown; a
+list that a page creates later is not known before that. A list that is first seen
+resting exactly where its top would be without a top margin counts as resting at its
+top.
+
 ### Types
 
 | Type | Properties, signals |
 |---|---|
 | `AppShell` (Item) | `backend`: `AppShell.Automatic` (default), `Native`, `QtQuick`. `activeBackend` (read-only): `Native` or `QtQuick`. `nativeAvailable` (read-only). `tabs` (read-only list of the `ShellTab` children, in their order). `currentIndex`. `accessory`: a `ShellAccessory` or null. `topInset`, `bottomInset` (read-only): what the bars cover of the current tab. `scrollEdgeEffect`: `AppShell.AutomaticEdgeEffect` (default), `SoftEdgeEffect`, `HardEdgeEffect`, `NoEdgeEffect`; see [Scroll edge effect](#scroll-edge-effect). Attached to any item inside a tab: `AppShell.topInset`, `AppShell.bottomInset` |
 | `ShellTab` (Item) | `title`. `icon.name`, `icon.source`. `role`: `ShellTab.Standard` (default) or `ShellTab.Search`. `searchText` (read-only): the search field's text, live, `""` when the search ends. `navigator`: the tab's `PageNavigator`; the first one among the children unless set. `topInset`, `bottomInset` (read-only). The children are the tab's content |
-| `NavigationBar` (attached to a page's root item) | `NavigationBar.title`. `NavigationBar.trailingActions`: list of `ShellAction`, the first one outermost |
+| `NavigationBar` (attached to a page's root item) | `NavigationBar.title`. `NavigationBar.trailingActions`: list of `ShellAction`, the first one outermost. Both may be set after the push |
 | `ShellAction` | `text`. `icon.name`, `icon.source`. `enabled`. `trigger()`. Signal `triggered()` |
 | `ShellAccessory` | `title`, `subtitle`, `image` (URL), `actions` (list of `ShellAction`), `visible`. Signal `tapped()` |
 
@@ -121,7 +144,8 @@ anew.
 
 The backends implement one private C++ interface (`shellbackend_p.h`): the shell tells a
 backend the tabs, each tab's bar entries, the transition values and the accessory; the
-backend reports tab selections, back taps, the search text and the insets. A third
+backend reports tab selections, back taps, the search text and the insets, and says which
+of the system's accessibility settings the drawn scroll edge effect has to follow. A third
 implementation, without bars, is the test backend of `tests/auto`.
 
 ## Scroll edge effect
@@ -169,7 +193,8 @@ The rule is in one place, `IosShellBackend::scrollEdgeEffect()` in
   floating tab bar on iOS 27 too, and the hard style puts a band with a line behind the
   tab bar. There is no setting per page or per tab and nothing to tune. On iOS 27 blur,
   fade and height are the system's and follow its appearance and accessibility settings;
-  on iOS 26 they are the shell's (see "The effect drawn by Qt Quick" below).
+  on iOS 26 they are the shell's, which follows Reduce Transparency and Increase Contrast
+  by rules of its own (see "The effect drawn by Qt Quick" below).
 - **Page transitions.** UIKit gives every page its own effect, which moves with the page.
   Here one band per tab spans the width, so during a push, a pop or a back swipe it goes
   from the state of the page below to the state of the top page in step with how far the
@@ -186,13 +211,15 @@ The rule is in one place, `IosShellBackend::scrollEdgeEffect()` in
   reported beyond that, so a long list in full flight does not talk to UIKit at all. The
   frame rate with the effect has not been measured on a device yet.
 - **Cost on iOS 26.** While content is under the bars at an end, the strip of the tab
-  under those bars is rendered a second time into a texture and blurred (`MultiEffect`)
-  on every frame that changes. An end with nothing under it, `NoEdgeEffect` and the Qt
+  under those bars is rendered a second time into a texture and blurred (three passes
+  of the shell's own shaders over a texture of one texel per 4 x 4 logical pixels) on
+  every frame that changes. An end with nothing under it, `NoEdgeEffect` and the Qt
   Quick backend cost nothing: nothing is captured, and without the effect the item does
   not exist. Measured on an iPhone 16 (60 Hz, iOS 26.7.2) on the Scroll physics page
-  while the list moved under both bars: 60 fps with None, Soft and Hard. Not measured on
-  a 120 Hz device with iOS 26. The app needs the Qt Quick Effects module at run time
-  (`QtQuick.Effects`; a statically linked app gets it through the import scan).
+  while the list moved under both bars, with the blur the effect had first
+  (`MultiEffect`): 60 fps with None, Soft and Hard. Not measured again with the shell's
+  own shaders, and not on a 120 Hz device with iOS 26. The app needs nothing for it at
+  run time; building the module needs Qt Shader Tools.
 
 ### The system's effect (iOS 27 or later)
 
@@ -238,11 +265,21 @@ What is drawn instead (`ScrollEdgeBlur.qml`, one item over the shell's tabs, cre
 `AppShell` when the backend asks for it):
 
 - The strip of the current tab under the bars (and 16 logical pixels beyond) is captured
-  live with a `ShaderEffectSource`, put on the window's color and blurred with
-  `MultiEffect`. The window's color is needed for a tab whose content has no background
-  of its own; content behind the `AppShell` item other than the window's color is not
-  part of the picture.
-- Soft: a gradient mask, opaque over the outer three quarters of the bars' area and clear
+  live with a `ShaderEffectSource`, put on the window's color and blurred. The window's
+  color is needed for a tab whose content has no background of its own; content behind
+  the `AppShell` item other than the window's color is not part of the picture.
+- The blur is the shell's own (`scrolledgereduce.frag`, `scrolledgeblur.frag`,
+  `scrolledgeband.frag`): the strip is reduced to cells of 4 x 4 logical pixels, each
+  the mean of all the pixels around it, the cells are blurred with a Gaussian of 14
+  logical pixels in 16 bit float textures, and the result is dithered. It was
+  `MultiEffect` (blur 1, blurMax 64) at first, and the Gaussian is fitted to that look.
+  `MultiEffect` flickered on the iPhone 16: the blur of a list's dividing line is
+  fainter than one step of an 8 bit channel, on a screen with three pixels per logical
+  pixel its strength changed from frame to frame as the line moved, and rounded to 8
+  bits that was a band over the whole width, one step lighter, that came and went
+  while a list moved slowly. The route test checks for it (`drawn effect` checks in
+  `tests/auto/routetest.cpp`).
+- Soft: a fade, opaque over the outer three quarters of the bars' area and clear
   16 pixels beyond it. Hard (top only): no mask, the blur ends at the bars' lower edge
   with a hairline of one device pixel in the system's separator color for the window's
   lightness. The bottom edge is always soft; with the search tab's keyboard up the strip
@@ -261,8 +298,29 @@ How close it is to the system's looks (compared by screenshots, not by numbers):
   background without blur, and that hard look has no hairline. The drawn effect follows
   the looks named in the table above (blur; hairline) on purpose, so that an app gets
   the same two looks on both systems.
-- It does not follow the system's accessibility settings (Reduce Transparency, Increase
-  Contrast), and it is a second rendering pass where the system's costs Qt nothing.
+- It is a second rendering pass where the system's costs Qt nothing.
+
+Accessibility settings. The system's bars and its own effect follow Reduce Transparency
+and Increase Contrast (Settings, Accessibility, Display & Text Size) by themselves. The
+drawn effect is told: the iOS backend reads `UIAccessibility.isReduceTransparencyEnabled`
+and `UIAccessibility.isDarkerSystemColorsEnabled`, listens to their change notifications
+and passes both on through the backend interface, so a change takes effect while the app
+runs.
+
+| Setting | Soft | Hard (top only) |
+|---|---|---|
+| Reduce Transparency | no blur, nothing is captured: the bars' area is filled with the window's color, opaque, and that color fades out over the 16 pixels beyond the bars | no blur: the bars' area is filled with the window's color, opaque, and ends at the bars' lower edge with the hairline |
+| Increase Contrast | as without, plus a line at the lower edge of the top bars | the hairline becomes that line |
+| both | the opaque band with the line | the opaque band with the line |
+
+The line of Increase Contrast is one logical pixel high, black (white on a dark window)
+at 60 % opacity, where the hairline is one device pixel in the separator color. The
+bottom edge gets no line: the system outlines its floating tab bar itself and has no
+line across the screen there. With Reduce Transparency an edge still comes in over the
+first 12 pixels that content reaches under its bars, and a list at rest has nothing over
+it, as without the setting. These looks are the shell's choice, made so that no text
+shows under the clock and the title; they were looked at on the desktop (the test host
+with its test backend), not yet next to the system's bars on an iPhone with iOS 26.
 
 See [decision 0016](decisions/0016-system-scroll-edge-effect.md).
 

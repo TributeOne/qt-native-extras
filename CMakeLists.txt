@@ -18,7 +18,8 @@ endif()
 option(NATIVEEXTRAS_BUILD_TESTS "Build the automated tests (tests/auto)" ${nativeextras_default_dev})
 option(NATIVEEXTRAS_BUILD_EXAMPLES "Build the gallery app (examples/gallery)" ${nativeextras_default_dev})
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
+# ShaderTools: a build tool only (qt_add_shaders in src/shell), nothing an app links
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick ShaderTools)
 qt_standard_project_setup(REQUIRES 6.8)
 
 if(IOS)

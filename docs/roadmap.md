@@ -21,16 +21,7 @@ component wherever the platform has one users know
 "Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Android,
 Linux or Windows. "–" means the module compiles nowhere else or does nothing there.
 
-## 1. Round off iOS
-
-- A plain `ListView` (without `BouncingScroller`) can start under the bar when the insets
-  arrive after its first layout; solve it in the shell instead of in each page.
-- Hand test of the media session on iOS 26 (done on iOS 27 only).
-- The scroll edge effect drawn on iOS 26 should respect Reduce Transparency and Increase
-  Contrast.
-- Pick up `NavigationBar` properties that are set after a page was pushed.
-
-## 2. Android: foundation
+## 1. Android: foundation
 
 - Build the gallery for Android and run it in the emulator, with the Qt Quick backend.
 - Edge to edge: content under the status bar and the gesture bar, insets reported through
@@ -39,7 +30,7 @@ Linux or Windows. "–" means the module compiles nowhere else or does nothing t
   where the system offers it.
 - A way to run the automated comparison tests and to drive the gallery in the emulator.
 
-## 3. Android: media session
+## 2. Android: media session
 
 - Backend for `MediaSession` on Android: the system media session, the media notification
   with its controls, audio focus (interruptions) and the "becoming noisy" event
@@ -47,7 +38,7 @@ Linux or Windows. "–" means the module compiles nowhere else or does nothing t
 - What the app must provide itself (a foreground service while playing) is documented
   like the `audio` background mode on iOS.
 
-## 4. Android: scroll physics and page transitions
+## 3. Android: scroll physics and page transitions
 
 - Port Flutter's Android scroll behavior (clamping physics with the stretch overscroll)
   and its Android page transition, verified against the Python reference like the iOS
@@ -56,7 +47,7 @@ Linux or Windows. "–" means the module compiles nowhere else or does nothing t
   with the other one selectable. This probably means renaming `BouncingScroller`; that is
   a decision of its own.
 
-## 5. Android: native bars
+## 4. Android: native bars
 
 - A native backend for `AppShell` on Android with the platform's own Material
   components (navigation bar, top app bar, search), over the Qt content, as on iOS.
@@ -65,14 +56,14 @@ Linux or Windows. "–" means the module compiles nowhere else or does nothing t
   TalkBack and predictive back rather than on something Qt cannot draw. A decision record
   comes before the work.
 
-## 6. Desktop: media session
+## 5. Desktop: media session
 
 - macOS backend (the system's Now Playing; works on current macOS, no Liquid Glass
   needed).
 - Linux backend over MPRIS, tested with KDE Plasma.
 - Windows backend over the system media transport controls.
 
-## 7. Desktop: shell
+## 6. Desktop: shell
 
 - On KDE Plasma the platform's components are Qt's own (Kirigami and the Breeze style),
   so the Qt Quick backend is the native one there; the work is to make sure it picks up

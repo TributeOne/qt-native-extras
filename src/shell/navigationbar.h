@@ -21,7 +21,8 @@ namespace NativeExtras {
 //         ]
 //     }
 //
-// The shell reads it when the navigator shows the page and follows later changes. A tab's
+// The shell reads it when the navigator shows the page and follows later changes, also of
+// a page that sets its first NavigationBar property only after it was pushed. A tab's
 // first page without a title shows the tab's title. The back button is the shell's.
 class NavigationBarAttached : public QObject
 {

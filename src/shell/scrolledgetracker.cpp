@@ -5,6 +5,8 @@
 
 #include <QVariant>
 
+#include <algorithm>
+
 namespace NativeExtras {
 
 namespace {
@@ -15,6 +17,21 @@ bool isFlickable(const QQuickItem *item)
     return item->inherits("QQuickFlickable");
 }
 
+qreal read(const QQuickItem *flickable, const char *property)
+{
+    return flickable->property(property).toReal();
+}
+
+// half a logical pixel: a position that was computed from the same numbers
+bool near(qreal a, qreal b)
+{
+    return qAbs(a - b) < 0.5;
+}
+
+// The item itself or the first Flickable among its descendants that is not hidden. Inside
+// a hidden item (a tab that is not shown, a covered page) nothing is visible and nothing
+// can be told apart, so every child counts there; refresh() looks again when the tab is
+// shown.
 QQuickItem *findFlickable(QQuickItem *item, int depth = 0)
 {
     if (isFlickable(item))
@@ -23,7 +40,7 @@ QQuickItem *findFlickable(QQuickItem *item, int depth = 0)
         return nullptr;
     const QList<QQuickItem *> children = item->childItems();
     for (QQuickItem *child : children) {
-        if (!child->isVisible())
+        if (!child->isVisible() && item->isVisible())
             continue;
         if (QQuickItem *found = findFlickable(child, depth + 1))
             return found;
@@ -71,7 +88,97 @@ void ScrollEdgeTracker::refresh()
 {
     follow(m_top, m_top.page);
     follow(m_below, m_below.page);
+    for (Rest &rest : m_stack)
+        followRest(rest);
     update();
+}
+
+void ScrollEdgeTracker::setStack(const QList<QQuickItem *> &pages)
+{
+    QList<Rest> stack;
+    for (QQuickItem *page : pages) {
+        if (!page)
+            continue;
+        Rest rest;
+        rest.page = page;
+        // a page that stays keeps what is known of it
+        for (const Rest &old : std::as_const(m_stack)) {
+            if (old.page == page)
+                rest = old;
+        }
+        stack.append(rest);
+    }
+    for (const Rest &old : std::as_const(m_stack)) {
+        const bool kept = std::any_of(stack.cbegin(), stack.cend(), [&](const Rest &rest) {
+            return rest.flickable == old.flickable;
+        });
+        if (old.flickable && !kept)
+            disconnect(old.flickable, nullptr, this, SLOT(marginsChanged()));
+    }
+    m_stack = stack;
+    for (Rest &rest : m_stack)
+        followRest(rest);
+}
+
+void ScrollEdgeTracker::followRest(Rest &rest)
+{
+    QQuickItem *flickable = rest.page ? findFlickable(rest.page) : nullptr;
+    if (flickable == rest.flickable)
+        return;
+    if (rest.flickable)
+        disconnect(rest.flickable, nullptr, this, SLOT(marginsChanged()));
+    rest.flickable = flickable;
+    if (!flickable)
+        return;
+    connect(flickable, SIGNAL(topMarginChanged()), this, SLOT(marginsChanged()));
+    connect(flickable, SIGNAL(bottomMarginChanged()), this, SLOT(marginsChanged()));
+    // A page is created first and put into its tab afterwards, where it learns the insets:
+    // by the time the shell sees it, its top margin has grown from nothing already. So a
+    // list that is seen for the first time counts as last seen without margins, and one
+    // that rests where its top would be without a top margin is moved to its top.
+    rest.topMargin = 0;
+    rest.bottomMargin = read(flickable, "bottomMargin");
+    keepAtRest(rest);
+}
+
+void ScrollEdgeTracker::marginsChanged()
+{
+    for (Rest &rest : m_stack) {
+        if (rest.flickable == sender())
+            keepAtRest(rest);
+    }
+}
+
+// The margins of `rest` are not the ones it was last seen with: a list that rested at its
+// top with the old ones goes to its top with the new ones, likewise at its end. A list
+// anywhere else was scrolled there and keeps its place, and a list that is moving belongs
+// to the finger or to its own animation. Flickable itself brings a list back in range when
+// a margin shrinks, and BouncingScroller keeps the place relative to the content's start;
+// both have happened already when this runs, and then there is nothing left to do.
+void ScrollEdgeTracker::keepAtRest(Rest &rest)
+{
+    const QQuickItem *flickable = rest.flickable;
+    const qreal oldTop = rest.topMargin;
+    const qreal oldBottom = rest.bottomMargin;
+    rest.topMargin = read(flickable, "topMargin");
+    rest.bottomMargin = read(flickable, "bottomMargin");
+    if (flickable->property("moving").toBool() || flickable->property("dragging").toBool())
+        return;
+    const qreal y = read(flickable, "contentY");
+    const qreal origin = read(flickable, "originY");
+    const qreal extent = origin + read(flickable, "contentHeight") - flickable->height();
+    const qreal oldStart = origin - oldTop;
+    const qreal oldEnd = extent + oldBottom;
+    const qreal start = origin - rest.topMargin;
+    qreal target;
+    if (near(y, oldStart))
+        target = start;
+    else if (oldEnd > oldStart && near(y, oldEnd))
+        target = qMax(start, extent + rest.bottomMargin);
+    else
+        return;
+    if (!near(y, target))
+        rest.flickable->setProperty("contentY", target);
 }
 
 void ScrollEdgeTracker::follow(Source &source, QQuickItem *page)

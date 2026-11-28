@@ -6,11 +6,27 @@
 #include "pagenavigator.h"
 #include "scrolledgetracker_p.h"
 
+#include <algorithm>
+
 namespace NativeExtras {
+
+namespace {
+
+// every tab there is, for barCreated(); tabs live on the GUI thread
+QList<ShellTab *> &allTabs()
+{
+    static QList<ShellTab *> tabs;
+    return tabs;
+}
+
+} // namespace
 
 ShellTab::ShellTab(QQuickItem *parent)
     : QQuickItem(parent), m_icon(new ShellIcon(this)), m_scrollEdges(new ScrollEdgeTracker(this))
 {
+    allTabs().append(this);
+    // without a navigator the tab's own content is what scrolls
+    m_scrollEdges->setStack({ this });
     connect(m_scrollEdges, &ScrollEdgeTracker::changed, this, [this] {
         if (m_shell)
             m_shell->tabScrollEdgesChanged(this);
@@ -20,7 +36,10 @@ ShellTab::ShellTab(QQuickItem *parent)
     connect(this, &ShellTab::iconChanged, this, &ShellTab::notifyTabChanged);
 }
 
-ShellTab::~ShellTab() = default;
+ShellTab::~ShellTab()
+{
+    allTabs().removeOne(this);
+}
 
 void ShellTab::setTitle(const QString &title)
 {
@@ -118,20 +137,46 @@ void ShellTab::syncPages()
     else
         m_scrollEdges->setPages(newTop, nullptr);
     m_pages = pages;
+    // every page's list rests at its top when the insets change, the covered ones' too
+    QList<QQuickItem *> stack;
+    for (const QPointer<QQuickItem> &page : std::as_const(m_pages))
+        stack.append(page);
+    if (stack.isEmpty())
+        stack.append(this);
+    m_scrollEdges->setStack(stack);
     for (const QPointer<NavigationBarAttached> &bar : std::as_const(m_bars)) {
         if (bar)
             bar->disconnect(this);
     }
     m_bars.clear();
+    // a page without a NavigationBar object yet is followed once it gets one (barCreated)
     for (const QPointer<QQuickItem> &page : std::as_const(m_pages)) {
-        if (NavigationBarAttached *bar = NavigationBar::of(page)) {
-            connect(bar, &NavigationBarAttached::titleChanged, this, &ShellTab::barContentChanged);
-            connect(bar, &NavigationBarAttached::trailingActionsChanged, this,
-                    &ShellTab::barContentChanged);
-            m_bars.append(bar);
-        }
+        if (NavigationBarAttached *bar = NavigationBar::of(page))
+            followBar(bar);
     }
     barContentChanged();
+}
+
+void ShellTab::followBar(NavigationBarAttached *bar)
+{
+    connect(bar, &NavigationBarAttached::titleChanged, this, &ShellTab::barContentChanged);
+    connect(bar, &NavigationBarAttached::trailingActionsChanged, this,
+            &ShellTab::barContentChanged);
+    m_bars.append(bar);
+}
+
+// The object is created right before its first property is set, so nothing has changed
+// yet: following it is enough, the property's change signal comes next.
+void ShellTab::barCreated(QObject *page, NavigationBarAttached *bar)
+{
+    for (ShellTab *tab : std::as_const(allTabs())) {
+        const auto &pages = tab->m_pages;
+        const bool taken = std::any_of(pages.cbegin(), pages.cend(), [page](const auto &known) {
+            return known.data() == page;
+        });
+        if (taken)
+            tab->followBar(bar);
+    }
 }
 
 void ShellTab::barContentChanged()

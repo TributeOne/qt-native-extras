@@ -52,7 +52,7 @@ Early. The APIs are not stable and nothing is packaged.
 | Scroll physics, page transitions | Compared with a reference of the Flutter classes in automated tests; used on an iPhone at 120 Hz |
 | App shell, native backend | iOS 26 or later; passed its hand test (`tests/manual/shell.md`) on iPhones with iOS 26.7 and iOS 27.2. The scroll edge effect is the system's on iOS 27 and drawn by Qt Quick on iOS 26 |
 | App shell, Qt Quick backend | Runs on macOS and iOS |
-| Media session | iOS backend, passed its hand test on an iPhone with iOS 27.2 (`tests/manual/media.md`); automated test of the platform-independent part. No other backends yet |
+| Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2; automated test of the platform-independent part. No other backends yet |
 | Android, Linux, Windows backends | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
 The modules grow with what real apps need ([decision 0005](docs/decisions/0005-scope-driven-by-real-apps.md)).
@@ -164,7 +164,8 @@ Things to know:
 
 ## Build and test
 
-Requirements: Qt 6.8 or later (developed with 6.11.3), CMake 3.21 or later, Ninja,
+Requirements: Qt 6.8 or later with the Qt Shader Tools module (developed with 6.11.3),
+CMake 3.21 or later, Ninja,
 Python 3; for iOS, Xcode. The paths below assume Qt in `~/Qt/6.11.3`.
 
 ### macOS

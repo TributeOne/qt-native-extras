@@ -39,8 +39,10 @@ class ShellBackend;
 // whole shell and the bars lie over it; `topInset` and `bottomInset` (also per tab, and as
 // attached properties AppShell.topInset and AppShell.bottomInset of any item inside a tab)
 // say how much of it they cover, so that a page can give its list those margins and let
-// the content scroll under the bars. The shell is meant to fill its window, and the window
-// to extend under the system's bars (Qt.ExpandedClientAreaHint).
+// the content scroll under the bars. The insets come and change after a page's first
+// layout; a list that rests at its top or at its end is kept there when its margins
+// change (ScrollEdgeTracker). The shell is meant to fill its window, and the window to
+// extend under the system's bars (Qt.ExpandedClientAreaHint).
 class AppShell : public QQuickItem
 {
     Q_OBJECT

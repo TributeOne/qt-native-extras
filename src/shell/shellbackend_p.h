@@ -48,6 +48,12 @@ public:
     // AppShell::scrollEdgeEffect changed (also once after tabsChanged). With NoEdgeEffect
     // the shell reports no distances, so a backend only has to tell the other three apart.
     virtual void scrollEdgeEffectChanged() { }
+    // Only for ScrollEdgeEffect::Drawn: the system's accessibility settings the drawn effect
+    // follows as the system's own bars do. Reduce Transparency: no blur and nothing shows
+    // through; Increase Contrast: a clearly visible edge. A backend whose settings change
+    // while the app runs calls scrollEdgeAppearanceChanged().
+    virtual bool reduceTransparency() const { return false; }
+    virtual bool increaseContrast() const { return false; }
     // only for ScrollEdgeEffect::System
     virtual void scrollEdgesChanged(int tab, qreal top, qreal bottom)
     {
@@ -68,6 +74,8 @@ protected:
     void setSearchText(int tab, const QString &text);
     // what the bars cover of the shell while tab `tab` is shown
     void setInsets(int tab, qreal top, qreal bottom) { m_shell->setInsets(tab, top, bottom); }
+    // reduceTransparency() or increaseContrast() changed
+    void scrollEdgeAppearanceChanged() { m_shell->updateEdgeBlur(); }
 
 private:
     AppShell *m_shell;
