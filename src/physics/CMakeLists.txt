@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# NativeExtras.Physics: iOS-style bouncing scroll physics and scroll gestures for a Flickable.
+nativeextras_add_module(Physics
+    SOURCES flutterphysics.h flutterphysics.cpp bouncingscroller.h bouncingscroller.cpp
+    PRIVATE_LIBRARIES NativeExtrasCore
+    IMPORT_MODULES Core
+)

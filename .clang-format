@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Equivalent of the Qt Coding Style (https://wiki.qt.io/Qt_Coding_Style), written after
+# Qt's own _clang-format. Format the lines you touch; do not reformat ported code wholesale.
+---
+BasedOnStyle: WebKit
+Standard: c++17
+ColumnLimit: 100
+IndentWidth: 4
+UseTab: Never
+PointerAlignment: Right
+AccessModifierOffset: -4
+NamespaceIndentation: None
+FixNamespaceComments: true
+BreakBeforeBraces: Custom
+BraceWrapping:
+    AfterClass: true
+    AfterControlStatement: false
+    AfterEnum: false
+    AfterFunction: true
+    AfterNamespace: false
+    AfterObjCDeclaration: false
+    AfterStruct: true
+    AfterUnion: false
+    BeforeCatch: false
+    BeforeElse: false
+    IndentBraces: false
+BreakBeforeBinaryOperators: NonAssignment
+BreakBeforeTernaryOperators: true
+BreakConstructorInitializers: BeforeColon
+AlignAfterOpenBracket: true
+AlignTrailingComments: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+AlwaysBreakTemplateDeclarations: true
+BinPackArguments: true
+BinPackParameters: true
+CommentPragmas: "^!|^:"
+ConstructorInitializerIndentWidth: 4
+ContinuationIndentWidth: 8
+Cpp11BracedListStyle: false
+IndentCaseLabels: false
+IndentPPDirectives: AfterHash
+KeepEmptyLinesAtTheStartOfBlocks: false
+SortIncludes: false
+SpaceAfterTemplateKeyword: false
+SpaceBeforeCpp11BracedList: false
+SpacesInContainerLiterals: false
+ForEachMacros:
+    - foreach
+    - Q_FOREACH
+    - forever
+...

@@ -1,0 +1,26 @@
+# Decisions
+
+This directory records the decisions that shape the project and the reasons behind them
+(architecture decision records). Read it to understand why something is the way it is
+before changing it.
+
+| No. | Decision |
+|---|---|
+| [0001](0001-why-qt.md) | Build on Qt |
+| [0002](0002-native-components-over-qt-content.md) | Put real native components over Qt content |
+| [0003](0003-port-from-flutter-and-verify.md) | Port proven behavior from Flutter and verify it by measurement |
+| [0004](0004-one-interface-per-feature.md) | One interface per feature, one backend per platform |
+| [0005](0005-scope-driven-by-real-apps.md) | Only what a real app needs, shown in a gallery |
+| [0006](0006-license-bsd-3-clause.md) | License: BSD 3-Clause |
+| [0007](0007-implementation-language-cpp-qml.md) | Implementation language: C++ and QML |
+| [0008](0008-name-and-terminology.md) | Name and terminology |
+| [0009](0009-follow-qt-conventions.md) | Follow Qt's own conventions |
+| [0010](0010-separate-from-the-experiment.md) | A new repo, separate from the experiment |
+| [0011](0011-plain-gallery.md) | A plain gallery, separate from the test host |
+
+## Adding a record
+
+- One decision per file, named `NNNN-short-title.md` with the next free number.
+- Sections: Context (the situation and the options), Decision, Consequences.
+- A record is not rewritten when a decision changes. Add a new record and set the old
+  one's status to `superseded by NNNN`.
