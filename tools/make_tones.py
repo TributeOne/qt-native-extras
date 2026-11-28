@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Generates three quiet 30 s test tracks (soft chords with a slow swell) as 16-bit mono
-# WAV, for the placeholder player in src/media/ios/SystemMedia.swift. Standard library only.
+# WAV, for the tone player of the gallery's Media page. Standard library only.
 # Usage: python3 tools/make_tones.py audio
 import math, struct, sys, wave
 from pathlib import Path

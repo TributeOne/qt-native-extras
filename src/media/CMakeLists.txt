@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# NativeExtras.Media: lock screen and Control Center controls and the audio session (iOS);
-# a stub elsewhere. Standalone: no dependency on the other modules.
+# NativeExtras.Media: MediaSession, the app's entry in the system's media controls (lock
+# screen, Control Center, headphone buttons) with the audio session on iOS; no backend
+# elsewhere yet. It never plays audio. Standalone: no dependency on the other modules.
 if(IOS)
-    set(platform_sources systemmedia_ios.mm ios/SystemMedia.swift)
+    set(platform_sources mediasession_ios.mm ios/MediaSessionController.swift)
 else()
-    set(platform_sources systemmedia_stub.cpp)
+    set(platform_sources mediasession_stub.cpp)
 endif()
 
 nativeextras_add_module(Media
-    SOURCES systemmedia.h ${platform_sources}
+    SOURCES mediasession.h mediasession.cpp mediametadata.h mediametadata.cpp
+        mediasessionbackend_p.h mediasessionhub_p.h mediasessionhub.cpp ${platform_sources}
 )
 
 if(IOS)
-    nativeextras_ios_backend(NativeExtrasMedia systemmedia_ios.mm)
-    # systemmedia_ios.mm reads the Swift classes through the generated NativeExtrasMedia-Swift.h
+    nativeextras_ios_backend(NativeExtrasMedia mediasession_ios.mm)
+    # mediasession_ios.mm reads the Swift classes through the generated NativeExtrasMedia-Swift.h
     set_target_properties(NativeExtrasMedia PROPERTIES
         XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
         XCODE_ATTRIBUTE_SWIFT_OBJC_INTERFACE_HEADER_NAME NativeExtrasMedia-Swift.h

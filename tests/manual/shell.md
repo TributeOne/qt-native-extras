@@ -35,4 +35,3 @@ Other
 - [ ] Rotate, send to the background and return: the bars stay on top and in place.
 - [ ] Light and dark appearance: bars and content agree, also when the system switches while the app runs (start page and pushed pages).
 - [ ] VoiceOver: order navigation bar, content, accessory bar, tab bar; the escape gesture goes back.
-- [ ] Media page: the test tone plays; lock screen and Control Center show it.

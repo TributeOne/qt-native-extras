@@ -44,8 +44,8 @@ New top-level directories need a reason that none of the above covers.
 | CMake target to link | `NativeExtras::<Module>` | `NativeExtras::Physics` |
 | C++ file | lowercase class name, no separators | `bouncingscroller.h`, `bouncingscroller.cpp` |
 | Private header | suffix `_p.h` | `bouncingscroller_p.h` |
-| Platform backend | suffix per platform | `systemmedia_ios.mm`, `_android.cpp`, `_linux.cpp`, `_stub.cpp` |
-| Swift file | PascalCase, named after its main type | `SystemMedia.swift` |
+| Platform backend | suffix per platform | `mediasession_ios.mm`, `_android.cpp`, `_linux.cpp`, `_stub.cpp` |
+| Swift file | PascalCase, named after its main type | `MediaSessionController.swift` |
 | QML file | PascalCase | `RouteFrame.qml` |
 | Python tool | `snake_case.py` | `compare_physics.py` |
 | Documentation | lowercase with hyphens | `flutter-reference.md` |

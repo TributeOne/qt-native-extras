@@ -4,7 +4,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import NativeExtras.Core
-import NativeExtras.Media
 import NativeExtras.Navigation
 import NativeExtras.Physics
 import NativeExtras.Shell
@@ -18,7 +17,7 @@ import NativeExtrasTestHost
 // Switches: --physics-test=<scenario|all|live-fling> [--physics-out=<file or directory>]
 //           [--physics-dpr=<x>]  --route-test=<scenario|all> [--route-out=<file or directory>]
 //           --frame-log (frame episodes on the console)  --back-swipe (opens an item and
-//           swipes back in real time)  --media (logs SystemMedia.available)
+//           swipes back in real time)
 //           --shell=native|qtquick (the shell's backend; default: native where available)
 //           --tab=<index> --open=<item> --accessory (start in that tab, with that item's
 //           page open, with the accessory bar: for screenshots of a device, which cannot
@@ -77,8 +76,6 @@ Window {
 
     Component.onCompleted: {
         FrameLog.window = win;
-        if (args.includes("--media"))
-            console.log("SystemMedia.available:", SystemMedia.available);
         if (argValue("tab") !== "")
             currentTab = parseInt(argValue("tab"));
         if (argValue("open") !== "")

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Lock screen, Control Center and audio session, bridged by
-// systemmedia_ios.mm to the QML singleton `SystemMedia`.
+// Now Playing (lock screen, Control Center), remote commands and the audio session, bridged
+// by mediasession_ios.mm to the media session's hub. Nothing here plays audio: the app does.
 //
 // Layout: small platform protocols ("seams": audio session, Now Playing, remote commands,
 // audio notifications) with one system adapter each, a pure mapping of AVAudioSession's
-// interruption and route-change values, and `SystemMediaController` at the end, which wires
-// the adapters to a placeholder player that plays bundled test tones. The adapters know
-// nothing about Qt; only the controller is exported to Objective-C. No background task is
-// needed: the `audio` background mode keeps a playing app alive.
+// interruption and route-change values, and `MediaSessionController` at the end, which
+// wires the adapters to what the session holds. The adapters know nothing about Qt; only
+// the controller is exported to Objective-C. No background task is needed: the `audio`
+// background mode keeps a playing app alive.
 import AVFAudio
 import Foundation
 import MediaPlayer
@@ -69,6 +69,17 @@ protocol NowPlayingPlatform: Sendable {
 protocol RemoteCommandPlatform: Sendable {
     func install(handler: @escaping @Sendable (RemoteCommand) -> Bool)
     func uninstall()
+
+    /// Which of the commands besides play and pause the system offers; the others are
+    /// shown disabled. Holds across installs.
+    func setAvailability(_ availability: RemoteCommandAvailability)
+}
+
+/// The commands an app may not be able to serve.
+struct RemoteCommandAvailability: Equatable, Sendable {
+    var next = false
+    var previous = false
+    var seek = false
 }
 
 /// The audio session's notifications (`AVAudioSession.interruptionNotification` and
@@ -90,6 +101,7 @@ protocol AudioNotificationSource: Sendable {
 struct NowPlayingInfo: Equatable, Sendable {
     var title: String
     var artist: String?
+    var album: String?
     var durationSeconds: Double?
     var elapsedSeconds: Double
     /// 1 while playing, else 0.
@@ -217,6 +229,9 @@ struct SystemNowPlaying: NowPlayingPlatform {
         if let artist = info.artist {
             values[MPMediaItemPropertyArtist] = artist
         }
+        if let album = info.album {
+            values[MPMediaItemPropertyAlbumTitle] = album
+        }
         if let duration = info.durationSeconds {
             values[MPMediaItemPropertyPlaybackDuration] = duration
         }
@@ -229,12 +244,15 @@ struct SystemNowPlaying: NowPlayingPlatform {
     }
 }
 
-/// `MPRemoteCommandCenter`: play, pause, play-pause, next, previous, stop and the
-/// position slider, enabled while installed. Installs and removals happen on the main
-/// thread, in the order of the calls; the handler answers `.success` or `.commandFailed`.
+/// `MPRemoteCommandCenter`: play, pause, play-pause and stop, enabled while installed;
+/// next, previous and the position slider, which keep their targets and are enabled as
+/// the availability says (a command with a target that is not enabled shows dimmed).
+/// Installs, removals and availability changes happen on the main thread, in the order of
+/// the calls; the handler answers `.success` or `.commandFailed`.
 @MainActor
 final class SystemRemoteCommands: RemoteCommandPlatform {
     private var targets: [(command: MPRemoteCommand, target: Any)] = []
+    private var availability = RemoteCommandAvailability()
 
     nonisolated init() {}
 
@@ -256,8 +274,27 @@ final class SystemRemoteCommands: RemoteCommandPlatform {
                     command.isEnabled = true
                     self.targets.append((command, command.addTarget(handler: Self.target(remote, handler: handler))))
                 }
+                self.applyAvailability()
             }
         }
+    }
+
+    nonisolated func setAvailability(_ availability: RemoteCommandAvailability) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                self.availability = availability
+                if !self.targets.isEmpty {
+                    self.applyAvailability()
+                }
+            }
+        }
+    }
+
+    private func applyAvailability() {
+        let center = MPRemoteCommandCenter.shared()
+        center.nextTrackCommand.isEnabled = availability.next
+        center.previousTrackCommand.isEnabled = availability.previous
+        center.changePlaybackPositionCommand.isEnabled = availability.seek
     }
 
     nonisolated func uninstall() {
@@ -335,49 +372,64 @@ final class SystemAudioNotifications: AudioNotificationSource {
     }
 }
 
-// MARK: - The prototype's controller and placeholder player
+// MARK: - Controller
 
-/// Drives the adapters above and plays bundled files with `AVAudioPlayer` (a stand-in for
-/// a real audio engine). The state
-/// stays with the app (QML): system commands, interruptions and unplugged headphones go
-/// out as requests (`onPlay`, `onPause`, `onNext`), and QML answers with `play()`/`pause()`.
-/// Only a seek and "previous" (back to the start) go to the player directly. Called on the
-/// main thread; every callback runs on the main thread.
+/// A command of the system's remote controls as the bridge sees it; a seek carries the
+/// position in seconds.
+@objc(NEMediaSessionCommand)
+public enum MediaSessionCommand: Int {
+    case play
+    case pause
+    case togglePlayPause
+    case next
+    case previous
+    case seek
+}
+
+/// Drives the adapters above for the media session. The state stays with the app: it
+/// arrives through the setters, and the system's commands, interruptions and unplugged
+/// headphones go out through the callbacks. Called on the main thread; every callback runs
+/// on the main thread.
 ///
-/// The player, the session's activation and Now Playing run on a serial queue (`queue`), in
-/// the order of the calls: they block for tens of ms (a song change while playing: stopping
-/// the old player and `prepareToPlay` about 25 to 35 ms, `setActive` and `play` about 25 ms,
-/// the first activation about 70 ms), which held up the first frame of a page
-/// transition started together with a song change when it ran on the main thread. `player` and `info` belong to the queue; `playing` is the
-/// requested state on the main thread (play-pause from the lock screen reads it).
-@objc(SystemMediaController)
-// @unchecked Sendable: `player` and `info` are touched on `queue` only, everything else on
+/// The audio session: `start()` sets the category (playback, not mixed with other apps'
+/// audio) without activating it, which would stop other apps' audio before the app plays.
+/// Each change to playing activates the session, so that the app's own audio engine is
+/// what the system shows as now playing and keeps running in the background.
+///
+/// The session's activation and Now Playing run on a serial queue (`queue`), in the order
+/// of the calls: they block for tens of ms (`setActive` about 25 ms, the first activation
+/// about 70 ms), which held up the first frame of a page transition started together with a
+/// song change when it ran on the main thread. `info` and `shown` belong to the queue;
+/// `started` and `playing` to the main thread.
+@objc(NEMediaSessionController)
+// @unchecked Sendable: `info` and `shown` are touched on `queue` only, everything else on
 // the main thread; the closures below hop there first
-public final class SystemMediaController: NSObject, @unchecked Sendable {
-    @objc public var onPlay: (() -> Void)?
-    @objc public var onPause: (() -> Void)?
-    @objc public var onNext: (() -> Void)?
-    @objc public var onEnded: (() -> Void)?
+public final class MediaSessionController: NSObject, @unchecked Sendable {
+    /// Answers whether the app took the command; the second argument is a seek's position
+    /// in seconds.
+    @objc public var onCommand: ((MediaSessionCommand, Double) -> Bool)?
+    @objc public var onInterruptionBegan: (() -> Void)?
+    @objc public var onInterruptionEnded: ((_ shouldResume: Bool) -> Void)?
+    @objc public var onOutputDisconnected: (() -> Void)?
     @objc public var onLog: ((String) -> Void)?
-    // log what MPNowPlayingInfoCenter holds after each change (see systemmedia_ios.mm)
+    // log what MPNowPlayingInfoCenter holds after each change (see mediasession_ios.mm)
     @objc public var logNowPlaying = false
 
     private let audioSession = SystemAudioSession()
     private let nowPlaying = SystemNowPlaying()
     private let remoteCommands = SystemRemoteCommands()
     private let notifications = SystemAudioNotifications()
-    private let queue = DispatchQueue(label: "SystemMedia.player", qos: .userInitiated)
-    private var player: AVAudioPlayer? // queue
-    private var info: NowPlayingInfo? // queue
+    private let queue = DispatchQueue(label: "NativeExtras.MediaSession", qos: .userInitiated)
+    private var info = NowPlayingInfo(title: "", elapsedSeconds: 0, rate: 0) // queue
+    private var shown = false // queue
+    private var started = false // main thread
     private var playing = false // main thread
-    private lazy var finish = PlayerFinish { [weak self] player in
-        self?.queue.async { self?.finished(player) }
-    }
 
-    /// Sets the category (not yet active: that would stop other apps' audio before the
-    /// first play) and installs the remote commands and observers. Call once, after the
-    /// callbacks are set.
+    /// Sets the category and installs the remote commands and observers. Now Playing
+    /// follows with the setters.
     @objc public func start() {
+        guard !started else { return }
+        started = true
         setCategory()
         audioSession.observeMediaServicesReset { [weak self] in
             DispatchQueue.main.async { self?.mediaServicesReset() }
@@ -393,54 +445,68 @@ public final class SystemMediaController: NSObject, @unchecked Sendable {
                 DispatchQueue.main.async { self?.routeChanged(rawReason: rawReason) }
             }
         )
+        queue.async { [self] in shown = true }
     }
 
-    /// Loads bundle file `tone<audioIndex>.wav` from its start, paused, and shows the track;
-    /// QML follows with `play()` while it plays. `cover` runs on the queue (the image is
-    /// decoded there, too).
-    @objc public func setTrack(title: String, artist: String, cover: (() -> UIImage?)?, audioIndex: Int) {
-        queue.async { [self] in
-            player?.stop()
-            player = nil
-            if let url = Bundle.main.url(forResource: "tone\(audioIndex)", withExtension: "wav") {
-                do {
-                    let p = try AVAudioPlayer(contentsOf: url)
-                    p.delegate = finish
-                    p.prepareToPlay()
-                    player = p
-                } catch {
-                    log("cannot open \(url.lastPathComponent): \(error)")
-                }
-            } else {
-                log("no bundle file tone\(audioIndex).wav")
-            }
-            info = NowPlayingInfo(title: title, artist: artist, durationSeconds: player?.duration,
-                                  elapsedSeconds: 0, rate: 0, artwork: cover?())
-            show()
-        }
-    }
-
-    /// Activates the session (before every command that makes the player play) and plays.
-    @objc public func play() {
-        playing = true
-        queue.async { [self] in
-            do {
-                try audioSession.activate()
-                log("session active, other audio playing: \(audioSession.isOtherAudioPlaying)")
-            } catch {
-                log("session activation failed: \(error)")
-            }
-            if player?.play() == false { log("player did not start") }
-            show()
-        }
-    }
-
-    @objc public func pause() {
+    /// Takes the commands, the observers and Now Playing away. The audio session stays as
+    /// it is: the app's engine may still use it.
+    @objc public func stop() {
+        guard started else { return }
+        started = false
         playing = false
+        remoteCommands.uninstall()
+        notifications.stop()
         queue.async { [self] in
-            player?.pause()
+            shown = false
+            info = NowPlayingInfo(title: "", elapsedSeconds: 0, rate: 0)
+            nowPlaying.show(nil)
+        }
+    }
+
+    /// The item; a duration of 0 is unknown. The artwork stays (see `setArtwork`).
+    @objc public func setMetadata(title: String, artist: String, album: String, durationSeconds: Double) {
+        queue.async { [self] in
+            info.title = title
+            info.artist = artist.isEmpty ? nil : artist
+            info.album = album.isEmpty ? nil : album
+            info.durationSeconds = durationSeconds > 0 ? durationSeconds : nil
             show()
         }
+    }
+
+    /// The item's image; `load` runs on the queue (the image is decoded there). Nil: none.
+    @objc public func setArtwork(_ load: (() -> UIImage?)?) {
+        queue.async { [self] in
+            info.artwork = load?()
+            show()
+        }
+    }
+
+    /// Whether the app plays and where it is at this moment. A change to playing activates
+    /// the audio session first.
+    @objc public func setPlayback(playing: Bool, elapsedSeconds: Double) {
+        let activate = started && playing && !self.playing
+        self.playing = playing
+        let stamp = CACurrentMediaTime()
+        queue.async { [self] in
+            if activate {
+                do {
+                    try audioSession.activate()
+                    log("session active, other audio playing: \(audioSession.isOtherAudioPlaying)")
+                } catch {
+                    log("session activation failed: \(error)")
+                }
+            }
+            // the system counts on from the moment it is told; the app played on meanwhile
+            info.elapsedSeconds = elapsedSeconds + (playing ? CACurrentMediaTime() - stamp : 0)
+            info.rate = playing ? 1 : 0
+            show()
+        }
+    }
+
+    /// Which of next, previous and the position slider the app serves.
+    @objc public func setCommands(next: Bool, previous: Bool, seek: Bool) {
+        remoteCommands.setAvailability(RemoteCommandAvailability(next: next, previous: previous, seek: seek))
     }
 
     private func setCategory() {
@@ -455,70 +521,58 @@ public final class SystemMediaController: NSObject, @unchecked Sendable {
 
     /// The reset clears the category, so this sets the mode again.
     private func mediaServicesReset() {
+        guard started else { return }
         log("media services were reset")
         setCategory()
     }
 
     private func handle(_ command: RemoteCommand) -> Bool {
         log("remote command \(command)")
+        guard let onCommand else { return false }
         switch command {
-        case .play: onPlay?()
-        case .pause, .stop: onPause?()
-        case .togglePlayPause: playing ? onPause?() : onPlay?()
-        case .next: onNext?()
-        case .previous:
-            queue.async { [self] in
-                player?.currentTime = 0
-                show()
-            }
+        case .play: return onCommand(.play, 0)
+        // the system's stop has no counterpart of its own: the app pauses
+        case .pause, .stop: return onCommand(.pause, 0)
+        case .togglePlayPause: return onCommand(.togglePlayPause, 0)
+        case .next: return onCommand(.next, 0)
+        case .previous: return onCommand(.previous, 0)
         case .seek(let seconds):
             guard seconds.isFinite else { return false }
-            queue.async { [self] in
-                guard let player else { return }
-                player.currentTime = min(max(seconds, 0), player.duration)
-                show()
-            }
+            return onCommand(.seek, max(seconds, 0))
         }
-        return true
     }
 
     private func interrupted(rawType: UInt, rawOptions: UInt?) {
-        guard let interruption = HostMapping.interruption(rawType: rawType, rawOptions: rawOptions) else { return }
+        guard started,
+              let interruption = HostMapping.interruption(rawType: rawType, rawOptions: rawOptions)
+        else { return }
         log("interruption \(interruption)")
         switch interruption {
-        case .began: onPause?()
-        case .ended(let shouldResume): if shouldResume { onPlay?() }
+        case .began: onInterruptionBegan?()
+        case .ended(let shouldResume): onInterruptionEnded?(shouldResume)
         }
     }
 
     private func routeChanged(rawReason: UInt) {
-        guard HostMapping.isBecomingNoisy(rawReason: rawReason) else { return }
+        guard started, HostMapping.isBecomingNoisy(rawReason: rawReason) else { return }
         log("becoming noisy")
-        onPause?()
+        onOutputDisconnected?()
     }
 
-    /// Now Playing with the player's position and rate (on the queue).
+    /// Now Playing with what `info` holds (on the queue).
     private func show() {
-        guard var info else { return nowPlaying.show(nil) }
-        info.elapsedSeconds = player?.currentTime ?? 0
-        info.rate = (player?.isPlaying ?? false) ? 1 : 0
+        guard shown else { return }
         nowPlaying.show(info)
         if logNowPlaying {
             let shown = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            log(String(format: "now playing: %@ / %@, duration %.1f s, elapsed %.2f s, rate %.0f, artwork %@",
+            log(String(format: "now playing: %@ / %@ / %@, duration %.1f s, elapsed %.2f s, rate %.0f, artwork %@",
                        shown[MPMediaItemPropertyTitle] as? String ?? "-", shown[MPMediaItemPropertyArtist] as? String ?? "-",
+                       shown[MPMediaItemPropertyAlbumTitle] as? String ?? "-",
                        shown[MPMediaItemPropertyPlaybackDuration] as? Double ?? -1,
                        shown[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double ?? -1,
                        shown[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? -1,
                        shown[MPMediaItemPropertyArtwork] == nil ? "no" : "yes"))
         }
-    }
-
-    /// On the queue: the delegate's thread is AVFoundation's.
-    private func finished(_ player: AVAudioPlayer) {
-        guard player === self.player else { return }
-        show()
-        DispatchQueue.main.async { [weak self] in self?.onEnded?() }
     }
 
     /// From any thread; the callback runs on the main thread.
@@ -528,20 +582,5 @@ public final class SystemMediaController: NSObject, @unchecked Sendable {
             return
         }
         onLog?(message)
-    }
-}
-
-/// The player's delegate, apart from the controller so that the generated
-/// `NativeExtrasMedia-Swift.h` names no AVFoundation protocol (an Objective-C++ file that
-/// reads it without importing AVFoundation would not compile).
-private final class PlayerFinish: NSObject, AVAudioPlayerDelegate {
-    private let finished: (AVAudioPlayer) -> Void
-
-    init(_ finished: @escaping (AVAudioPlayer) -> Void) {
-        self.finished = finished
-    }
-
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        finished(player)
     }
 }

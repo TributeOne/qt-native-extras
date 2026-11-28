@@ -2,15 +2,17 @@
 
 Add-on modules for Qt Quick (C++/QML) that make an app feel at home on a phone: iOS-style
 scroll physics, page transitions with a back swipe that follows the finger, an app shell
-with the system's own tab bar, navigation bar and search on iOS 26, and the system's media
-controls. Each module is a static library with a QML module; an app links only the ones
+with the system's own tab bar, navigation bar and search on iOS 26, and a media session
+that connects the app's own player to the system's media controls. Each module is a static library with a QML module; an app links only the ones
 it wants.
 
 **Status: early, step 2 of 4.** The modules were extracted from a working experiment. The
 scroll physics and page transitions are checked numerically against a reference. The app
 shell is new in its general form: its Qt Quick backend runs on macOS and iOS, its native
 iOS backend builds but still has to pass its hand test on a device
-(`tests/manual/shell.md`). The APIs are not stable and nothing is packaged.
+(`tests/manual/shell.md`). The media session has an automated test of its
+platform-independent part; its iOS backend builds and awaits its hand test
+(`tests/manual/media.md`). The APIs are not stable and nothing is packaged.
 
 This project is not affiliated with or endorsed by The Qt Company or Google. Qt is a
 trademark of The Qt Company; Flutter is a trademark of Google LLC.
@@ -23,7 +25,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute` |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
-| `NativeExtras.Media` | `NativeExtras::Media` | `SystemMedia` (QML singleton): lock screen, Control Center, remote commands and audio session on iOS; a stub elsewhere. Still shaped by the demo it came from (it plays bundled test tones) |
+| `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backend: iOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
 
 Dependencies: Core ← Physics ← Navigation ← Shell. Media stands alone. Linking a module
 brings the ones it depends on. Shell's Qt Quick backend uses Qt Quick Controls.
@@ -107,8 +109,9 @@ Things to know:
 - iOS: use CMake's Xcode generator. The iOS backends are Objective-C++ and Swift; a
   project that adds this one with `add_subdirectory()` should call
   `enable_language(OBJCXX Swift)` in its top-level `CMakeLists.txt`.
-- `SystemMedia` needs the `audio` background mode in the app's `Info.plist` to keep
-  playing in the background (see `tests/auto/ios/Info.plist.in`).
+- `MediaSession` does not play: the app brings its player. On iOS the app needs the
+  `audio` background mode in its `Info.plist` to keep playing in the background (see
+  `examples/gallery/ios/Info.plist.in` and `docs/media.md`).
 
 ## Build and test
 
@@ -123,12 +126,14 @@ cmake --build build-macos
 
 python3 tools/compare_physics.py    # scroll physics vs. the Flutter reference
 python3 tools/compare_route.py      # page transitions and back swipe vs. the reference
+ctest --test-dir build-macos        # the media session against a recording backend
 python3 tools/flutter_ref.py selftest
 ```
 
 Both compare scripts start the test host
 (`build-macos/tests/auto/NativeExtrasTestHost.app`, or `--app <binary>`) with a test
-switch and exit with 0 when every scenario is within its limit. The test code lives in
+switch and exit with 0 when every scenario is within its limit. The media session's test
+is a Qt Test program of its own (`NativeExtrasMediaTest`). The test code lives in
 `tests/auto` and is not part of the libraries.
 
 The gallery shows every module on a page of its own, inside an `AppShell`:
@@ -166,7 +171,7 @@ xcrun devicectl device process launch --device <device id> <com.yourdomain.galle
 
 On iOS 26 or later the gallery starts with the native bars; its page "Tabs and navigation
 bar" switches between the native and the Qt Quick backend while it runs. What to check by
-hand is listed in `tests/manual/shell.md`.
+hand is listed in `tests/manual/shell.md` and, for the Media page, `tests/manual/media.md`.
 
 The iOS Simulator is of limited use: Qt 6.11's iOS kit has only an x86_64 simulator
 slice, and the iOS 26 simulator runtimes are arm64 only, so the native bars cannot be
@@ -178,7 +183,7 @@ with the Qt Quick backend.
 
 | Option | Default | Effect |
 |---|---|---|
-| `NATIVEEXTRAS_BUILD_TESTS` | on when built on its own | Build the test host in `tests/auto` |
+| `NATIVEEXTRAS_BUILD_TESTS` | on when built on its own | Build the tests in `tests/auto` (needs Qt Test) |
 | `NATIVEEXTRAS_BUILD_EXAMPLES` | on when built on its own | Build the gallery in `examples/gallery` |
 | `NATIVEEXTRAS_DEVELOPMENT_TEAM` | empty | iOS: Apple Development team ID for signing the gallery and the test host |
 | `NATIVEEXTRAS_GALLERY_BUNDLE_ID` | `com.example.nativeextras.gallery` | Bundle identifier of the gallery |
@@ -189,11 +194,11 @@ with the Qt Quick backend.
 | Path | What |
 |---|---|
 | `src/core`, `src/physics`, `src/navigation`, `src/shell`, `src/media` | The modules |
-| `tests/auto` | Test host app and the comparison tests |
-| `tests/manual` | Hand tests on a device (the shell's native backend) |
-| `tools` | Python reference of the Flutter behavior and the compare scripts |
+| `tests/auto` | Test host app with the comparison tests, and the media session's test |
+| `tests/manual` | Hand tests on a device (the shell's native backend, the media session) |
+| `tools` | Python reference of the Flutter behavior, the compare scripts, and the generators of the gallery's test tones and cover images |
 | `examples/gallery` | The gallery app: one page per feature, the shell's host and example |
-| `docs` | `shell.md`: the app shell, its backends and their constraints. `flutter-reference.md`: the Flutter behavior the ports follow. `decisions/`: why things are the way they are |
+| `docs` | `shell.md`: the app shell, its backends and their constraints. `media.md`: the media session. `flutter-reference.md`: the Flutter behavior the ports follow. `decisions/`: why things are the way they are |
 
 ## License
 

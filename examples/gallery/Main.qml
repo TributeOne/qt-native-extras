@@ -61,7 +61,7 @@ Window {
         },
         PageEntry {
             title: qsTr("Media")
-            description: qsTr("SystemMedia: play a test tone (provisional API)")
+            description: qsTr("MediaSession: now playing, system commands and events")
             page: Component {
                 MediaPage {}
             }

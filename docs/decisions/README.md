@@ -18,6 +18,7 @@ before changing it.
 | [0010](0010-separate-from-the-experiment.md) | A new repo, separate from the experiment |
 | [0011](0011-plain-gallery.md) | A plain gallery, separate from the test host |
 | [0012](0012-declarative-app-shell.md) | A declarative app shell |
+| [0013](0013-media-session-without-playback.md) | The media module is a system media session and does not play audio |
 
 ## Adding a record
 

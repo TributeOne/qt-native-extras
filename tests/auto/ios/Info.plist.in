@@ -38,17 +38,11 @@
     <true/>
 
     <key>NOTE</key>
-    <string>Qt 6.11's Info.plist.app.in plus CADisableMinimumFrameDurationOnPhone and UIBackgroundModes audio.</string>
+    <string>Qt 6.11's Info.plist.app.in plus CADisableMinimumFrameDurationOnPhone.</string>
 
     <!-- without it iOS caps the frame rate at 60 Hz on ProMotion iPhones -->
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
-
-    <!-- keeps playing in the background and with the device locked (NativeExtras.Media) -->
-    <key>UIBackgroundModes</key>
-    <array>
-        <string>audio</string>
-    </array>
 
     <key>UILaunchStoryboardName</key>
     <string>@qt_ios_launch_screen_plist_entry@</string>

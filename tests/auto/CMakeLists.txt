@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# The host app of the automated tests. The test code (physicstest.cpp, routetest.cpp) is
-# compiled into this app only; it reaches into the modules' classes as a friend.
+# The automated tests: the host app of the comparison tests, and the media session's test.
+# The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
+# reaches into the modules' classes as a friend.
 qt_add_executable(NativeExtrasTestHost main.cpp)
 
 qt_add_qml_module(NativeExtrasTestHost
@@ -23,7 +24,6 @@ target_link_libraries(NativeExtrasTestHost PRIVATE
     NativeExtras::Core
     NativeExtras::Physics
     NativeExtras::Navigation
-    NativeExtras::Media
     NativeExtras::Shell
 )
 
@@ -46,26 +46,17 @@ if(IOS)
     set_target_properties(NativeExtrasTestHost PROPERTIES
         XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
         XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET 17.0
-        # Qt's template plus CADisableMinimumFrameDurationOnPhone (120 Hz on ProMotion) and
-        # the audio background mode (NativeExtras.Media)
+        # Qt's template plus CADisableMinimumFrameDurationOnPhone (120 Hz on ProMotion)
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
     )
+endif()
 
-    # Test tones for SystemMedia's placeholder player, as bundle files (AVAudioPlayer reads
-    # URLs, not qrc). tools/make_tones.py (standard library only) generates them at
-    # configure time instead of them being checked in.
-    set(tone_dir ${CMAKE_CURRENT_BINARY_DIR}/audio)
-    set(tones ${tone_dir}/tone0.wav ${tone_dir}/tone1.wav ${tone_dir}/tone2.wav)
-    if(NOT EXISTS ${tone_dir}/tone2.wav)
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
-        message(STATUS "Generating test tones in ${tone_dir}")
-        execute_process(
-            COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/make_tones.py ${tone_dir}
-            RESULT_VARIABLE tones_result OUTPUT_QUIET)
-        if(NOT tones_result EQUAL 0)
-            message(FATAL_ERROR "tools/make_tones.py failed (${tones_result})")
-        endif()
-    endif()
-    target_sources(NativeExtrasTestHost PRIVATE ${tones})
-    set_target_properties(NativeExtrasTestHost PROPERTIES RESOURCE "${tones}")
+# MediaSession's platform-independent part against a recording backend
+# (testmediasessionbackend.h): a plain Qt Test program, run by CTest. Not built for iOS,
+# where the module has its real backend and the hand test (tests/manual/media.md).
+if(NOT IOS)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    qt_add_executable(NativeExtrasMediaTest mediasessiontest.cpp testmediasessionbackend.h)
+    target_link_libraries(NativeExtrasMediaTest PRIVATE Qt6::Test NativeExtras::Media)
+    add_test(NAME mediasession COMMAND NativeExtrasMediaTest)
 endif()

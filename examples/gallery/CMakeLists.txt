@@ -3,6 +3,14 @@
 # (docs/decisions/0011): system colors, the default Qt Quick Controls style, no switches.
 qt_add_executable(NativeExtrasGallery main.cpp)
 
+# The Media page's player (it belongs to the gallery; NativeExtras.Media plays nothing):
+# AVAudioPlayer on iOS, a silent stand-in elsewhere.
+if(IOS)
+    set(toneplayer_sources toneplayer_ios.mm)
+else()
+    set(toneplayer_sources toneplayer_stub.cpp)
+endif()
+
 qt_add_qml_module(NativeExtrasGallery
     URI NativeExtrasGallery
     QML_FILES
@@ -15,6 +23,7 @@ qt_add_qml_module(NativeExtrasGallery
         SearchPage.qml
         AccessoryPage.qml
         MediaPage.qml
+    SOURCES toneplayer.h toneplayer.cpp ${toneplayer_sources}
     IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH}"
 )
 
@@ -52,9 +61,9 @@ if(IOS)
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
     )
 
-    # The test tone of the Media page, as bundle files (SystemMedia's placeholder player
-    # reads tone<n>.wav from the bundle). tools/make_tones.py generates them at configure
-    # time instead of them being checked in.
+    # The test tones of the Media page's player, as bundle files (AVAudioPlayer reads
+    # URLs, not qrc). tools/make_tones.py generates them at configure time instead of them
+    # being checked in.
     set(tone_dir ${CMAKE_CURRENT_BINARY_DIR}/audio)
     set(tones ${tone_dir}/tone0.wav ${tone_dir}/tone1.wav ${tone_dir}/tone2.wav)
     if(NOT EXISTS ${tone_dir}/tone2.wav)
@@ -69,4 +78,27 @@ if(IOS)
     endif()
     target_sources(NativeExtrasGallery PRIVATE ${tones})
     set_target_properties(NativeExtrasGallery PROPERTIES RESOURCE "${tones}")
+
+    nativeextras_ios_backend(NativeExtrasGallery toneplayer_ios.mm)
+    target_link_libraries(NativeExtrasGallery PRIVATE "-framework AVFoundation")
 endif()
+
+# Placeholder cover images for the Media page, as Qt resources (qrc:/artwork/artwork<n>.png).
+# tools/make_artwork.py generates them at configure time instead of them being checked in.
+set(artwork_dir ${CMAKE_CURRENT_BINARY_DIR}/artwork)
+set(artwork ${artwork_dir}/artwork0.png ${artwork_dir}/artwork1.png ${artwork_dir}/artwork2.png)
+if(NOT EXISTS ${artwork_dir}/artwork2.png)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    message(STATUS "Generating placeholder artwork in ${artwork_dir}")
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/make_artwork.py ${artwork_dir}
+        RESULT_VARIABLE artwork_result OUTPUT_QUIET)
+    if(NOT artwork_result EQUAL 0)
+        message(FATAL_ERROR "tools/make_artwork.py failed (${artwork_result})")
+    endif()
+endif()
+qt_add_resources(NativeExtrasGallery "artwork"
+    PREFIX "/artwork"
+    BASE ${artwork_dir}
+    FILES ${artwork}
+)
