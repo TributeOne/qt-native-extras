@@ -33,7 +33,15 @@ AppShell {
 On iOS 26 this gives the native bars; everywhere else, and on request, plain Qt Quick
 Controls with the same interface.
 
-<!-- screenshots -->
+<p>
+  <img src="docs/media/gallery-start.png" width="190" alt="The gallery's start page under the native tab bar and navigation bar">
+  <img src="docs/media/scroll-edge-effect.png" width="190" alt="A list scrolling under the navigation bar at 120 fps">
+  <img src="docs/media/navigation-bar.png" width="190" alt="Navigation bar with back button, title and actions">
+  <img src="docs/media/search.png" width="190" alt="The native search field over a filtered Qt list">
+</p>
+
+The gallery on an iPhone with iOS 27: every bar, button and the search field is UIKit's;
+the lists and controls beneath are Qt Quick.
 
 ## Status
 
