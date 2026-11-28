@@ -81,19 +81,6 @@ public:
     // ends the current touch as canceled (e.g. the page's tab is hidden) and drops the grab
     void cancelTouch();
 
-    // the touch sequence after unpacking the Qt event; positions in this item's
-    // coordinates, timestamps in ms (the test mode calls these directly). pointerDown
-    // returns false if the touch is not taken (contentIgnored), so it may go further down.
-    bool pointerDown(QPointF pos, double timestamp);
-    void pointerMove(QPointF pos, double timestamp);
-    void pointerUp(QPointF pos, double timestamp);
-    void pointerCancel(double timestamp);
-    // one animation frame; frameTime in ms on any fixed origin (sub-ms from FrameClock)
-    void frameTick(double frameTime);
-
-    // a fling of `velocity` lp/s (positive scrolls down), as if a finger
-    // had just let go; ignored while a finger is down
-    Q_INVOKABLE void fling(double velocity);
     // samples since touch down as [{t, x, y}] (window coordinates, down and moves, not the
     // up; the last 64), for the back swipe's velocity tracker
     Q_INVOKABLE QVariantList edgeSamples() const { return m_touch.samples; }
@@ -135,6 +122,16 @@ private:
     friend class PhysicsTest;
     friend class RouteTest;
     enum class Activity { Idle, Hold, Drag, Ballistic };
+
+    // the touch sequence after unpacking the Qt event; positions in this item's
+    // coordinates, timestamps in ms (the test mode calls these directly). pointerDown
+    // returns false if the touch is not taken (contentIgnored), so it may go further down.
+    bool pointerDown(QPointF pos, double timestamp);
+    void pointerMove(QPointF pos, double timestamp);
+    void pointerUp(QPointF pos, double timestamp);
+    void pointerCancel(double timestamp);
+    // one animation frame; frameTime in ms on any fixed origin (sub-ms from FrameClock)
+    void frameTick(double frameTime);
 
     // scroll position (ScrollPosition): contentY of the target and its range
     double pixels() const;

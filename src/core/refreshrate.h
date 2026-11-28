@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#pragma once
+
+namespace NativeExtras {
+
+// The display's high refresh rate (120 Hz on ProMotion iPhones and iPads) for Qt's
+// rendering. Off by default: an app asks for it, linking a module changes nothing.
+//
+//   int main(int argc, char *argv[])
+//   {
+//       NativeExtras::setHighRefreshRateEnabled(true); // before the application object
+//       QGuiApplication app(argc, argv);
+//
+// iOS: Qt 6.11 drives its windows from a CADisplayLink without a preferredFrameRateRange,
+// which iOS serves at 60 Hz. While enabled, every CADisplayLink of the process is asked
+// for 80 to 120 Hz at the moment it is added to a run loop. Qt adds its link while the
+// QGuiApplication is constructed, so call this before that; a later call does not reach
+// Qt's link and only warns. On iPhone the app's Info.plist also needs
+// CADisableMinimumFrameDurationOnPhone set to true, without which iOS caps every link at
+// 60 Hz (a warning says so if it is missing).
+//
+// Disabling stops the requests for display links added from then on. A link that was
+// already asked keeps its range, and Qt's link lives as long as the app, so this is a
+// choice made once at start, not a switch for run time.
+//
+// Other platforms: nothing to ask for (Qt renders at the display's rate there); the call
+// does nothing and isHighRefreshRateEnabled() stays false.
+//
+// Call from the main thread.
+void setHighRefreshRateEnabled(bool enabled);
+bool isHighRefreshRateEnabled();
+
+} // namespace NativeExtras

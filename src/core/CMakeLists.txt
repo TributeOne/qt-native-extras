@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# NativeExtras.Core: the frame clock the other modules animate on, and frame measurement.
+# NativeExtras.Core: the frame clock the other modules animate on, frame measurement, and
+# the opt-in request for the display's high refresh rate.
 if(IOS)
-    set(platform_sources framelog_ios.mm)
+    set(platform_sources framelog_ios.mm refreshrate_ios.mm refreshrate_p.h)
 else()
-    set(platform_sources framelog_stub.cpp)
+    set(platform_sources framelog_stub.cpp refreshrate_stub.cpp)
 endif()
 
 nativeextras_add_module(Core
-    SOURCES frameclock.h frameclock.cpp framelog.h framelog.cpp ${platform_sources}
+    SOURCES frameclock.h frameclock.cpp framelog.h framelog.cpp framelog_p.h refreshrate.h
+        ${platform_sources}
 )
 
 if(IOS)
-    nativeextras_ios_backend(NativeExtrasCore framelog_ios.mm)
+    nativeextras_ios_backend(NativeExtrasCore framelog_ios.mm refreshrate_ios.mm)
     target_link_libraries(NativeExtrasCore PRIVATE "-framework UIKit" "-framework QuartzCore")
 endif()

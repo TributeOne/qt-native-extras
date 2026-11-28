@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "framelog.h"
 
-#include <QAbstractAnimation>
+#include "framelog_p.h"
+
 #include <QCoreApplication>
 #include <QDebug>
+#include <QElapsedTimer>
+#include <QList>
+#include <QPointer>
 #include <QStringList>
+#include <QTimer>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
-#include <deque>
+#include <vector>
 
 namespace NativeExtras {
 
@@ -18,14 +24,13 @@ namespace {
 constexpr double kGapMs = 50.0;
 constexpr size_t kMinFrames = 3;
 constexpr double kSlowMs = 12.0;
-// a longer episode (autoscroll) is logged in parts of this length, since the app is usually
-// ended by a signal, which logs nothing more
+// a longer episode (a long scroll) is logged in parts of this length, since an app ended by
+// a signal logs nothing more
 constexpr double kPartMs = 2000.0;
 
 constexpr int kRouteActivities = FrameLog::Push | FrameLog::Pop | FrameLog::BackSwipe | FrameLog::Settle;
-constexpr int kPlayerActivities = FrameLog::PlayerOpen | FrameLog::PlayerClose | FrameLog::PlayerCancel;
 
-// one clock for all windows (ms), so frames and animation steps compare
+// the clock of all time stamps here (ms)
 QElapsedTimer &logClock()
 {
     static QElapsedTimer c;
@@ -73,8 +78,6 @@ QString activityNames(int flags)
         { FrameLog::Drag, "drag" },           { FrameLog::Fling, "fling" },
         { FrameLog::Push, "push" },           { FrameLog::Pop, "pop" },
         { FrameLog::BackSwipe, "backswipe" }, { FrameLog::Settle, "settle" },
-        { FrameLog::Autoscroll, "autoscroll" }, { FrameLog::PlayerOpen, "open" },
-        { FrameLog::PlayerClose, "close" },   { FrameLog::PlayerCancel, "cancel" },
     };
     QStringList out;
     for (const auto &[flag, name] : names)
@@ -83,33 +86,14 @@ QString activityNames(int flags)
     return out.isEmpty() ? QStringLiteral("other") : out.join(u'+');
 }
 
-// Steps of Qt Quick's animation driver (the unified animation timer), recorded while the
-// player window is shown. A running animation keeps the driver going anyway (the player's
-// test animation), so the probe adds no frames of its own then.
-class AnimProbe : public QAbstractAnimation
-{
-public:
-    int duration() const override { return -1; }
-    std::deque<double> steps;
-
-protected:
-    void updateCurrentTime(int) override
-    {
-        steps.push_back(nowMs());
-        while (steps.size() > 4096)
-            steps.pop_front();
-    }
-};
-
-AnimProbe *g_probe = nullptr;
-
 } // namespace
 
-// One window's episodes (what FrameLog did for its single window before).
+// The window's episodes: takes the frames' time stamps on the render thread and evaluates
+// them on the GUI thread.
 class FrameLogTracker : public QObject
 {
 public:
-    FrameLogTracker(FrameLog *log, const QString &name) : QObject(log), m_log(log), m_name(name)
+    explicit FrameLogTracker(FrameLog *log) : QObject(log), m_log(log)
     {
         m_gapTimer.setSingleShot(true);
         connect(&m_gapTimer, &QTimer::timeout, this, [this] { checkGap(); });
@@ -168,7 +152,7 @@ public:
         if (!m_platformStarted) {
             // the display links exist by the first frame
             m_platformStarted = true;
-            frameLogPlatformStart(m_name);
+            frameLogPlatformStart();
         }
         if (!m_times.empty() && t - m_times.back() > kGapMs)
             closeEpisode(false);
@@ -180,9 +164,7 @@ public:
                 activities = 0;
             m_lastShown = t;
         }
-        if (m_log->autoscrollOn() && m_name == QLatin1String("main"))
-            activities |= FrameLog::Autoscroll;
-        if (!std::isnan(g_nav.moved) && steps.syncStart >= g_nav.moved && m_name == QLatin1String("main"))
+        if (!std::isnan(g_nav.moved) && steps.syncStart >= g_nav.moved)
             logNav(t);
         m_times.push_back(t);
         m_frameSteps.push_back(steps);
@@ -191,7 +173,7 @@ public:
             m_linkPeriods.push_back(link);
         if (m_times.size() >= kMinFrames && t - m_lastShown >= 250.0) {
             m_lastShown = t;
-            m_log->reportFps(this, int(std::lround((m_times.size() - 1) * 1000.0 / (t - m_times.front()))));
+            m_log->reportFps(int(std::lround((m_times.size() - 1) * 1000.0 / (t - m_times.front()))));
         }
         m_gapTimer.start(int(kGapMs) + 10);
     }
@@ -222,12 +204,11 @@ public:
             m_gapTimer.start(int(kGapMs - since) + 1);
     }
 
-    // a mark: the running episode ends here, the next one starts with `next`
-    void split(int next)
+    // ends the running episode now
+    void finish()
     {
         if (!m_times.empty())
             closeEpisode(false);
-        activities = next;
     }
 
     void closeEpisode(bool part)
@@ -247,7 +228,7 @@ public:
             m_times.push_back(times.back());
             m_frameSteps.push_back(steps.back());
             m_lastShown = times.back();
-            activities = acts & ~kPlayerActivities; // a transition does not last 2 s
+            activities = acts;
         } else {
             m_part = 0;
         }
@@ -261,12 +242,10 @@ public:
         std::sort(intervals.begin(), intervals.end());
         const double dur = times.back() - times.front();
         const double fps = dur > 0 ? intervals.size() * 1000.0 / dur : 0.0;
-        m_log->reportFps(this, int(std::lround(fps)));
+        m_log->reportFps(int(std::lround(fps)));
         if (!m_log->logging())
             return;
-        const QString tag = (acts & kRouteActivities) ? QStringLiteral("[route] ")
-                : (acts & kPlayerActivities)          ? QStringLiteral("[player] ")
-                                                      : QString();
+        const QString tag = (acts & kRouteActivities) ? QStringLiteral("[route] ") : QString();
         const QString names = activityNames(acts);
         const auto slow = std::count_if(intervals.begin(), intervals.end(), [](double d) { return d > kSlowMs; });
         QString line = QStringLiteral("frames: %1%2 n=%3 dur=%4ms fps=%5 median=%6ms p95=%7ms max=%8ms slow(>12ms)=%9")
@@ -278,32 +257,15 @@ public:
                                .arg(percentile(intervals, 0.95), 0, 'f', 2)
                                .arg(intervals.back(), 0, 'f', 2)
                                .arg(slow);
-        const QString chrome = m_log->chrome();
-        line += QStringLiteral(" chrome=%1 window=%2").arg(chrome.isEmpty() ? QStringLiteral("?") : chrome, m_name);
         if (partNumber > 0)
             line += QStringLiteral(" part=%1%2").arg(partNumber).arg(part ? "" : " (end)");
         if (!links.empty()) {
             std::sort(links.begin(), links.end());
             line += QStringLiteral(" link=%1ms").arg(percentile(links, 0.5), 0, 'f', 2);
         }
-        if (g_probe) {
-            // animation driver steps during this episode
-            std::vector<double> anim;
-            double last = qQNaN();
-            for (double s : g_probe->steps) {
-                if (s < times.front() - 10.0 || s > times.back())
-                    continue;
-                if (!std::isnan(last))
-                    anim.push_back(s - last);
-                last = s;
-            }
-            const QString text = spread(anim);
-            if (!text.isEmpty())
-                line += QStringLiteral(" anim=%1ms(%2)").arg(text).arg(anim.size() + 1);
-        }
         qInfo().noquote() << line;
 
-        // the phases of each frame (see the header)
+        // the phases of each frame (defined in framelog.h)
         std::vector<double> sync, render, swap, begin, polish, mainLate;
         for (size_t i = 0; i < steps.size(); ++i) {
             const Steps &s = steps[i];
@@ -319,7 +281,7 @@ public:
             polish.push_back(s.syncStart - s.animating);
             mainLate.push_back(s.mainLate);
         }
-        QString phases = QStringLiteral("phases: %1%2 window=%3").arg(tag, names, m_name);
+        QString phases = QStringLiteral("phases: %1%2").arg(tag, names);
         const std::pair<const char *, std::vector<double> *> columns[] = {
             { "sync", &sync }, { "render", &render }, { "swap", &swap },
             { "begin", &begin }, { "polish", &polish }, { "mainLate", &mainLate },
@@ -334,7 +296,6 @@ public:
 
 private:
     FrameLog *m_log;
-    QString m_name;
     QList<QMetaObject::Connection> m_connections;
     Steps m_steps {};                            // render thread: the frame being made
     std::atomic<double> m_animating { qQNaN() }; // GUI thread: last afterAnimating
@@ -351,7 +312,7 @@ private:
 };
 
 namespace {
-QList<FrameLogTracker *> g_trackers;
+FrameLogTracker *g_tracker = nullptr; // GUI thread: the FrameLog singleton's, for note()
 }
 
 FrameLog::FrameLog(QObject *parent) : QObject(parent)
@@ -359,51 +320,23 @@ FrameLog::FrameLog(QObject *parent) : QObject(parent)
     logClock();
     const QStringList args = QCoreApplication::arguments();
     m_logging = args.contains(QStringLiteral("--frame-log")) || qEnvironmentVariableIsSet("NATIVEEXTRAS_FRAME_LOG");
-    m_main = new FrameLogTracker(this, QStringLiteral("main"));
-    m_player = new FrameLogTracker(this, QStringLiteral("nowplaying"));
-    g_trackers << m_main << m_player;
-    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
-        m_main->split(0);
-        m_player->split(0);
-    });
+    m_tracker = new FrameLogTracker(this);
+    g_tracker = m_tracker;
+    // the last episode would otherwise wait for its gap
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_tracker->finish(); });
 }
 
 FrameLog::~FrameLog()
 {
-    g_trackers.removeAll(m_main);
-    g_trackers.removeAll(m_player);
-    delete g_probe;
-    g_probe = nullptr;
+    if (g_tracker == m_tracker)
+        g_tracker = nullptr;
 }
 
 void FrameLog::note(Activity activity)
 {
     g_lastNote = nowMs();
-    for (FrameLogTracker *t : std::as_const(g_trackers))
-        t->activities |= activity;
-}
-
-void FrameLog::mark(int activities)
-{
-    g_lastNote = nowMs();
-    for (FrameLogTracker *t : std::as_const(g_trackers))
-        t->split(activities);
-}
-
-void FrameLog::markPlayer(const QString &state, const QString &previous)
-{
-    if (state == QLatin1String("opening"))
-        mark(previous == QLatin1String("closing") ? PlayerCancel : PlayerOpen);
-    else if (state == QLatin1String("closing"))
-        mark(PlayerClose);
-    else
-        mark(0);
-}
-
-void FrameLog::markPlayerState(const QString &state)
-{
-    markPlayer(state, m_lastPlayerState);
-    m_lastPlayerState = state;
+    if (g_tracker)
+        g_tracker->activities |= activity;
 }
 
 void FrameLog::navStart(const QString &what)
@@ -436,57 +369,25 @@ void FrameLog::setLogging(bool logging)
     if (logging == m_logging)
         return;
     m_logging = logging;
-    updateAnimProbe();
     emit loggingChanged();
 }
 
-QQuickWindow *FrameLog::window() const { return m_main->window; }
+QQuickWindow *FrameLog::window() const { return m_tracker->window; }
 
 void FrameLog::setWindow(QQuickWindow *window)
 {
-    if (window == m_main->window)
+    if (window == m_tracker->window)
         return;
-    m_main->setWindow(window);
+    m_tracker->setWindow(window);
     emit windowChanged();
 }
 
-QQuickWindow *FrameLog::playerWindow() const { return m_player->window; }
-
-void FrameLog::setPlayerWindow(QQuickWindow *window)
+void FrameLog::reportFps(int fps)
 {
-    if (window == m_player->window)
+    if (fps == m_fps)
         return;
-    QObject::disconnect(m_playerVisible);
-    m_player->setWindow(window);
-    if (window)
-        m_playerVisible = connect(window, &QWindow::visibleChanged, this, &FrameLog::updateAnimProbe);
-    updateAnimProbe();
-    emit playerWindowChanged();
-}
-
-// the animation driver probe runs while the player window is shown
-void FrameLog::updateAnimProbe()
-{
-    const bool on = m_logging && m_player->window && m_player->window->isVisible();
-    if (on && !g_probe)
-        g_probe = new AnimProbe;
-    if (!g_probe)
-        return;
-    if (on && g_probe->state() != QAbstractAnimation::Running)
-        g_probe->start();
-    else if (!on && g_probe->state() == QAbstractAnimation::Running)
-        g_probe->stop();
-}
-
-void FrameLog::reportFps(FrameLogTracker *tracker, int fps)
-{
-    if (tracker == m_main && fps != m_fps) {
-        m_fps = fps;
-        emit fpsChanged();
-    } else if (tracker == m_player && fps != m_playerFps) {
-        m_playerFps = fps;
-        emit playerFpsChanged();
-    }
+    m_fps = fps;
+    emit fpsChanged();
 }
 
 } // namespace NativeExtras

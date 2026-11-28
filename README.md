@@ -21,7 +21,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 
 | QML module | Link target | What it has |
 |---|---|---|
-| `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here) and `FrameLog` (QML singleton: frame rate and frame phases per run of frames) |
+| `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames) and `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks). See [docs/core.md](docs/core.md) |
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute` |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
@@ -104,8 +104,10 @@ Things to know:
   `topMargin: AppShell.topInset` and `bottomMargin: AppShell.bottomInset`, and on iOS set
   the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint` (Qt 6.9 or later). See
   `examples/gallery/Main.qml`.
-- 120 Hz on ProMotion iPhones needs `CADisableMinimumFrameDurationOnPhone` in the app's
-  `Info.plist`; the matching request on Qt's display link comes with `NativeExtras.Core`.
+- 120 Hz on ProMotion devices is opt-in: call `NativeExtras::setHighRefreshRateEnabled(true)`
+  (`refreshrate.h`, `NativeExtras::Core`) in `main()` before the `QGuiApplication` is
+  constructed, and on iPhone add `CADisableMinimumFrameDurationOnPhone` to the app's
+  `Info.plist`. See [docs/core.md](docs/core.md).
 - iOS: use CMake's Xcode generator. The iOS backends are Objective-C++ and Swift; a
   project that adds this one with `add_subdirectory()` should call
   `enable_language(OBJCXX Swift)` in its top-level `CMakeLists.txt`.

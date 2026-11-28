@@ -302,12 +302,6 @@ void BouncingScroller::goBallistic(double velocity, double startFrame)
         startClock();
 }
 
-void BouncingScroller::fling(double velocity)
-{
-    if (m_touch.state == Touch::None)
-        goBallistic(velocity);
-}
-
 // BallisticScrollActivity driven by AnimationController._tick: t is the time since the
 // first frame; when done, goBallistic(0) starts a spring if still out of range
 void BouncingScroller::frameTick(double frameTime)

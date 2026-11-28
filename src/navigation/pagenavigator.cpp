@@ -786,9 +786,7 @@ void PageNavigator::frameTick(double frameTime)
         // for the frame log: the drop after a back swipe, else push or pop
         FrameLog::note(linear() ? FrameLog::Settle
                        : r->controller.status() == Status::Reverse ? FrameLog::Pop : FrameLog::Push);
-        double elapsed = frameTime - r->tickerStart;
-        if (m_freezeAt >= 0)
-            elapsed = std::min(elapsed, double(m_freezeAt));
+        const double elapsed = frameTime - r->tickerStart;
         // AnimationController._tick gets a Duration: whole microseconds
         r->controller.tick(std::round(elapsed * 1000.0) / 1e6);
     }
@@ -911,10 +909,8 @@ void PageNavigator::layout()
         const double secondaryX = kParallax * v.secondary * w;
         r->frame->setVisible(!covered);
         r->frame->setProperty("pageX", primaryX + secondaryX);
-        if (i == int(m_routes.size()) - 1) {
-            m_tracePageX = primaryX + secondaryX;
-            FrameLog::navLayout(this, m_tracePageX);
-        }
+        if (i == int(m_routes.size()) - 1)
+            FrameLog::navLayout(this, primaryX + secondaryX);
         r->frame->setProperty("shadowAlpha", kShadowAlpha * v.shadow);
         // the first route's barrier lies under its own opaque page
         r->frame->setProperty("barrierAlpha", i == 0 ? 0.0 : kBarrierAlpha * flutter::transform(Curve::Ease, v.barrier));

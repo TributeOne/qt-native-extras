@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // iOS part of FrameLog: what decides the frame rate besides Qt (thermal state, Low Power
-// Mode, the screen, the display links' requested range), and the request for 120 Hz on
-// every display link (below), which is why the links are known here at all. Compiled with
+// Mode, the screen, the Info.plist key, the display links' requested range). The display
+// links are known only once the app enabled the high refresh rate (refreshrate.h), whose
+// method swap sees them; without it the link lines and fields are left out. Compiled with
 // ARC (see CMakeLists.txt).
-#include "framelog.h"
+#include "framelog_p.h"
+
+#include "refreshrate_p.h"
 
 #include <QDebug>
 #include <QGuiApplication>
@@ -11,49 +14,10 @@
 
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
-#import <objc/runtime.h>
-
-// 120 Hz on ProMotion iPhones. Qt 6.11 drives QQuickWindow updates from a CADisplayLink
-// (QIOSScreen) without a preferredFrameRateRange, so it fires at 60 Hz even with
-// CADisableMinimumFrameDurationOnPhone in the app's Info.plist (both are needed; measured:
-// key only 55 fps, range only 57, both 120). So every display link is asked for 80 to
-// 120 Hz as it is added to a run loop; +load runs before main, i.e. before Qt creates its
-// link. This file is part of every app that links a module of this repo (the modules use
-// FrameLog), so the request needs nothing from the app but the Info.plist key.
-// The links are also remembered (weakly) for the frame log below, which only reads them.
-// UIKit adds some links on a queue of its own (its in-process animation manager, e.g. for
-// the navigation bar), so the table is only touched under its lock.
-static NSHashTable<CADisplayLink *> *g_displayLinks;
-
-@implementation CADisplayLink (NativeExtrasFrameRate)
-+ (void)load
-{
-    g_displayLinks = [NSHashTable weakObjectsHashTable];
-    method_exchangeImplementations(
-        class_getInstanceMethod(self, @selector(addToRunLoop:forMode:)),
-        class_getInstanceMethod(self, @selector(nativeextras_addToRunLoop:forMode:)));
-}
-- (void)nativeextras_addToRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode
-{
-    self.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
-    @synchronized (g_displayLinks) {
-        [g_displayLinks addObject:self];
-    }
-    [self nativeextras_addToRunLoop:runLoop forMode:mode]; // the original, after the swap
-}
-@end
 
 namespace NativeExtras {
 
 namespace {
-
-// the display links added to a run loop so far that still exist
-NSArray<CADisplayLink *> *displayLinks()
-{
-    @synchronized (g_displayLinks) {
-        return g_displayLinks.allObjects ?: @[];
-    }
-}
 
 const char *thermalName(NSProcessInfoThermalState state)
 {
@@ -87,12 +51,10 @@ void logPowerState()
                                  .arg(info.lowPowerModeEnabled ? 1 : 0);
 }
 
-} // namespace
-
-void frameLogLogLinks(const QString &reason)
+void logLinks()
 {
-    NSArray<CADisplayLink *> *links = displayLinks();
-    qInfo().noquote() << QStringLiteral("FrameLog: %1 display link(s) added since start (%2)").arg(links.count).arg(reason);
+    NSArray<CADisplayLink *> *links = knownDisplayLinks();
+    qInfo().noquote() << QStringLiteral("FrameLog: %1 display link(s) known (first frame)").arg(links.count);
     for (CADisplayLink *link in links) {
         const CAFrameRateRange r = link.preferredFrameRateRange;
         // age: since the link last fired (small while it runs, large once it stopped)
@@ -107,14 +69,14 @@ void frameLogLogLinks(const QString &reason)
     }
 }
 
-// at each window's first frame; the screen and the observers only once
-void frameLogPlatformStart(const QString &window)
+} // namespace
+
+// at the first frame of the first window measured; once per process
+void frameLogPlatformStart()
 {
     static bool started = false;
-    if (started) {
-        frameLogLogLinks(QStringLiteral("first frame of window=%1").arg(window));
+    if (started)
         return;
-    }
     started = true;
     logPowerState();
     UIScreen *screen = qtScreen();
@@ -122,7 +84,7 @@ void frameLogPlatformStart(const QString &window)
     qInfo().noquote() << QStringLiteral("FrameLog: maximumFramesPerSecond=%1 CADisableMinimumFrameDurationOnPhone=%2")
                                  .arg(screen ? long(screen.maximumFramesPerSecond) : -1)
                                  .arg(disableMin ? QString::fromNSString([disableMin description]) : QStringLiteral("(missing)"));
-    frameLogLogLinks(QStringLiteral("first frame of window=%1").arg(window));
+    logLinks();
     // changes at runtime; the observers stay for the app's life
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserverForName:NSProcessInfoThermalStateDidChangeNotification
@@ -138,18 +100,17 @@ void frameLogPlatformStart(const QString &window)
 namespace {
 
 // the link that fired last (Qt's while it renders); read on the main thread, where the
-// links run. UIKit adds links of its own (the zoom transition: one at 60 Hz, one at 48 to
-// 120 Hz) and sets their range itself, so links still at 80/120/120 (the range an app's
-// frame rate fix asks for on Qt's link) come first.
+// links run. UIKit adds links of its own (e.g. for its transitions) and sets their range
+// itself, so links still at the range asked for on Qt's link come first.
 CADisplayLink *lastLink()
 {
     CADisplayLink *last = nil;
     for (int pass = 0; pass < 2 && !last; ++pass) {
-        for (CADisplayLink *link in displayLinks()) {
+        for (CADisplayLink *link in knownDisplayLinks()) {
             if (link.paused || link.timestamp <= 0)
                 continue;
-            const CAFrameRateRange r = link.preferredFrameRateRange;
-            if (pass == 0 && !(r.minimum == 80 && r.maximum == 120 && r.preferred == 120))
+            if (pass == 0 && !CAFrameRateRangeIsEqualToRange(link.preferredFrameRateRange,
+                                                             highRefreshRateRange()))
                 continue;
             if (!last || link.timestamp > last.timestamp)
                 last = link;

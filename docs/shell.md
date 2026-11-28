@@ -157,13 +157,12 @@ iPhone 15 Pro Max with iOS 27.0.1 and Qt 6.11.3).
   is hidden. The results are Qt's, so they do not scroll under UIKit's scroll edge effect
   and the keyboard is not dismissed by scrolling. A push in the search tab and a tab
   switch end editing.
-- **120 Hz** needs two things: `CADisableMinimumFrameDurationOnPhone` in the app's
-  `Info.plist` (see `examples/gallery/ios/Info.plist.in`), and a frame rate range on Qt's
-  display link, which Qt 6.11 does not set. `NativeExtras.Core` asks for 80 to 120 Hz on
-  every `CADisplayLink` as it is added to a run loop (`src/core/framelog_ios.mm`, a method
-  swap installed before `main`); it applies to every app that links a module of this repo,
-  with or without the shell. The table of links it keeps is locked, because UIKit adds
-  links from a queue of its own.
+- **120 Hz** is not the shell's business and is off unless the app asks for it: a call of
+  `NativeExtras::setHighRefreshRateEnabled(true)` before the `QGuiApplication` is
+  constructed, and on iPhone `CADisableMinimumFrameDurationOnPhone` in the app's
+  `Info.plist`. See [core.md](core.md). Once enabled, the request also reaches the display
+  links UIKit creates for the native bars, from a queue of its own, which is why the table
+  of links in `src/core/refreshrate_ios.mm` is locked.
 - **VoiceOver**: Qt's view and the bars' host are two full-screen siblings, which
   VoiceOver would read one after the other. The backend sets an explicit order on their
   parent: navigation bar (buttons, title), Qt content, accessory bar, tab bar. The driven

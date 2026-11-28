@@ -89,8 +89,6 @@ class PageNavigator : public QQuickItem
     Q_PROPERTY(QQuickItem *currentItem READ currentItem NOTIFY currentItemChanged)
     // Navigator.userGestureInProgress: a back swipe or its release animation runs
     Q_PROPERTY(bool userGestureInProgress READ userGestureInProgress NOTIFY userGestureInProgressChanged)
-    // test and screenshot hook: transitions stop at this many ms after their first frame
-    Q_PROPERTY(qreal freezeAt MEMBER m_freezeAt NOTIFY freezeAtChanged)
 
 public:
     explicit PageNavigator(QQuickItem *parent = nullptr);
@@ -114,13 +112,6 @@ public:
     // drops every route above the first at once
     Q_INVOKABLE void popToRoot();
 
-    // one frame on the given time (ms); the FrameClock calls this, the test mode directly
-    void frameTick(double frameTime);
-
-    // for frame tracing: x of the top route's page (incl. a popping one) as
-    // the last layout wrote it; read on the render thread while the GUI thread waits in sync
-    double tracePageX() const { return m_tracePageX; }
-
 signals:
     void initialPageChanged();
     void pageColorChanged();
@@ -128,7 +119,6 @@ signals:
     void depthChanged();
     void currentItemChanged();
     void userGestureInProgressChanged();
-    void freezeAtChanged();
     // the back swipe decided to pop the route (navigator.pop in dragEnd); an app
     // with a native navigation bar pops that here. Not emitted for pop().
     void gesturePopped();
@@ -230,6 +220,8 @@ private:
     Visible visible(const Route *r) const;
     bool pushGrabbable(const Route *r) const;
 
+    // one frame on the given time (ms); the FrameClock calls this, the test mode directly
+    void frameTick(double frameTime);
     bool inFrame() const;
     void armTickers();
     // after every operation: drop finalized routes, write the positions, update the
@@ -242,7 +234,6 @@ private:
     QQmlComponent *m_frameComponent = nullptr;
     QColor m_pageColor = Qt::black;
     qreal m_edgeWidth = flutter::kBackGestureWidth;
-    qreal m_freezeAt = -1;
     std::vector<std::unique_ptr<Route>> m_routes;
     int m_nextId = 1;
     int m_userGestures = 0;
@@ -266,7 +257,6 @@ private:
     bool m_testMode = false;
     bool m_inTick = false;
     double m_frameTime = 0;
-    double m_tracePageX = 0;
     // transitionChanged: the values last emitted (routes -1: nothing yet)
     struct Transition {
         double top = 0, below = 0;
