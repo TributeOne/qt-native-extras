@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "appshell.h"
 
+#include "scrolledgetracker_p.h"
 #include "shellbackend_p.h"
+
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
 
 namespace NativeExtras {
 
@@ -56,6 +61,7 @@ void AppShell::useBackend(std::unique_ptr<ShellBackend> backend, Backend kind)
         m_activeBackend = kind;
         emit activeBackendChanged();
     }
+    updateScrollEdges();
     sendAll();
 }
 
@@ -66,6 +72,11 @@ void AppShell::sendAll()
     m_shellBackend->tabsChanged();
     for (int i = 0; i < m_tabs.size(); ++i)
         m_shellBackend->pagesChanged(i);
+    m_shellBackend->scrollEdgeEffectChanged();
+    for (int i = 0; i < m_tabs.size() && !m_edgeBlur; ++i) {
+        const ScrollEdgeTracker *edges = m_tabs.at(i)->m_scrollEdges;
+        m_shellBackend->scrollEdgesChanged(i, edges->top(), edges->bottom());
+    }
     m_shellBackend->currentIndexChanged();
     m_shellBackend->accessoryChanged();
 }
@@ -105,6 +116,66 @@ void AppShell::setAccessory(ShellAccessory *accessory)
     emit accessoryChanged();
 }
 
+void AppShell::setScrollEdgeEffect(ScrollEdgeEffect effect)
+{
+    if (effect == m_scrollEdgeEffect)
+        return;
+    m_scrollEdgeEffect = effect;
+    if (m_shellBackend)
+        m_shellBackend->scrollEdgeEffectChanged();
+    updateScrollEdges();
+    emit scrollEdgeEffectChanged();
+}
+
+void AppShell::updateScrollEdges()
+{
+    using Kind = ShellBackend::ScrollEdgeEffect;
+    const Kind kind = m_scrollEdgeEffect != NoEdgeEffect && m_shellBackend
+            ? m_shellBackend->scrollEdgeEffect() : Kind::None;
+    for (ShellTab *tab : std::as_const(m_tabs)) {
+        if (kind != Kind::None)
+            tab->m_scrollEdges->setPages(tab->scrollEdgePage(), nullptr);
+        tab->m_scrollEdges->setActive(kind != Kind::None);
+    }
+    if (kind != Kind::Drawn) {
+        delete m_edgeBlur;
+        m_edgeBlur = nullptr;
+        return;
+    }
+    if (!m_edgeBlur) {
+        QQmlEngine *engine = qmlEngine(this);
+        if (!engine)
+            return;
+        QQmlComponent component(
+                engine, QUrl(QStringLiteral("qrc:/qt/qml/NativeExtras/Shell/ScrollEdgeBlur.qml")),
+                QQmlComponent::PreferSynchronous);
+        m_edgeBlur = qobject_cast<QQuickItem *>(component.create(qmlContext(this)));
+        if (!m_edgeBlur) {
+            qWarning("AppShell: ScrollEdgeBlur: %s", qPrintable(component.errorString()));
+            return;
+        }
+        m_edgeBlur->setParent(this);
+        m_edgeBlur->setParentItem(this);
+        m_edgeBlur->setZ(1); // over the tabs
+    }
+    updateEdgeBlur();
+}
+
+// Everything the drawn effect shows comes from the current tab.
+void AppShell::updateEdgeBlur()
+{
+    if (!m_edgeBlur)
+        return;
+    ShellTab *tab = m_tabs.value(m_currentIndex);
+    m_edgeBlur->setSize(size());
+    m_edgeBlur->setProperty("source", QVariant::fromValue<QQuickItem *>(tab));
+    m_edgeBlur->setProperty("topInset", tab ? tab->topInset() : 0);
+    m_edgeBlur->setProperty("bottomInset", tab ? tab->bottomInset() : 0);
+    m_edgeBlur->setProperty("topDistance", tab ? tab->m_scrollEdges->top() : 0);
+    m_edgeBlur->setProperty("bottomDistance", tab ? tab->m_scrollEdges->bottom() : 0);
+    m_edgeBlur->setProperty("hard", m_scrollEdgeEffect == HardEdgeEffect);
+}
+
 qreal AppShell::topInset() const
 {
     const ShellTab *tab = m_tabs.value(m_currentIndex);
@@ -134,6 +205,7 @@ void AppShell::setInsets(int index, qreal top, qreal bottom)
     }
     if (topInset() != oldTop || bottomInset() != oldBottom)
         emit insetsChanged();
+    updateEdgeBlur();
 }
 
 void AppShell::componentComplete()
@@ -188,6 +260,7 @@ void AppShell::updateTabs()
     const bool indexChanged = index != m_currentIndex;
     m_currentIndex = index;
     layoutTabs();
+    updateScrollEdges();
     if (tabs != old || indexChanged) {
         emit tabsChanged();
         sendAll();
@@ -207,6 +280,7 @@ void AppShell::layoutTabs()
         tab->setVisible(i == m_currentIndex);
     }
     m_updatingTabs = false;
+    updateEdgeBlur();
 }
 
 void AppShell::tabChanged(ShellTab *tab)
@@ -227,6 +301,20 @@ void AppShell::tabTransitionChanged(ShellTab *tab, qreal top, qreal below, int r
     const int index = indexOf(tab);
     if (m_shellBackend && index >= 0)
         m_shellBackend->transitionChanged(index, top, below, routes, running);
+}
+
+void AppShell::tabScrollEdgesChanged(ShellTab *tab)
+{
+    const int index = indexOf(tab);
+    if (!m_shellBackend || index < 0)
+        return;
+    if (m_edgeBlur) {
+        if (index == m_currentIndex)
+            updateEdgeBlur();
+    } else {
+        m_shellBackend->scrollEdgesChanged(index, tab->m_scrollEdges->top(),
+                                           tab->m_scrollEdges->bottom());
+    }
 }
 
 AppShellAttached *AppShell::qmlAttachedProperties(QObject *object)

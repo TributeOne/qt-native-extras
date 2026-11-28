@@ -1,12 +1,32 @@
 # Hand test: the shell's native backend (iPhone, iOS 26 or later)
 
 Build and install the gallery (`README.md`, iOS). Tick off on the device; note the iOS
-version and the device.
+version and the device. Run it on iOS 26 and on iOS 27 or later: the scroll edge effect
+is made differently on the two (drawn by Qt Quick on iOS 26, the system's from iOS 27
+on), everything else is the same code.
 
 Start page
 - [ ] The system's tab bar (Gallery, Search) and navigation bar (title "NativeExtras") show; no second set of bars drawn by Qt.
 - [ ] The first row starts below the navigation bar, the last row can be scrolled above the tab bar, rows scroll under the glass.
 - [ ] 120 Hz while scrolling on a ProMotion device (the Scroll physics page shows the frame rate in its top right corner).
+
+Scroll edge effect (first with the default, Automatic: on iOS 26 it must look like Soft, on iOS 27 or later like Hard; then with Soft and with Hard chosen on the Tabs and navigation bar page. "The effect" at the top is a blur that fades out downwards with Soft, and a bar surface with a uniform blur and a hairline at its lower edge with Hard; at the bottom it is the fading blur with both.)
+- [ ] Scroll physics page at its top: the first row is sharp, nothing is blurred under the navigation bar; the rows under the tab bar are blurred and faded.
+- [ ] Scrolled a little: the rows under the status bar and the navigation bar are blurred and faded, the clock and the title stay readable; the effect comes in within the first few points and does not pop.
+- [ ] Scrolled to the end: the last row is sharp above the tab bar, no effect at the bottom.
+- [ ] Start page (short list): no effect at either end.
+- [ ] Push from a scrolled page, pop and back swipe (Navigation page, some levels deep and scrolled): the effect goes with the page that is covered or uncovered, follows the finger, and nothing jumps when the transition ends.
+- [ ] Search tab: results scrolled under the title and under the search field are blurred, with the keyboard up and after it is gone.
+- [ ] Accessory bar shown: the rows under it are blurred; hidden again: the effect ends at the tab bar.
+- [ ] Light and dark appearance; landscape (rotate while scrolled).
+- [ ] Hard next to the system's Settings app on iOS 27 (a scrolled page with a back button): same surface height, same hairline, nothing at rest in both.
+- [ ] iOS 26 only (drawn effect): Soft and Hard next to the same pages on a phone with iOS 27: the band ends at the same height, the hairline is on the bar's lower edge; the blurred text is a little darker than on iOS 27 (known difference).
+- [ ] iOS 26 only: Search tab (its list has no background of its own): no sharp text shows through the blur. Dark appearance: the hairline is visible, the blur has no light fringe.
+- [ ] iOS 26 only: frame rate while scrolling near the top of the Scroll physics page with Soft and with Hard equals the rate with None.
+- [ ] Hard: the surface comes and goes at the list's top without the rest of the bar jumping, also after a bounce at the top.
+- [ ] Switching between Automatic, Soft, Hard and None on the Tabs and navigation bar page, then back to a scrolled page: the look has changed, in the other tab too. None: rows are sharp under all bars.
+- [ ] Backend Qt Quick (Tabs and navigation bar page): no effect, opaque bars; back to Native: the effect is back, in the look chosen before.
+- [ ] 120 Hz while scrolling near the top of the Scroll physics page, where the effect changes, and in the middle of the list.
 
 Navigation
 - [ ] A row tap pushes a page; the title moves in with the page, the back button fades in.

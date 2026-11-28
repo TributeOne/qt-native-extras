@@ -34,6 +34,27 @@ public:
     virtual void transitionChanged(int tab, qreal top, qreal below, int routes, bool running) = 0;
     // another accessory object or none; a backend follows the object's properties itself
     virtual void accessoryChanged() = 0;
+    // Who shows the scroll edge effect under the backend's bars:
+    // - None: nobody, the bars are opaque;
+    // - System: the backend, with the system's effect. The shell follows the pages'
+    //   scrolling and calls scrollEdgesChanged: how far the content of the tab reaches
+    //   under the top bars and under the bottom bars (ScrollEdgeTracker; 0 when nothing
+    //   does);
+    // - Drawn: the shell, with Qt Quick (ScrollEdgeBlur.qml). The bars are translucent,
+    //   but the system has no effect that works over Qt's content. The system's look is
+    //   the soft one then, which is what AutomaticEdgeEffect becomes.
+    enum class ScrollEdgeEffect { None, System, Drawn };
+    virtual ScrollEdgeEffect scrollEdgeEffect() const { return ScrollEdgeEffect::None; }
+    // AppShell::scrollEdgeEffect changed (also once after tabsChanged). With NoEdgeEffect
+    // the shell reports no distances, so a backend only has to tell the other three apart.
+    virtual void scrollEdgeEffectChanged() { }
+    // only for ScrollEdgeEffect::System
+    virtual void scrollEdgesChanged(int tab, qreal top, qreal bottom)
+    {
+        Q_UNUSED(tab)
+        Q_UNUSED(top)
+        Q_UNUSED(bottom)
+    }
 
 protected:
     AppShell *shell() const { return m_shell; }

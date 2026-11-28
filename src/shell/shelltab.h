@@ -14,6 +14,7 @@ namespace NativeExtras {
 class AppShell;
 class NavigationBarAttached;
 class PageNavigator;
+class ScrollEdgeTracker;
 class ShellAction;
 
 // One tab of an AppShell: its entry in the tab bar and its content. The content are the
@@ -100,6 +101,9 @@ private:
     void gestureChanged();
     void setSearchText(const QString &text);
     void setInsets(qreal top, qreal bottom);
+    // the item whose scrolling the scroll edge effect follows at rest: the navigator's top
+    // page, the tab's own content without one
+    QQuickItem *scrollEdgePage();
 
     QString m_title;
     ShellIcon *m_icon;
@@ -116,6 +120,7 @@ private:
     qreal m_topInset = 0;
     qreal m_bottomInset = 0;
     bool m_insetsReported = false; // by the backend for this very tab
+    ScrollEdgeTracker *m_scrollEdges;
 };
 
 } // namespace NativeExtras

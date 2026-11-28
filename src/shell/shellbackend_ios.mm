@@ -138,6 +138,40 @@ public:
         [m_controller setTransitionInTab:tab top:top below:below routes:routes running:running];
     }
 
+    // The one place that says which iOS version shows the scroll edge effect how.
+    // iOS 27 or later: the system's effect blurs what is on screen behind the stand-in
+    // scroll view, and that is Qt's content (ios/NavigationBarController.swift).
+    // iOS 26: its effect lays the scroll view's background over the scroll view's content.
+    // Behind the stand-in the background is Qt's content itself, so nothing changes on
+    // screen (tried on iOS 26.7.2 with both styles), and the shell draws the effect.
+    ScrollEdgeEffect scrollEdgeEffect() const override
+    {
+        if (@available(iOS 27.0, *))
+            return ScrollEdgeEffect::System;
+        return ScrollEdgeEffect::Drawn;
+    }
+
+    void scrollEdgeEffectChanged() override
+    {
+        switch (shell()->scrollEdgeEffect()) {
+        case AppShell::SoftEdgeEffect:
+            m_controller.scrollEdgeStyle = NEShellScrollEdgeStyleSoft;
+            break;
+        case AppShell::HardEdgeEffect:
+            m_controller.scrollEdgeStyle = NEShellScrollEdgeStyleHard;
+            break;
+        case AppShell::AutomaticEdgeEffect:
+        case AppShell::NoEdgeEffect: // not shown: the shell reports no distances
+            m_controller.scrollEdgeStyle = NEShellScrollEdgeStyleAutomatic;
+            break;
+        }
+    }
+
+    void scrollEdgesChanged(int tab, qreal top, qreal bottom) override
+    {
+        [m_controller setScrollEdgesInTab:tab top:top bottom:bottom];
+    }
+
     void accessoryChanged() override
     {
         disconnectAll(m_accessoryConnections);

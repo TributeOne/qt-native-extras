@@ -36,6 +36,21 @@ public final class ShellBarPage: NSObject {
 // swipe that is given up. When Qt's transition ends (not running), the bar takes the model
 // (settle). A tap on the back button is vetoed in shouldPop and reported as onBack; Qt then
 // pops its page, which comes back here as a new model.
+//
+// The scroll edge effect (the blur and fade of content under the bars, which keeps the
+// clock, the title and the tab bar readable) is the system's own. UIKit shows it for a
+// UIScrollView under the bars, and Qt's content is a Metal layer, so the tab has a scroll
+// view of its own over the Qt view: empty, clear, not touchable, registered as the view
+// controller's content scroll view (the tab bar controller attaches the bottom bars to it)
+// and with the navigation bar (or the titles) as the element of its top edge. The effect
+// samples what is behind it, as the bars' glass does, and that is Qt's content. Qt reports
+// how far its content reaches under the bars at each end (setScrollEdges) and the scroll
+// view is scrolled that far from the matching end of its empty content, so that the effect
+// comes and goes as under a UIKit list: none while a list rests at its top. That holds
+// from iOS 27 on. On iOS 26 the effect is the scroll view's own background laid over its
+// content, which shows nothing over Qt's layer; there Qt reports no distances, both edges
+// stay hidden, and the shell draws the effect itself (shellbackend_ios.mm). See
+// docs/decisions/0016-system-scroll-edge-effect.md.
 @available(iOS 26.0, *)
 final class NavigationBarController: UIViewController, UINavigationBarDelegate {
     let bar = UINavigationBar()
@@ -58,6 +73,20 @@ final class NavigationBarController: UIViewController, UINavigationBarDelegate {
     // (Qt changes its stack first and reports the motion right after, in the same turn):
     // the bar must not settle on the old report, or it drops the page before it moved.
     private var awaitingMotion = false
+    // the scroll edge effect's stand-in scroll view and Qt's last report
+    private let edgeScroll = UIScrollView()
+    private var edges = (top: CGFloat(0), bottom: CGFloat(0))
+    // What stands at the scroll view's top edge. The effect forms around what a container
+    // shows, not around its frame: the bar gives the full effect while it has a button and
+    // none without one (a first page without actions; the titles are labels of this class).
+    // Then the titles are the element. Their effect ends a little higher, so they are not
+    // registered while the bar has buttons (with both, the smaller one was shown).
+    private let barEdge = UIScrollEdgeElementContainerInteraction()
+    private let titlesEdge = UIScrollEdgeElementContainerInteraction()
+    private var titlesAtEdge = false
+    var scrollEdgeStyle = ShellScrollEdgeStyle.automatic {
+        didSet { if isViewLoaded, scrollEdgeStyle != oldValue { applyScrollEdgeStyle() } }
+    }
 
     var depth: Int { max(0, model.count - 1) }
     // the title labels, for VoiceOver's reading order
@@ -75,8 +104,23 @@ final class NavigationBarController: UIViewController, UINavigationBarDelegate {
     override func loadView() {
         view = UIView()
         view.backgroundColor = .clear
+        edgeScroll.backgroundColor = .clear
+        edgeScroll.isUserInteractionEnabled = false
+        edgeScroll.scrollsToTop = false
+        edgeScroll.showsVerticalScrollIndicator = false
+        edgeScroll.showsHorizontalScrollIndicator = false
+        edgeScroll.contentInsetAdjustmentBehavior = .always
+        applyScrollEdgeStyle()
+        edgeScroll.accessibilityElementsHidden = true
+        view.addSubview(edgeScroll)
         view.addSubview(bar)
         view.addSubview(titles)
+        for interaction in [barEdge, titlesEdge] {
+            interaction.scrollView = edgeScroll
+            interaction.edge = .top
+        }
+        bar.addInteraction(barEdge)
+        setContentScrollView(edgeScroll, for: [.top, .bottom])
     }
 
     // MARK: Called from Qt
@@ -124,6 +168,51 @@ final class NavigationBarController: UIViewController, UINavigationBarDelegate {
         motion = (top, below, routes, running)
         awaitingMotion = false
         render()
+    }
+
+    // How far Qt's content reaches under the top bars and under the bottom bars, in points;
+    // 0 where nothing is under them.
+    func setScrollEdges(top: CGFloat, bottom: CGFloat) {
+        edges = (max(0, top), max(0, bottom))
+        if isViewLoaded { applyScrollEdges() }
+    }
+
+    // The styles are set explicitly. UIKit's automatic style is not what its own apps show
+    // on this scroll view: it blurred only the status bar's strip and left the content
+    // under the navigation bar and the tab bar sharp (iPhone, iOS 27.2.1). So automatic is
+    // resolved here: the soft effect of iOS 26, the bar surface of iOS 27 and later.
+    // Only the top edge is ever hard: the system's apps keep the soft effect under the
+    // floating tab bar, and a hard one puts a band with a line behind it.
+    private func applyScrollEdgeStyle() {
+        let top: UIScrollEdgeEffect.Style
+        switch scrollEdgeStyle {
+        case .soft: top = .soft
+        case .hard: top = .hard
+        case .automatic:
+            if #available(iOS 27.0, *) { top = .hard } else { top = .soft }
+        }
+        edgeScroll.topEdgeEffect.style = top
+        edgeScroll.bottomEdgeEffect.style = .soft
+    }
+
+    // The empty content is as high as it takes to be scrolled `edges.top` from its top and
+    // `edges.bottom` from its bottom at once.
+    private func applyScrollEdges() {
+        let inset = edgeScroll.adjustedContentInset
+        let offset = CGPoint(x: 0, y: edges.top - inset.top)
+        let size = CGSize(width: edgeScroll.bounds.width,
+                          height: max(0, offset.y + edges.bottom + edgeScroll.bounds.height - inset.bottom))
+        if edgeScroll.contentSize != size { edgeScroll.contentSize = size }
+        if edgeScroll.contentOffset != offset { edgeScroll.contentOffset = offset }
+        // The soft effect goes by itself when the scroll view is back at an end of its
+        // content; the hard one stayed, and it was there from the start when the view was
+        // laid out with the style already set (iPhone, iOS 27.2.1). So an edge with
+        // nothing under it has its effect hidden.
+        let hidden = (top: edges.top <= 0, bottom: edges.bottom <= 0)
+        if edgeScroll.topEdgeEffect.isHidden != hidden.top { edgeScroll.topEdgeEffect.isHidden = hidden.top }
+        if edgeScroll.bottomEdgeEffect.isHidden != hidden.bottom {
+            edgeScroll.bottomEdgeEffect.isHidden = hidden.bottom
+        }
     }
 
     // as a tap on the back button: VoiceOver's escape
@@ -187,6 +276,11 @@ final class NavigationBarController: UIViewController, UINavigationBarDelegate {
             }
         }
         let items = bar.items ?? []
+        let bare = items.count <= 1 && (items.last?.rightBarButtonItems ?? []).isEmpty
+        if bare != titlesAtEdge {
+            titlesAtEdge = bare
+            if bare { titles.addInteraction(titlesEdge) } else { titles.removeInteraction(titlesEdge) }
+        }
         let moving = motion.running && items.count == motion.routes && items.count > 1
         let width = bar.bounds.width
         var shown = Set<ObjectIdentifier>()
@@ -272,6 +366,8 @@ final class NavigationBarController: UIViewController, UINavigationBarDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if edgeScroll.frame != view.bounds { edgeScroll.frame = view.bounds }
+        applyScrollEdges()
         let width = view.bounds.width
         let systemTop = view.safeAreaInsets.top - additionalSafeAreaInsets.top
         let height = bar.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
@@ -288,6 +384,7 @@ final class NavigationBarController: UIViewController, UINavigationBarDelegate {
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        applyScrollEdges()
         onLayout?()
     }
 }

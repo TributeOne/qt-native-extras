@@ -14,6 +14,14 @@ public final class ShellTabInfo: NSObject {
     }
 }
 
+// The look of the scroll edge effect under the bars (AppShell::ScrollEdgeEffect)
+@objc(NEShellScrollEdgeStyle)
+public enum ShellScrollEdgeStyle: Int {
+    case automatic
+    case soft
+    case hard
+}
+
 // The system's bars over the Qt view (iOS 26 or later): a tab bar that may have a search
 // tab, an accessory bar above it (bottomAccessory) and a navigation bar per tab.
 //
@@ -41,6 +49,11 @@ public final class ShellController: NSObject, UITabBarControllerDelegate, UISear
     // the Qt window's view, for VoiceOver's reading order (updateAccessibilityOrder)
     @objc public weak var qtView: UIView? {
         didSet { updateAccessibilityOrder() }
+    }
+
+    // of every tab, also of tabs made later
+    @objc public var scrollEdgeStyle = ShellScrollEdgeStyle.automatic {
+        didSet { barTabs.forEach { $0.scrollEdgeStyle = scrollEdgeStyle } }
     }
 
     private weak var rootView: UIView?
@@ -161,6 +174,7 @@ public final class ShellController: NSObject, UITabBarControllerDelegate, UISear
         for (index, barTab) in barTabs.enumerated() {
             barTab.onLayout = { [weak self] in self?.reportInsets() }
             barTab.onBack = { [weak self] in self?.onBack?(index) }
+            barTab.scrollEdgeStyle = scrollEdgeStyle
         }
         tabController.tabs = tabs
         lastInsets = (-1, -1, -1)
@@ -201,6 +215,14 @@ public final class ShellController: NSObject, UITabBarControllerDelegate, UISear
     public func setTransition(inTab tab: Int, top: CGFloat, below: CGFloat, routes: Int, running: Bool) {
         guard barTabs.indices.contains(tab) else { return }
         barTabs[tab].setMotion(top: top, below: below, routes: routes, running: running)
+    }
+
+    // How far Qt's content reaches under the top bars and under the bottom bars of tab
+    // `tab` (see NavigationBarController.setScrollEdges)
+    @objc(setScrollEdgesInTab:top:bottom:)
+    public func setScrollEdges(inTab tab: Int, top: CGFloat, bottom: CGFloat) {
+        guard barTabs.indices.contains(tab) else { return }
+        barTabs[tab].setScrollEdges(top: top, bottom: bottom)
     }
 
     // MARK: Accessory

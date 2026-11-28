@@ -7,10 +7,9 @@ backends shows it:
 - **Native**: the system's own bars over the Qt content. Today: iOS 26 or later.
 - **Qt Quick**: plain Qt Quick Controls. Everywhere, and selectable on iOS.
 
-Status: new. The automated tests and the Qt Quick backend (macOS, iOS 17 simulator) were
-run. The native backend builds for iOS and is a generalized port of code that ran in the
-experiment, but in this form it has not been run on a device yet; its hand test is
-`tests/manual/shell.md`.
+Status: the automated tests and the Qt Quick backend (macOS, iOS 17 simulator) were run.
+The native backend passed its hand test (`tests/manual/shell.md`) on an iPhone with
+iOS 26.7 and on one with iOS 27.2.
 
 ## Interface
 
@@ -82,7 +81,7 @@ bar's back button pops the navigator.
 
 | Type | Properties, signals |
 |---|---|
-| `AppShell` (Item) | `backend`: `AppShell.Automatic` (default), `Native`, `QtQuick`. `activeBackend` (read-only): `Native` or `QtQuick`. `nativeAvailable` (read-only). `tabs` (read-only list of the `ShellTab` children, in their order). `currentIndex`. `accessory`: a `ShellAccessory` or null. `topInset`, `bottomInset` (read-only): what the bars cover of the current tab. Attached to any item inside a tab: `AppShell.topInset`, `AppShell.bottomInset` |
+| `AppShell` (Item) | `backend`: `AppShell.Automatic` (default), `Native`, `QtQuick`. `activeBackend` (read-only): `Native` or `QtQuick`. `nativeAvailable` (read-only). `tabs` (read-only list of the `ShellTab` children, in their order). `currentIndex`. `accessory`: a `ShellAccessory` or null. `topInset`, `bottomInset` (read-only): what the bars cover of the current tab. `scrollEdgeEffect`: `AppShell.AutomaticEdgeEffect` (default), `SoftEdgeEffect`, `HardEdgeEffect`, `NoEdgeEffect`; see [Scroll edge effect](#scroll-edge-effect). Attached to any item inside a tab: `AppShell.topInset`, `AppShell.bottomInset` |
 | `ShellTab` (Item) | `title`. `icon.name`, `icon.source`. `role`: `ShellTab.Standard` (default) or `ShellTab.Search`. `searchText` (read-only): the search field's text, live, `""` when the search ends. `navigator`: the tab's `PageNavigator`; the first one among the children unless set. `topInset`, `bottomInset` (read-only). The children are the tab's content |
 | `NavigationBar` (attached to a page's root item) | `NavigationBar.title`. `NavigationBar.trailingActions`: list of `ShellAction`, the first one outermost |
 | `ShellAction` | `text`. `icon.name`, `icon.source`. `enabled`. `trigger()`. Signal `triggered()` |
@@ -112,6 +111,7 @@ Notes:
 | Search tab | `UISearchTab` with a `UISearchController`: the system's field and keyboard come up with the tab, Cancel returns to the tab before | an ordinary tab; a `TextField` in the tool bar while the tab shows its first page |
 | Accessory | `UITabAccessory` (`bottomAccessory`), drawn in the system's glass | a row above the tab bar |
 | Look | the system's (Liquid Glass) | the application's Qt Quick Controls style and palette; no imitation of a native look, no blur |
+| Scroll edge effect | the system's over the Qt content on iOS 27 or later; drawn by Qt Quick on iOS 26 | none: the bars are opaque |
 | Insets | from UIKit's safe area, the accessory, the search field and the keyboard | the bars' heights; they pad for the window's safe area (Qt 6.9 or later) |
 
 `backend: AppShell.Native` on a system without native bars uses the Qt Quick backend;
@@ -123,6 +123,148 @@ The backends implement one private C++ interface (`shellbackend_p.h`): the shell
 backend the tabs, each tab's bar entries, the transition values and the accessory; the
 backend reports tab selections, back taps, the search text and the insets. A third
 implementation, without bars, is the test backend of `tests/auto`.
+
+## Scroll edge effect
+
+The native bars are transparent glass, and the pages scroll under them. Without anything
+in between, list text runs through the clock, the page title and the tab bar. UIKit apps
+get a scroll edge effect there, which keeps the bars readable. The shell shows that
+effect over the Qt content: the system's own on iOS 27 or later, and one drawn by Qt
+Quick in its place on iOS 26, where the system's does not work over Qt content.
+
+| | iOS 26 | iOS 27 or later |
+|---|---|---|
+| Who makes the effect | Qt Quick (`ScrollEdgeBlur.qml`), an imitation | the system (`UIScrollEdgeEffect`) |
+| `SoftEdgeEffect`, `HardEdgeEffect` | both | both |
+| `AutomaticEdgeEffect` | soft | hard |
+| Tested on | iPhone 16, iOS 26.7.2 | iPhone 15 Pro Max, iOS 27.2.1 |
+
+The rule is in one place, `IosShellBackend::scrollEdgeEffect()` in
+`shellbackend_ios.mm`.
+
+- **When it applies.** Only with the native backend (iOS 26 or later), at the top (status
+  bar and navigation bar) and at the bottom (tab bar, accessory bar, the search tab's
+  field), and only while content actually lies under the bars at that end: a list resting
+  at its top has no effect at the top, as in a UIKit app. The Qt Quick backend has opaque
+  bars and no effect.
+- **What an app does for it: nothing.** The shell follows the scrolling of each tab's top
+  page: the page itself if it is a `Flickable` (`ListView`, `GridView`, ...), else the
+  first visible `Flickable` among its descendants, looked up when the page becomes the
+  top page or its tab is shown. It compares where the content begins and ends with the
+  tab's insets, so the page only needs the margins it has anyway
+  (`topMargin: AppShell.topInset`, `bottomMargin: AppShell.bottomInset`). A page without
+  a `Flickable` scrolls nothing under the bars and gets no effect.
+- **Choosing the look.** `AppShell.scrollEdgeEffect`, for the whole shell, also while the
+  app runs (an app can leave the choice to its user):
+
+  | Value | Under the status bar and the navigation bar |
+  |---|---|
+  | `AppShell.AutomaticEdgeEffect` (default) | what the running system's own apps show: `SoftEdgeEffect` on iOS 26, `HardEdgeEffect` on iOS 27 or later |
+  | `AppShell.SoftEdgeEffect` | the content is blurred and faded towards the screen edge (on iOS 27: `UIScrollEdgeEffect.Style.soft`) |
+  | `AppShell.HardEdgeEffect` | the look of iOS 27: the bars stand on a surface of their own with a uniform blur and a hairline at its lower edge (on iOS 27: `UIScrollEdgeEffect.Style.hard`) |
+  | `AppShell.NoEdgeEffect` | nothing: the content stays sharp under the bars |
+
+  Both looks are available on every system the native backend runs on. Under the bottom
+  bars the effect is the soft one for all three: the system's apps keep it under the
+  floating tab bar on iOS 27 too, and the hard style puts a band with a line behind the
+  tab bar. There is no setting per page or per tab and nothing to tune. On iOS 27 blur,
+  fade and height are the system's and follow its appearance and accessibility settings;
+  on iOS 26 they are the shell's (see "The effect drawn by Qt Quick" below).
+- **Page transitions.** UIKit gives every page its own effect, which moves with the page.
+  Here one band per tab spans the width, so during a push, a pop or a back swipe it goes
+  from the state of the page below to the state of the top page in step with how far the
+  top page covers the other, also under the finger. With a scrolled page below and a top
+  page at its top the band fades out as the top page comes in; the part of the lower page
+  that is still visible keeps a weaker effect meanwhile. The system's hard surface has no
+  weaker state: it stays until the band's state reaches that of a page at its top. The
+  drawn effect blurs both pages where they are, since it captures the tab as it is shown,
+  and fades as a whole, hairline included.
+- **Cost on iOS 27.** Qt renders nothing extra: no offscreen pass, no shader. The blur is
+  made by the system's compositor from what is on screen behind it, as for the bars'
+  glass. On Qt's side a scroll step costs a few property reads while the content's begin
+  or end is within 64 logical pixels of a bar (`ScrollEdgeTracker`), and nothing is
+  reported beyond that, so a long list in full flight does not talk to UIKit at all. The
+  frame rate with the effect has not been measured on a device yet.
+- **Cost on iOS 26.** While content is under the bars at an end, the strip of the tab
+  under those bars is rendered a second time into a texture and blurred (`MultiEffect`)
+  on every frame that changes. An end with nothing under it, `NoEdgeEffect` and the Qt
+  Quick backend cost nothing: nothing is captured, and without the effect the item does
+  not exist. Measured on an iPhone 16 (60 Hz, iOS 26.7.2) on the Scroll physics page
+  while the list moved under both bars: 60 fps with None, Soft and Hard. Not measured on
+  a 120 Hz device with iOS 26. The app needs the Qt Quick Effects module at run time
+  (`QtQuick.Effects`; a statically linked app gets it through the import scan).
+
+### The system's effect (iOS 27 or later)
+
+UIKit shows the effect for a `UIScrollView` under bars, and Qt's content is
+a Metal layer. So each tab's view controller has a scroll view of its own over the Qt
+view: empty, clear and not touchable, registered as the view controller's content scroll
+view, with the navigation bar as the element of its top edge
+(`UIScrollEdgeElementContainerInteraction`), or the titles while the bar has no button. The shell reports how far Qt's content
+reaches under the bars at each end, and the scroll view is scrolled that far from the
+matching end of its empty content. Found on an iPhone 15 Pro Max with iOS 27.2.1:
+
+- The effect samples what is behind it, so it blurs Qt's content.
+- The style must be set explicitly. UIKit's own automatic style
+  (`UIScrollEdgeEffect.Style.automatic`) only blurred the status bar's strip on this
+  scroll view, which is not what the system's apps look like. So `AutomaticEdgeEffect` is
+  resolved by the shell from the iOS version (soft on 26, hard from 27 on); a later
+  version with yet another look needs a new rule here.
+- The soft effect goes by itself when the scroll view is back at an end of its content.
+  The hard one did not: once shown it stayed, and it was shown from the start when the
+  style was set before the first layout. So the shell hides the effect of an edge
+  (`UIScrollEdgeEffect.isHidden`) while nothing is under the bars there.
+- The soft effect forms around what an element shows, not around its frame: a bar without
+  buttons gives none, and the titles (the shell's own labels) give one that ends a little
+  above the bar's lower edge, so on a tab's first page without actions the soft effect is
+  slightly shorter than on other pages. The hard surface always ends at the bar's lower
+  edge.
+
+### The effect drawn by Qt Quick (iOS 26)
+
+Why the system's effect is not used: on iOS 26.7.2 `UIScrollEdgeEffect` is built
+differently. Its main part is a copy of the scroll view's *background* (a capture-only
+backdrop layer at the back of the scroll view), laid over the scroll view's *content*
+through a mask: with the soft style up to 85 % of it and no blur at all, with the hard
+style a blur of the content with 90 % of the background on top, cut off at the bar's
+lower edge, without a hairline. Behind the stand-in scroll view the "background" is
+Qt's content itself, so the system lays the content over the content and nothing
+changes on screen, with either style. The same scroll view with UIKit labels in it
+showed both styles as described, so it is not a matter of how the scroll view is set
+up. The stand-in still exists on iOS 26 (the tab bar controller wants a content scroll
+view), with both edges' effects hidden.
+
+What is drawn instead (`ScrollEdgeBlur.qml`, one item over the shell's tabs, created by
+`AppShell` when the backend asks for it):
+
+- The strip of the current tab under the bars (and 16 logical pixels beyond) is captured
+  live with a `ShaderEffectSource`, put on the window's color and blurred with
+  `MultiEffect`. The window's color is needed for a tab whose content has no background
+  of its own; content behind the `AppShell` item other than the window's color is not
+  part of the picture.
+- Soft: a gradient mask, opaque over the outer three quarters of the bars' area and clear
+  16 pixels beyond it. Hard (top only): no mask, the blur ends at the bars' lower edge
+  with a hairline of one device pixel in the system's separator color for the window's
+  lightness. The bottom edge is always soft; with the search tab's keyboard up the strip
+  is the 180 pixels above the keyboard's top, not the whole inset.
+- An edge fades in over the first 12 pixels that content reaches under its bars.
+
+How close it is to the system's looks (compared by screenshots, not by numbers):
+
+- Against iOS 27 (the system's effect over the same gallery page): the soft band ends at
+  about the same height, and the hard surface ends with a hairline at the bar's lower
+  edge as there.
+  The system also lightens what it blurs; the drawn effect only blurs, so text under the
+  bars remains a darker smear than on iOS 27. The hard surface on iOS 27 comes and goes
+  with UIKit's own animation, here with the 12 pixel fade.
+- Against iOS 26's own effect in a UIKit app: that soft look is a fade into the
+  background without blur, and that hard look has no hairline. The drawn effect follows
+  the looks named in the table above (blur; hairline) on purpose, so that an app gets
+  the same two looks on both systems.
+- It does not follow the system's accessibility settings (Reduce Transparency, Increase
+  Contrast), and it is a second rendering pass where the system's costs Qt nothing.
+
+See [decision 0016](decisions/0016-system-scroll-edge-effect.md).
 
 ## Constraints of the native backend
 
@@ -154,9 +296,8 @@ iPhone 15 Pro Max with iOS 27.0.1 and Qt 6.11.3).
   popped page until Qt's transition is over, so a swipe that is given up needs no undo.
 - **Search**: UIKit takes a search controller only from a view controller inside a
   `UINavigationController`, so the search tab's view controller sits in one whose own bar
-  is hidden. The results are Qt's, so they do not scroll under UIKit's scroll edge effect
-  and the keyboard is not dismissed by scrolling. A push in the search tab and a tab
-  switch end editing.
+  is hidden. The results are Qt's, so the keyboard is not dismissed by scrolling. A push
+  in the search tab and a tab switch end editing.
 - **120 Hz** is not the shell's business and is off unless the app asks for it: a call of
   `NativeExtras::setHighRefreshRateEnabled(true)` before the `QGuiApplication` is
   constructed, and on iPhone `CADisableMinimumFrameDurationOnPhone` in the app's

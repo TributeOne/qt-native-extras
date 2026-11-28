@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import NativeExtras.Physics
 import NativeExtras.Shell
 
 // The search tab's content: the live text of the shell's search field and the
@@ -21,7 +22,13 @@ ListView {
         }
         return out;
     }
+    // the list scrolls with BouncingScroller, like every list in the gallery
+    readonly property BouncingScroller scroller: BouncingScroller {
+        target: list
+    }
 
+    interactive: false
+    currentIndex: -1
     topMargin: AppShell.topInset
     bottomMargin: AppShell.bottomInset
     model: matches

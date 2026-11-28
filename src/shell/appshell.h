@@ -59,10 +59,26 @@ class AppShell : public QQuickItem
     // what the bars cover of the current tab, in logical pixels from the shell's edges
     Q_PROPERTY(qreal topInset READ topInset NOTIFY insetsChanged FINAL)
     Q_PROPERTY(qreal bottomInset READ bottomInset NOTIFY insetsChanged FINAL)
+    // How content that scrolls under the bars is treated there, so that the bars stay
+    // readable. Only the native backend has the effect (its bars are transparent): the
+    // system's own scroll edge effect on iOS 27 or later, one drawn by Qt Quick on iOS 26.
+    // The Qt Quick backend's bars are opaque.
+    Q_PROPERTY(ScrollEdgeEffect scrollEdgeEffect READ scrollEdgeEffect WRITE setScrollEdgeEffect
+                       NOTIFY scrollEdgeEffectChanged FINAL)
 
 public:
     enum Backend { Automatic, Native, QtQuick };
     Q_ENUM(Backend)
+    // The looks of the system's scroll edge effect (UIScrollEdgeEffect.Style on iOS 27):
+    // - SoftEdgeEffect: the content is blurred and faded towards the screen edge;
+    // - HardEdgeEffect: the bars stand on a surface of their own with a uniform blur and a
+    //   dividing line at its inner edge;
+    // - AutomaticEdgeEffect: the one the running system's own apps show (soft on iOS 26,
+    //   hard on iOS 27 or later);
+    // - NoEdgeEffect: content under the bars stays as it is.
+    // The effect under the bottom bars is the soft one in every case but NoEdgeEffect.
+    enum ScrollEdgeEffect { AutomaticEdgeEffect, SoftEdgeEffect, HardEdgeEffect, NoEdgeEffect };
+    Q_ENUM(ScrollEdgeEffect)
 
     explicit AppShell(QQuickItem *parent = nullptr);
     ~AppShell() override;
@@ -78,6 +94,8 @@ public:
     void setAccessory(ShellAccessory *accessory);
     qreal topInset() const;
     qreal bottomInset() const;
+    ScrollEdgeEffect scrollEdgeEffect() const { return m_scrollEdgeEffect; }
+    void setScrollEdgeEffect(ScrollEdgeEffect effect);
 
     static AppShellAttached *qmlAttachedProperties(QObject *object);
 
@@ -88,6 +106,7 @@ signals:
     void currentIndexChanged();
     void accessoryChanged();
     void insetsChanged();
+    void scrollEdgeEffectChanged();
 
 protected:
     void componentComplete() override;
@@ -111,6 +130,11 @@ private:
     void tabChanged(ShellTab *tab);
     void tabPagesChanged(ShellTab *tab);
     void tabTransitionChanged(ShellTab *tab, qreal top, qreal below, int routes, bool running);
+    void tabScrollEdgesChanged(ShellTab *tab);
+    // the tabs follow their pages' scrolling only for a backend with the effect
+    void updateScrollEdges();
+    // the effect drawn by the shell (ShellBackend::ScrollEdgeEffect::Drawn)
+    void updateEdgeBlur();
     // from the backend
     void setInsets(int tab, qreal top, qreal bottom);
 
@@ -121,6 +145,8 @@ private:
     QList<ShellTab *> m_tabs;
     int m_currentIndex = 0;
     QPointer<ShellAccessory> m_accessory;
+    ScrollEdgeEffect m_scrollEdgeEffect = AutomaticEdgeEffect;
+    QQuickItem *m_edgeBlur = nullptr; // ScrollEdgeBlur.qml, only while it is needed
     bool m_complete = false;
     bool m_updatingTabs = false;
 };

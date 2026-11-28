@@ -9,7 +9,7 @@ import NativeExtras.Shell
 
 // NativeExtras.Shell: the tab bar and the navigation bar. The page describes its bar with
 // the NavigationBar attached properties; the shell follows them, also when they change.
-// The backend can be switched while the app runs.
+// The backend and the scroll edge effect can be switched while the app runs.
 Item {
     id: page
 
@@ -100,6 +100,17 @@ Item {
             text: qsTr("In use: %1. Native bars are %2 on this system.")
                 .arg(page.shell.activeBackend === AppShell.Native ? qsTr("native") : qsTr("Qt Quick"))
                 .arg(page.shell.nativeAvailable ? qsTr("available") : qsTr("not available"))
+        }
+        Label {
+            Layout.topMargin: 8
+            text: qsTr("Scroll edge effect (native bars)")
+        }
+        ComboBox {
+            Layout.fillWidth: true
+            // in the order of AppShell.ScrollEdgeEffect
+            model: [qsTr("Automatic"), qsTr("Soft"), qsTr("Hard"), qsTr("None")]
+            currentIndex: page.shell.scrollEdgeEffect
+            onActivated: index => page.shell.scrollEdgeEffect = index
         }
         Label {
             text: qsTr("Insets: top %1, bottom %2")

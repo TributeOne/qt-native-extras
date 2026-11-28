@@ -4,11 +4,17 @@
 #include "appshell.h"
 #include "navigationbar.h"
 #include "pagenavigator.h"
+#include "scrolledgetracker_p.h"
 
 namespace NativeExtras {
 
-ShellTab::ShellTab(QQuickItem *parent) : QQuickItem(parent), m_icon(new ShellIcon(this))
+ShellTab::ShellTab(QQuickItem *parent)
+    : QQuickItem(parent), m_icon(new ShellIcon(this)), m_scrollEdges(new ScrollEdgeTracker(this))
 {
+    connect(m_scrollEdges, &ScrollEdgeTracker::changed, this, [this] {
+        if (m_shell)
+            m_shell->tabScrollEdgesChanged(this);
+    });
     connect(m_icon, &ShellIcon::nameChanged, this, &ShellTab::iconChanged);
     connect(m_icon, &ShellIcon::sourceChanged, this, &ShellTab::iconChanged);
     connect(this, &ShellTab::iconChanged, this, &ShellTab::notifyTabChanged);
@@ -75,6 +81,9 @@ void ShellTab::attachNavigator(PageNavigator *navigator)
                 &ShellTab::gestureChanged);
         connect(navigator, &PageNavigator::transitionChanged, this,
                 [this](qreal top, qreal below, int routes, bool running) {
+                    if (!running)
+                        m_scrollEdges->setPages(scrollEdgePage(), nullptr);
+                    m_scrollEdges->setTransition(top, running);
                     if (m_shell)
                         m_shell->tabTransitionChanged(this, top, below, routes, running);
                 });
@@ -98,6 +107,16 @@ void ShellTab::syncPages()
     }
     if (pages == m_pages && !pages.isEmpty())
         return;
+    // The scroll edge effect follows the top page; during the transition that starts now
+    // also the page below it. A popped page is still the top one until it has left.
+    QQuickItem *oldTop = m_pages.isEmpty() ? nullptr : m_pages.constLast().data();
+    QQuickItem *newTop = pages.isEmpty() ? this : pages.constLast().data();
+    if (pages.size() < m_pages.size() && !pages.isEmpty())
+        m_scrollEdges->setPages(oldTop, newTop);
+    else if (pages.size() > m_pages.size())
+        m_scrollEdges->setPages(newTop, oldTop);
+    else
+        m_scrollEdges->setPages(newTop, nullptr);
     m_pages = pages;
     for (const QPointer<NavigationBarAttached> &bar : std::as_const(m_bars)) {
         if (bar)
@@ -195,9 +214,18 @@ void ShellTab::setInsets(qreal top, qreal bottom)
     emit insetsChanged();
 }
 
+QQuickItem *ShellTab::scrollEdgePage()
+{
+    QQuickItem *page = m_navigator ? m_navigator->currentItem() : nullptr;
+    return page ? page : this;
+}
+
 void ShellTab::itemChange(ItemChange change, const ItemChangeData &value)
 {
     QQuickItem::itemChange(change, value);
+    // content without a navigator: the scrolling item may have come or gone
+    if ((change == ItemChildAddedChange || change == ItemChildRemovedChange) && !m_navigator)
+        m_scrollEdges->refresh();
     if (m_navigatorSet)
         return;
     if (change == ItemChildAddedChange && !m_navigator) {

@@ -61,7 +61,7 @@ Window {
         },
         PageEntry {
             title: qsTr("Media")
-            description: qsTr("MediaSession: now playing, system commands and events")
+            description: qsTr("MediaSession: now playing, system commands")
             page: Component {
                 MediaPage {}
             }
