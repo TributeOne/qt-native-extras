@@ -11,6 +11,8 @@ from flutter_ref.py.
 Usage:
   python3 tools/compare_physics.py [--app build-macos/tests/auto/NativeExtrasTestHost.app/Contents/MacOS/NativeExtrasTestHost]
                                    [--dpr 3] [--csv-dir DIR] [--keep DIR] [--limit 0.01]
+  python3 tools/compare_physics.py --android [SERIAL] [--apk FILE] ...
+      runs the test host on an Android emulator or device instead (tools/android_host.py)
 Exit code 0 if all scenarios are below --limit and all checks are OK.
 """
 
@@ -27,6 +29,7 @@ REF = os.path.join(HERE, "flutter_ref.py")
 DEFAULT_APP = os.path.join(
     ROOT, "build-macos/tests/auto/NativeExtrasTestHost.app/Contents/MacOS/NativeExtrasTestHost")
 sys.path.insert(0, HERE)
+import android_host  # noqa: E402
 import flutter_ref as fr  # noqa: E402  (only for the drag part of "velocity")
 
 
@@ -195,10 +198,20 @@ def main():
     p.add_argument("--csv-dir", help="use existing CSVs instead of running the app")
     p.add_argument("--keep", help="directory for the app's CSVs (default: temporary)")
     p.add_argument("--limit", type=float, default=0.01)
+    android_host.add_arguments(p)
     a = p.parse_args()
 
     d = a.csv_dir
-    if not d:
+    if not d and a.android is not None:
+        d = a.keep or tempfile.mkdtemp(prefix="physics-")
+        device = android_host.Device(a.android)
+        device.install(a.apk)
+        out = device.out_dir("physics")
+        device.run(["--physics-test=all", f"--physics-out={out}", f"--physics-dpr={a.dpr}"])
+        # the same fling on the app's real frame clock (screen dpr)
+        device.run(["--physics-test=live-fling", f"--physics-out={out}/live-fling.csv"])
+        device.fetch(out, d)
+    elif not d:
         d = a.keep or tempfile.mkdtemp(prefix="physics-")
         cmd = [a.app, "--physics-test=all", f"--physics-out={d}", f"--physics-dpr={a.dpr}"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)

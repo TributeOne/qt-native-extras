@@ -166,7 +166,8 @@ Things to know:
 
 Requirements: Qt 6.8 or later with the Qt Shader Tools module (developed with 6.11.3),
 CMake 3.21 or later, Ninja,
-Python 3; for iOS, Xcode. The paths below assume Qt in `~/Qt/6.11.3`.
+Python 3; for iOS, Xcode; for Android, the Android SDK and NDK and a JDK. The paths below
+assume Qt in `~/Qt/6.11.3`.
 
 ### macOS
 
@@ -228,6 +229,77 @@ slice, and the iOS 26 simulator runtimes are arm64 only, so the native bars cann
 seen there. An iOS 17 simulator (x86_64 under Rosetta, configure with
 `-DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=x86_64`) runs the gallery
 with the Qt Quick backend.
+
+### Android (emulator or device)
+
+Needs Qt's Android kit, the Android SDK with a platform, build tools and the NDK Qt asks
+for, and a JDK (developed with platform 36, build tools 36.0.0, NDK 27.2 and JDK 21).
+`ANDROID_SDK_ROOT` and `JAVA_HOME` point to the SDK and the JDK; `adb` is
+`$ANDROID_SDK_ROOT/platform-tools/adb` if it is not on your `PATH`.
+
+```sh
+~/Qt/6.11.3/android_arm64_v8a/bin/qt-cmake -S . -B build-android -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DANDROID_SDK_ROOT=$ANDROID_SDK_ROOT \
+  -DANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/<version> -DQT_HOST_PATH=$HOME/Qt/6.11.3/macos
+cmake --build build-android --target apk     # the packages of the gallery and the test host
+
+$ANDROID_SDK_ROOT/emulator/emulator -avd <name> -no-snapshot-save -no-boot-anim &
+adb devices                                  # emulator-5554 once it has started
+
+python3 tools/compare_physics.py --android   # the same comparisons as on macOS,
+python3 tools/compare_route.py --android     # run by the test host on the device
+```
+
+With `--android` (or `--android <serial>` if more than one device is connected) the
+compare scripts install the test host's package
+(`build-android/tests/auto/android-build/NativeExtrasTestHost.apk`, or `--apk <file>`),
+start it with the test switches, wait until it has quit, fetch its CSVs over adb and
+compare them as on macOS (`tools/android_host.py`). The screen has to stay on and the host
+in the foreground while a test runs. Two things differ from the desktop run:
+
+- The window is the screen. The route test's reference is computed for the screen's width
+  (411 lp on a 1080 pixel wide screen at 420 dpi) and not for the 430 lp of the desktop
+  run; the scroll physics take their viewport from the screen's height in the same way.
+- `live-fling` runs on the device's frame clock. In the emulator that is a handful of
+  irregular frames: enough to compare each frame's position with the reference, and no
+  measure of how anything feels or performs on a device.
+
+The test host's package is a debug package in every build type (the code inside is built
+as `CMAKE_BUILD_TYPE` says): Qt for Android passes command-line arguments from the start
+intent only to a debuggable app, and adb reads an app's files only when it is debuggable.
+It is signed with the SDK's debug key by the build. To start it by hand with switches
+(they are listed at the top of `tests/auto/Main.qml`):
+
+```sh
+adb install -r build-android/tests/auto/android-build/NativeExtrasTestHost.apk
+adb shell am start -n org.qtproject.example.NativeExtrasTestHost/org.qtproject.qt.android.bindings.QtActivity \
+  -e applicationArguments "'--shell=qtquick --tab=1 --open=3'"
+```
+
+The gallery's package is a release package, which the build leaves unsigned. Sign it with
+any key (here the SDK's debug key; `apksigner` needs `JAVA_HOME`), then install and start
+it. It takes no arguments, because it is not debuggable:
+
+```sh
+$ANDROID_SDK_ROOT/build-tools/<version>/apksigner sign \
+  --ks ~/.android/debug.keystore --ks-pass pass:android --out NativeExtrasGallery-signed.apk \
+  build-android/examples/gallery/android-build/NativeExtrasGallery.apk
+adb install -r NativeExtrasGallery-signed.apk
+adb shell am start -n org.qtproject.example.NativeExtrasGallery/org.qtproject.qt.android.bindings.QtActivity
+```
+
+The first start in an emulator takes about ten seconds until the first frame. Either app
+is then driven from a script with adb's input commands, in pixels (logical pixels times
+`adb shell wm density` / 160), and looked at with screenshots:
+
+```sh
+adb shell input tap 540 700                  # x y
+adb shell input swipe 540 1600 540 800 300   # from x y, to x y, duration in ms
+adb shell input keyevent KEYCODE_BACK        # the system's back
+adb exec-out screencap -p > screen.png
+adb logcat -s default:V                      # the app's qDebug/qWarning output
+adb shell am force-stop org.qtproject.example.NativeExtrasGallery
+```
 
 ### CMake options
 

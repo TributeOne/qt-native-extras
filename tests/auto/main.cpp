@@ -17,5 +17,9 @@ int main(int argc, char *argv[])
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.loadFromModule("NativeExtrasTestHost", "Main");
-    return app.exec();
+    const int code = app.exec();
+    // an app's exit code cannot be read from an Android device; tools/android_host.py
+    // takes it from this line in the device's log
+    qInfo("NativeExtrasTestHost: exit code %d", code);
+    return code;
 }

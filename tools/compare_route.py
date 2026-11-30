@@ -24,6 +24,10 @@ alpha of the edge shadow and the barrier, plus the controller value) with
 Usage:
   python3 tools/compare_route.py [--app build-macos/tests/auto/NativeExtrasTestHost.app/Contents/MacOS/NativeExtrasTestHost]
                                  [--csv-dir DIR] [--keep DIR] [--limit 0.01] [--alpha-limit 1e-4]
+  python3 tools/compare_route.py --android [SERIAL] [--apk FILE] ...
+      runs the test host on an Android emulator or device instead (tools/android_host.py);
+      there the window is the screen, so the width is the screen's and not the reference's
+      430 lp, and the reference is computed for that width
 Exit code 0 if everything is below the limits and all checks are OK.
 """
 
@@ -40,6 +44,7 @@ REF = os.path.join(HERE, "flutter_ref.py")
 DEFAULT_APP = os.path.join(
     ROOT, "build-macos/tests/auto/NativeExtrasTestHost.app/Contents/MacOS/NativeExtrasTestHost")
 sys.path.insert(0, HERE)
+import android_host  # noqa: E402
 import flutter_ref as fr  # noqa: E402
 
 COLS = ["controller", "top_x", "bottom_x", "shadow_alpha", "barrier_alpha"]
@@ -261,10 +266,18 @@ def main():
     p.add_argument("--keep", help="directory for the app's CSVs (default: temporary)")
     p.add_argument("--limit", type=float, default=0.01, help="positions (lp)")
     p.add_argument("--alpha-limit", type=float, default=1e-4, help="alpha and controller value")
+    android_host.add_arguments(p)
     a = p.parse_args()
 
     d = a.csv_dir
-    if not d:
+    if not d and a.android is not None:
+        d = a.keep or tempfile.mkdtemp(prefix="route-")
+        device = android_host.Device(a.android)
+        device.install(a.apk)
+        out = device.out_dir("route")
+        device.run(["--route-test=all", f"--route-out={out}"])
+        device.fetch(out, d)
+    elif not d:
         d = a.keep or tempfile.mkdtemp(prefix="route-")
         cmd = [a.app, "--route-test=all", f"--route-out={d}"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)

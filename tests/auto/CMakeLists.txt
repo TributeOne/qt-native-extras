@@ -2,6 +2,15 @@
 # The automated tests: the host app of the comparison tests, and the media session's test.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
+if(ANDROID)
+    # The host's package is a debug package in every build type, as the packages of Qt's
+    # own tests are: Qt for Android passes command-line arguments from the start intent
+    # only to a debuggable app, and adb reads an app's files (run-as) only when it is
+    # debuggable. tools/android_host.py needs both. The code inside is compiled as the
+    # build type says.
+    set(QT_ANDROID_DEPLOYMENT_TYPE Debug)
+endif()
+
 qt_add_executable(NativeExtrasTestHost main.cpp)
 
 qt_add_qml_module(NativeExtrasTestHost
@@ -53,8 +62,10 @@ endif()
 
 # MediaSession's platform-independent part against a recording backend
 # (testmediasessionbackend.h): a plain Qt Test program, run by CTest. Not built for iOS,
-# where the module has its real backend and the hand test (tests/manual/media.md).
-if(NOT IOS)
+# where the module has its real backend and the hand test (tests/manual/media.md), nor for
+# Android, where a console program would have to be packaged as an app of its own and tests
+# nothing the desktop run does not.
+if(NOT IOS AND NOT ANDROID)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(NativeExtrasMediaTest mediasessiontest.cpp testmediasessionbackend.h)
     target_link_libraries(NativeExtrasMediaTest PRIVATE Qt6::Test NativeExtras::Media)

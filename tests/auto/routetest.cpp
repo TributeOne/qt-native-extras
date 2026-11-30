@@ -738,7 +738,10 @@ private:
     double bandLuma(double y0, double y1, double *sharpest = nullptr)
     {
         const QImage image = w->grabWindow().convertToFormat(QImage::Format_Grayscale8);
-        const double scale = image.width() / w->width();
+        // the window's scale factor, not the image's width by the window's: a window that
+        // fills a screen has a whole number of logical pixels, the screen need not (1080
+        // pixels at 2.625 are 411 lp and a rest)
+        const double scale = w->effectiveDevicePixelRatio();
         const int left = int(0.55 * image.width());
         const int right = int(0.97 * image.width());
         const int first = qBound(0, int(y0 * scale), image.height() - 1);
