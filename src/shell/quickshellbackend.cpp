@@ -6,11 +6,14 @@
 #include "shellbackend_p.h"
 
 #include "shellaction.h"
+#include "systembars_p.h"
 
+#include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QStyleHints>
 
 namespace NativeExtras {
 
@@ -43,6 +46,13 @@ public:
         connect(m_bars, SIGNAL(backClicked()), this, SLOT(back()));
         connect(m_bars, SIGNAL(searchEdited(QString)), this, SLOT(search(QString)));
         connect(m_bars, SIGNAL(insetsChanged()), this, SLOT(reportInsets()));
+        connect(m_bars, SIGNAL(topBarDarkChanged()), this, SLOT(updateStatusBar()));
+        // Qt sets the status bar's icons anew when the system's color scheme changes and
+        // when the app comes back; queued, so that this comes after it
+        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
+                &QuickShellBackend::updateStatusBar, Qt::QueuedConnection);
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
+                &QuickShellBackend::updateStatusBar, Qt::QueuedConnection);
         connect(shell, &QQuickItem::windowChanged, this, &QuickShellBackend::watchWindow);
         watchWindow();
     }
@@ -94,6 +104,14 @@ private slots:
 #endif
         m_bars->setProperty("safeTop", top);
         m_bars->setProperty("safeBottom", bottom);
+        updateStatusBar();
+    }
+
+    // only where the top bar lies under the status bar
+    void updateStatusBar()
+    {
+        if (m_bars && m_bars->property("safeTop").toReal() > 0)
+            setStatusBarForegroundLight(m_bars->property("topBarDark").toBool());
     }
 
 private:

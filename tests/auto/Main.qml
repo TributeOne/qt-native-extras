@@ -88,8 +88,9 @@ Window {
     color: "#0b0b0f"
     // not on iOS: Qt's VoiceOver bridge reads a window title as an element over everything
     title: Qt.platform.os === "ios" ? "" : "NativeExtras test host"
-    // the content extends under the status bar and the home indicator
-    flags: Qt.platform.os === "ios" ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
+    // the content extends under the status bar and the home indicator or gesture bar
+    flags: Qt.platform.os === "ios" || Qt.platform.os === "android"
+           ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
 
     Component.onCompleted: {
         FrameLog.window = win;

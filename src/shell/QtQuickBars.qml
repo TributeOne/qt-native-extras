@@ -25,6 +25,9 @@ Item {
     readonly property bool searching: currentTab !== null && currentTab.role === ShellTab.Search
                                       && !backVisible
     readonly property ShellAccessory accessory: shell.accessory
+    // The top bar is dark, judged by its text, which every style keeps readable on it. The
+    // backend asks for status bar icons that are readable on the bar too.
+    readonly property bool topBarDark: titleLabel.color.hslLightness > 0.5
     // what the bars cover of the shell
     readonly property real topInset: topBar.height
     readonly property real bottomInset: bottomBars.height
@@ -57,6 +60,8 @@ Item {
                     onClicked: bars.backClicked()
                 }
                 Label {
+                    id: titleLabel
+
                     Layout.fillWidth: true
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12

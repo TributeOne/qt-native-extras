@@ -13,9 +13,11 @@ if(IOS)
         shellbackend_ios.mm shellaccessibility_ios.mm shellaccessibility_p.h
         ios/ShellController.swift ios/NavigationBarController.swift
         ios/AccessoryBarView.swift ios/PassthroughHostView.swift
-        ios/ShellAccessibility.swift)
+        ios/ShellAccessibility.swift systembars_stub.cpp)
+elseif(ANDROID)
+    set(platform_sources shellbackend_stub.cpp systembars_android.cpp)
 else()
-    set(platform_sources shellbackend_stub.cpp)
+    set(platform_sources shellbackend_stub.cpp systembars_stub.cpp)
 endif()
 
 # the Qt Quick backend's bars and the drawn scroll edge effect: created by
@@ -28,7 +30,7 @@ nativeextras_add_module(Shell
         shellaction.h shellaction.cpp shellicon.h shellicon.cpp
         shellaccessory.h shellaccessory.cpp navigationbar.h navigationbar.cpp
         scrolledgetracker_p.h scrolledgetracker.cpp
-        shellbackend_p.h quickshellbackend.cpp ${platform_sources}
+        shellbackend_p.h quickshellbackend.cpp systembars_p.h ${platform_sources}
     QML_FILES QtQuickBars.qml ScrollEdgeBlur.qml
     QML_DEPENDENCIES NativeExtras.Navigation
     PRIVATE_LIBRARIES NativeExtrasNavigation NativeExtrasCore

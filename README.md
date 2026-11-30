@@ -43,6 +43,18 @@ Controls with the same interface.
 The gallery on an iPhone with iOS 27: every bar, button and the search field is UIKit's;
 the lists and controls beneath are Qt Quick.
 
+<p>
+  <img src="docs/media/android-start.png" width="190" alt="The gallery's start page on Android, drawn under the status bar and the gesture bar">
+  <img src="docs/media/android-start-dark.png" width="190" alt="The same page in the dark color scheme">
+  <img src="docs/media/android-back-preview.png" width="190" alt="The system's back gesture on Android moving the top page aside">
+</p>
+
+The gallery in an Android 16 emulator. These bars are Qt Quick Controls in the Material
+style (the Qt Quick backend), not Android's own components; those are a later step of the
+[roadmap](docs/roadmap.md). What is there on Android: content edge to edge under the
+status bar and the gesture bar, and the system's back gesture with its preview. Until
+the Android page transition is ported, the preview moves the page like the iOS back swipe.
+
 ## Status
 
 Early. The APIs are not stable and nothing is packaged.
@@ -51,9 +63,10 @@ Early. The APIs are not stable and nothing is packaged.
 |---|---|
 | Scroll physics, page transitions | Compared with a reference of the Flutter classes in automated tests; used on an iPhone at 120 Hz |
 | App shell, native backend | iOS 26 or later; passed its hand test (`tests/manual/shell.md`) on iPhones with iOS 26.7 and iOS 27.2. The scroll edge effect is the system's on iOS 27 and drawn by Qt Quick on iOS 26 |
-| App shell, Qt Quick backend | Runs on macOS and iOS |
+| App shell, Qt Quick backend | Runs on macOS, iOS and Android |
+| Android | Foundation: edge to edge with the shell's insets, the system's back gesture with its preview, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
 | Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2; automated test of the platform-independent part. No other backends yet |
-| Android, Linux, Windows backends | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
+| Android backends for the bars, the media session and the scroll physics; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
 The modules grow with what real apps need ([decision 0005](docs/decisions/0005-scope-driven-by-real-apps.md)).
 Why things are the way they are is recorded in [docs/decisions](docs/decisions/README.md).
@@ -148,9 +161,13 @@ Things to know:
   (`edgeWidth`), whatever it contains. A control inside the strip still gets taps; a
   horizontal drag that starts there becomes the back swipe once it passes the touch slop.
 - With `AppShell`, the pages fill the whole window and the bars lie over them: give lists
-  `topMargin: AppShell.topInset` and `bottomMargin: AppShell.bottomInset`, and on iOS set
-  the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint` (Qt 6.9 or later). See
-  `examples/gallery/Main.qml`.
+  `topMargin: AppShell.topInset` and `bottomMargin: AppShell.bottomInset`, and on iOS
+  and Android set the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint`
+  (Qt 6.9 or later). See `examples/gallery/Main.qml`.
+- Android: the system's back pops the `PageNavigator`. For the gesture's preview the app
+  enables the system's back callbacks in its `AndroidManifest.xml` and calls
+  `nativeextras_add_android_classes(<target>)` in CMake. See
+  [docs/android.md](docs/android.md).
 - 120 Hz on ProMotion devices is opt-in: call `NativeExtras::setHighRefreshRateEnabled(true)`
   (`refreshrate.h`, `NativeExtras::Core`) in `main()` before the `QGuiApplication` is
   constructed, and on iPhone add `CADisableMinimumFrameDurationOnPhone` to the app's

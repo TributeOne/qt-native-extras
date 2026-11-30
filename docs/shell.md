@@ -20,8 +20,9 @@ import NativeExtras.Shell
 
 Window {
     visible: true
-    // the content extends under the status bar and the home indicator
-    flags: Qt.platform.os === "ios" ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
+    // the content extends under the status bar and the home indicator or gesture bar
+    flags: Qt.platform.os === "ios" || Qt.platform.os === "android"
+           ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
 
     AppShell {
         id: shell

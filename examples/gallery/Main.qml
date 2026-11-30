@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls.Material
 import NativeExtras.Navigation
 import NativeExtras.Shell
 
@@ -76,7 +77,12 @@ Window {
     title: Qt.platform.os === "ios" ? "" : qsTr("NativeExtras Gallery")
     // the content extends under the status bar and the home indicator; the shell's insets
     // say what the bars cover
-    flags: Qt.platform.os === "ios" ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
+    flags: Qt.platform.os === "ios" || Qt.platform.os === "android"
+           ? Qt.Window | Qt.ExpandedClientAreaHint : Qt.Window
+    // The Material style (the default style on Android) is light unless told otherwise, and
+    // its "System" theme is read once at the start. The other styles follow the system's
+    // color scheme by themselves and ignore this.
+    Material.theme: Application.styleHints.colorScheme === Qt.Dark ? Material.Dark : Material.Light
 
     SystemPalette {
         id: systemPalette

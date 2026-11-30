@@ -13,15 +13,18 @@ component wherever the platform has one users know
 
 | Module | iOS | Android | macOS | Linux | Windows |
 |---|---|---|---|---|---|
-| Physics (scroll) | iOS physics, verified | – | – | – | – |
-| Navigation (page transitions) | iOS transition, verified | – | – | – | – |
+| Physics (scroll) | iOS physics, verified | iOS physics | – | – | – |
+| Navigation (page transitions) | iOS transition, verified | iOS transition, system back with preview | – | – | – |
 | Shell (bars, search) | native on iOS 26 and 27 | Qt Quick backend | Qt Quick backend | Qt Quick backend | Qt Quick backend |
 | Media (media session) | native | – | – | – | – |
 
-"Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Android,
-Linux or Windows. "–" means the module compiles nowhere else or does nothing there.
+"Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Linux or
+Windows. "–" means the module compiles nowhere else or does nothing there.
 
 ## 1. Android: foundation
+
+Built and run in an emulator with Android 16 ([docs/android.md](android.md)). Open: a
+real device, for feel and frame rate, and Android versions before 16.
 
 - Build the gallery for Android and run it in the emulator, with the Qt Quick backend.
 - Edge to edge: content under the status bar and the gesture bar, insets reported through
