@@ -24,6 +24,7 @@ before changing it.
 | [0016](0016-system-scroll-edge-effect.md) | The scroll edge effect is the system's where it works over Qt content, drawn by Qt elsewhere (proposed) |
 | [0017](0017-java-for-android-backends.md) | Android backends are written in Java |
 | [0018](0018-android-system-back.md) | System back on Android: the back key by default, the system's callbacks on request |
+| [0019](0019-android-media-session.md) | The Android media session uses the platform's classes and brings its own service |
 
 ## Adding a record
 

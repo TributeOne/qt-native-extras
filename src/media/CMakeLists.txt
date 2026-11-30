@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # NativeExtras.Media: MediaSession, the app's entry in the system's media controls (lock
-# screen, Control Center, headphone buttons) with the audio session on iOS; no backend
-# elsewhere yet. It never plays audio. Standalone: no dependency on the other modules.
+# screen, Control Center, headphone buttons) with the audio session on iOS, and the media
+# notification with the audio focus on Android (Java classes that go into the app's package,
+# nativeextras_add_android_classes); no backend elsewhere yet. It never plays audio.
+# Standalone: no dependency on the other modules.
 if(IOS)
     set(platform_sources mediasession_ios.mm ios/MediaSessionController.swift)
+elseif(ANDROID)
+    set(platform_sources mediasession_android.cpp)
 else()
     set(platform_sources mediasession_stub.cpp)
 endif()
@@ -25,4 +29,9 @@ if(IOS)
     )
     target_link_libraries(NativeExtrasMedia PRIVATE
         "-framework UIKit" "-framework AVFoundation" "-framework MediaPlayer")
+endif()
+
+if(ANDROID)
+    nativeextras_android_backend(NativeExtrasMedia
+        android/MediaSessionController.java android/MediaSessionService.java)
 endif()

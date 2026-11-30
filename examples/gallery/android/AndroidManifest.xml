@@ -1,8 +1,13 @@
 <?xml version="1.0"?>
 <!-- Qt 6.11's package template (src/android/templates/AndroidManifest.xml of the Android
-     kit) with one change: android:enableOnBackInvokedCallback is "true", so that the
-     system reports its back gesture to the app (NativeExtras.Navigation pops a page with
-     the system's preview) and shows its own preview of leaving the app on a first page. -->
+     kit) with two changes.
+     android:enableOnBackInvokedCallback is "true", so that the system reports its back
+     gesture to the app (NativeExtras.Navigation pops a page with the system's preview) and
+     shows its own preview of leaving the app on a first page.
+     For the Media page to play on in the background (NativeExtras.Media, docs/media.md):
+     the two foreground service permissions, the module's service, and
+     android.app.background_running, without which Qt halts the app's event loop while the
+     app is not visible. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.qtproject.example"
     android:installLocation="auto"
@@ -10,6 +15,8 @@
     android:versionName="-- %%INSERT_VERSION_NAME%% --">
     <!-- %%INSERT_PERMISSIONS -->
     <!-- %%INSERT_FEATURES -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <supports-screens
         android:anyDensity="true"
         android:largeScreens="true"
@@ -40,7 +47,16 @@
           <meta-data
                 android:name="android.app.arguments"
                 android:value="-- %%INSERT_APP_ARGUMENTS%% --" />
+
+          <meta-data
+                android:name="android.app.background_running"
+                android:value="true" />
         </activity>
+
+        <service
+            android:name="nativeextras.media.MediaSessionService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

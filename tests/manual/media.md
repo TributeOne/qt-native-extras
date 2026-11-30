@@ -1,4 +1,6 @@
-# Hand test: the media session (iPhone)
+# Hand test: the media session
+
+## iPhone
 
 Build and install the gallery (`README.md`, iOS) and open its Media page. Tick off on the
 device; note the iOS version and the device. The page's list "From the system" shows every
@@ -30,3 +32,37 @@ Interruptions and outputs
 - [ ] Other audio plays, then Play on the page: the other app stops (the session does not mix).
 - [ ] Unplug headphones or switch off a Bluetooth headset while playing: "Output disconnected", the tone pauses and does not continue on the speaker.
 - [ ] Connect headphones while playing: the tone plays on, nothing in the log.
+
+## Android
+
+Build and install the gallery (`README.md`, Android) and open its Media page. Note the
+Android version and the device. "The system's controls" are the media controls in the
+notification shade and on the lock screen.
+
+Now playing
+- [ ] Play: the tone is audible. The system's controls show "Tone 1", "NativeExtras Gallery", the cover image and a progress bar of 0:30 that runs.
+- [ ] Pause on the page: the system's button turns to play and the progress bar stands.
+- [ ] Next on the page: title and cover change in the system's controls, the progress bar starts at 0.
+- [ ] Drag the page's slider: the system's progress bar jumps to the same position, while playing and while paused.
+- [ ] Leave the page (Back): the system's controls no longer show the gallery, the tone stops.
+
+Commands from the system
+- [ ] Pause and play in the system's controls: the tone follows, the page's log shows "Pause requested" and "Play requested".
+- [ ] Next and previous in the system's controls: the tone changes, the log shows the request.
+- [ ] On "Tone 1" the system's controls have no previous button, on "Tone 3" no next button.
+- [ ] Drag the system's progress bar: the tone jumps, the log shows "Seek requested" with the time.
+- [ ] "The system may seek" off: the system's progress bar cannot be dragged; on again: it can.
+- [ ] Headset button (wired or Bluetooth), once: pauses while playing, plays while paused.
+- [ ] Android 12 or older: the notification has the buttons previous, play or pause and next, and they work.
+
+Background
+- [ ] While playing, go to the home screen and lock the device: the tone plays on, and on to the next tone at the end of one.
+- [ ] Pause from the lock screen, wait a minute, play from the lock screen: it plays.
+- [ ] Tap the notification: the gallery comes to the front.
+
+Interruptions and outputs
+- [ ] Incoming call while playing: the tone stops, the log shows "Interrupted"; after declining the call "Interruption ended, should resume" and the tone plays on.
+- [ ] Start playback in another music app while the tone plays: "Interrupted", the tone stops and stays stopped; the page's button shows Play.
+- [ ] Other audio plays, then Play on the page: the other app stops.
+- [ ] A navigation app speaks while the tone plays: the tone gets quieter and louder again, nothing in the log.
+- [ ] Unplug headphones or switch off a Bluetooth headset while playing: "Output disconnected", the tone pauses and does not continue on the speaker.

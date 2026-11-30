@@ -4,9 +4,11 @@
 qt_add_executable(NativeExtrasGallery main.cpp)
 
 # The Media page's player (it belongs to the gallery; NativeExtras.Media plays nothing):
-# AVAudioPlayer on iOS, a silent stand-in elsewhere.
+# AVAudioPlayer on iOS, MediaPlayer on Android, a silent stand-in elsewhere.
 if(IOS)
     set(toneplayer_sources toneplayer_ios.mm)
+elseif(ANDROID)
+    set(toneplayer_sources toneplayer_android.cpp)
 else()
     set(toneplayer_sources toneplayer_stub.cpp)
 endif()
@@ -47,6 +49,23 @@ set_target_properties(NativeExtrasGallery PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
+if(IOS OR ANDROID)
+    # The test tones of the Media page's player. tools/make_tones.py generates them at
+    # configure time instead of them being checked in.
+    set(tone_dir ${CMAKE_CURRENT_BINARY_DIR}/audio)
+    set(tones ${tone_dir}/tone0.wav ${tone_dir}/tone1.wav ${tone_dir}/tone2.wav)
+    if(NOT EXISTS ${tone_dir}/tone2.wav)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        message(STATUS "Generating test tones in ${tone_dir}")
+        execute_process(
+            COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/make_tones.py ${tone_dir}
+            RESULT_VARIABLE tones_result OUTPUT_QUIET)
+        if(NOT tones_result EQUAL 0)
+            message(FATAL_ERROR "tools/make_tones.py failed (${tones_result})")
+        endif()
+    endif()
+endif()
+
 if(IOS)
     # NATIVEEXTRAS_DEVELOPMENT_TEAM: see the top-level CMakeLists.txt
     if(NATIVEEXTRAS_DEVELOPMENT_TEAM)
@@ -61,21 +80,7 @@ if(IOS)
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
     )
 
-    # The test tones of the Media page's player, as bundle files (AVAudioPlayer reads
-    # URLs, not qrc). tools/make_tones.py generates them at configure time instead of them
-    # being checked in.
-    set(tone_dir ${CMAKE_CURRENT_BINARY_DIR}/audio)
-    set(tones ${tone_dir}/tone0.wav ${tone_dir}/tone1.wav ${tone_dir}/tone2.wav)
-    if(NOT EXISTS ${tone_dir}/tone2.wav)
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
-        message(STATUS "Generating test tones in ${tone_dir}")
-        execute_process(
-            COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/make_tones.py ${tone_dir}
-            RESULT_VARIABLE tones_result OUTPUT_QUIET)
-        if(NOT tones_result EQUAL 0)
-            message(FATAL_ERROR "tools/make_tones.py failed (${tones_result})")
-        endif()
-    endif()
+    # as bundle files: AVAudioPlayer reads URLs, not qrc
     target_sources(NativeExtrasGallery PRIVATE ${tones})
     set_target_properties(NativeExtrasGallery PROPERTIES RESOURCE "${tones}")
 
@@ -84,11 +89,18 @@ if(IOS)
 endif()
 
 if(ANDROID)
-    # Qt's manifest with the system's back callbacks enabled (android/AndroidManifest.xml),
-    # and the Java class NativeExtras.Navigation listens to them with
+    # Qt's manifest with the system's back callbacks enabled and what the media session
+    # needs to play in the background (android/AndroidManifest.xml), and the Java classes
+    # of NativeExtras.Navigation and NativeExtras.Media
     set_target_properties(NativeExtrasGallery PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android)
     nativeextras_add_android_classes(NativeExtrasGallery)
+    # as Qt resources (:/audio/tone<n>.wav); toneplayer_android.cpp copies them to files
+    qt_add_resources(NativeExtrasGallery "audio"
+        PREFIX "/audio"
+        BASE ${tone_dir}
+        FILES ${tones}
+    )
 endif()
 
 # Placeholder cover images for the Media page, as Qt resources (qrc:/artwork/artwork<n>.png).

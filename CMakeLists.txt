@@ -112,7 +112,8 @@ endfunction()
 # Adds the Java classes of the modules' Android backends to the package of an app. Call it
 # once for the app's executable target, after add_subdirectory() of this project; it does
 # nothing on other platforms. Without it the modules work, minus what needs the classes
-# (the system's back callbacks of NativeExtras.Navigation).
+# (the system's back callbacks of NativeExtras.Navigation, the media session of
+# NativeExtras.Media).
 #
 # The jars go into the libs directory of the app's Android build directory, where Qt puts
 # its own jars and from where the Gradle build of Qt's package template takes every jar.

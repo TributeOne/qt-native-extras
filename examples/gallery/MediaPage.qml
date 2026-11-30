@@ -9,7 +9,7 @@ import NativeExtras.Shell
 import NativeExtrasGallery
 
 // NativeExtras.Media: a MediaSession shows what the page's player plays in the system's
-// media controls (lock screen, Control Center, headphone buttons) and brings the system's
+// media controls (lock screen, Control Center, notification, headphone buttons) and brings the system's
 // commands and events back. The player (TonePlayer) belongs to the gallery: the module
 // never plays audio. The page plays, the session mirrors.
 Item {
@@ -125,7 +125,7 @@ Item {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: (session.available
-                   ? qsTr("While a tone plays, the lock screen and Control Center show it; their buttons and a headset's buttons arrive below.")
+                   ? qsTr("While a tone plays, the system's media controls show it; their buttons and a headset's buttons arrive below.")
                    : qsTr("This system has no media controls yet: the session does nothing and nothing arrives below."))
                   + (player.audible ? "" : " " + qsTr("The player is a silent stand-in here."))
         }

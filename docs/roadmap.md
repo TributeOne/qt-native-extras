@@ -16,7 +16,7 @@ component wherever the platform has one users know
 | Physics (scroll) | iOS physics, verified | iOS physics | – | – | – |
 | Navigation (page transitions) | iOS transition, verified | iOS transition, system back with preview | – | – | – |
 | Shell (bars, search) | native on iOS 26 and 27 | Qt Quick backend | Qt Quick backend | Qt Quick backend | Qt Quick backend |
-| Media (media session) | native | – | – | – | – |
+| Media (media session) | native | native | – | – | – |
 
 "Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Linux or
 Windows. "–" means the module compiles nowhere else or does nothing there.
@@ -35,11 +35,15 @@ real device, for feel and frame rate, and Android versions before 16.
 
 ## 2. Android: media session
 
+Built and run in an emulator with Android 16 ([media.md](media.md#android),
+[decision 0019](decisions/0019-android-media-session.md)). Open: a real device (the hand
+test in `tests/manual/media.md`) and Android versions before 16.
+
 - Backend for `MediaSession` on Android: the system media session, the media notification
   with its controls, audio focus (interruptions) and the "becoming noisy" event
   (headphones unplugged), behind the existing interface.
-- What the app must provide itself (a foreground service while playing) is documented
-  like the `audio` background mode on iOS.
+- What the app must provide itself (the declaration of the foreground service that runs
+  while playing) is documented like the `audio` background mode on iOS.
 
 ## 3. Android: scroll physics and page transitions
 

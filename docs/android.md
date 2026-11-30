@@ -2,8 +2,7 @@
 
 What the modules do on Android today, what an app has to supply, and what is open. The
 bars are the Qt Quick backend's (Qt Quick Controls, Material style by default); native
-Android bars, a media session backend and Android's scroll physics and page transition
-are later steps of the [roadmap](roadmap.md).
+Android bars and Android's scroll physics and page transition are later steps of the [roadmap](roadmap.md).
 
 Everything here was run in an emulator with Android 16 (API 36) and Qt 6.11.3. It has not
 run on a real device or on an older Android yet.
@@ -78,6 +77,12 @@ Things to know:
 - An app that shrinks its code with R8 has to keep the class
   `nativeextras.navigation.SystemBackCallback` and its native methods.
 
+## Media session
+
+`MediaSession` has an Android backend: the system's media session, the media notification,
+the audio focus and the "becoming noisy" event. What the app's manifest needs to play in
+the background is in [media.md](media.md#android).
+
 ## Tests
 
 `tools/compare_physics.py --android` and `tools/compare_route.py --android` run the
@@ -89,6 +94,8 @@ shows function and looks. It says nothing about feel or frame rate.
 
 - A real device: feel, frame rate, the gesture's preview under a real finger.
 - Android 13, 14 and 15, and versions before 13 (key path only). Three-button navigation.
+- The media session on a device: sound, a real headset, a real call, the lock screen, and
+  the notification's buttons on Android 12 and older.
 - The test host aborts when it quits on Android, after its results are written
   (`pthread_mutex_lock called on a destroyed mutex` in a render thread). The cause is not
   known yet.

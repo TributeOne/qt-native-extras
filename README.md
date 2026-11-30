@@ -64,9 +64,9 @@ Early. The APIs are not stable and nothing is packaged.
 | Scroll physics, page transitions | Compared with a reference of the Flutter classes in automated tests; used on an iPhone at 120 Hz |
 | App shell, native backend | iOS 26 or later; passed its hand test (`tests/manual/shell.md`) on iPhones with iOS 26.7 and iOS 27.2. The scroll edge effect is the system's on iOS 27 and drawn by Qt Quick on iOS 26 |
 | App shell, Qt Quick backend | Runs on macOS, iOS and Android |
-| Android | Foundation: edge to edge with the shell's insets, the system's back gesture with its preview, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
-| Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2; automated test of the platform-independent part. No other backends yet |
-| Android backends for the bars, the media session and the scroll physics; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
+| Android | Edge to edge with the shell's insets, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
+| Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. Automated test of the platform-independent part. No other backends yet |
+| Android backends for the bars and the scroll physics; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
 The modules grow with what real apps need ([decision 0005](docs/decisions/0005-scope-driven-by-real-apps.md)).
 Why things are the way they are is recorded in [docs/decisions](docs/decisions/README.md).
@@ -168,6 +168,9 @@ Things to know:
   enables the system's back callbacks in its `AndroidManifest.xml` and calls
   `nativeextras_add_android_classes(<target>)` in CMake. See
   [docs/android.md](docs/android.md).
+- Android: `MediaSession` needs the same CMake call, and to play in the background a
+  service and two permissions in the app's manifest. See
+  [docs/media.md](docs/media.md#android).
 - 120 Hz on ProMotion devices is opt-in: call `NativeExtras::setHighRefreshRateEnabled(true)`
   (`refreshrate.h`, `NativeExtras::Core`) in `main()` before the `QGuiApplication` is
   constructed, and on iPhone add `CADisableMinimumFrameDurationOnPhone` to the app's

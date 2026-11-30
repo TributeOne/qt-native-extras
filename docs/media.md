@@ -7,13 +7,15 @@ the audio session with its interruptions. It never plays audio
 a player or an audio engine of its own, mirrors what it plays into the session and
 follows the session's signals.
 
-Backends: iOS. Everywhere else `available` is false and a session does nothing; its
+Backends: iOS and Android. Everywhere else `available` is false and a session does nothing; its
 properties can still be set, so an app needs no platform checks.
 
 Status: new. The platform-independent part is covered by an automated test
 (`tests/auto/mediasessiontest.cpp`). The iOS backend builds; it keeps the adapters and the
 interruption and route-change mapping that ran on a device in the experiment, but in
-this form it has not been run on a device yet. Its hand test is `tests/manual/media.md`.
+this form it has not been run on a device yet. Its hand test is `tests/manual/media.md`. The
+Android backend was run in an emulator with Android 16, not yet on a device or on an older
+Android.
 
 ## Interface
 
@@ -64,7 +66,7 @@ MediaSession {
 | `playRequested()`, `pauseRequested()` | The system's play or pause button. A play/pause toggle (a headset's button) arrives as the one that fits `playbackState`: pause while `Playing`, play otherwise. |
 | `nextRequested()`, `previousRequested()` | The system's next or previous button. |
 | `seekRequested(position)` | The system's position slider; `position` in ms, within 0 and the duration. |
-| `interrupted()` | Something else took the audio (a phone call, another app). The system has silenced the app's audio. |
+| `interrupted()` | Something else took the audio (a phone call, another app). On iOS the system has silenced the app's audio; on Android the app has to pause. |
 | `interruptionEnded(shouldResume)` | The interruption is over; `shouldResume` says whether the system suggests to play on. |
 | `outputDisconnected()` | The output the audio played on is gone (headphones unplugged). Apps pause here. |
 
@@ -80,6 +82,10 @@ player, and the properties follow from the player's state.
   `examples/gallery/ios/Info.plist.in`). Without it the audio stops when the app leaves
   the foreground.
 - iOS: it leaves the audio session's category and activation to the module (see below).
+- Android: it adds the module's Java classes to its package and, to play in the
+  background, declares the module's service in its manifest (see below).
+- Android: it pauses its player on `interrupted()`. The system does not silence the
+  app there; it only tells it.
 
 ## Position
 
@@ -122,3 +128,57 @@ active before it is shown again.
 - `Stopped` is shown like `Paused`.
 - With the environment variable `NATIVEEXTRAS_MEDIA_LOG` set, the module logs what Now
   Playing holds after each change.
+
+## Android
+
+- Shown through the platform's `MediaSession` and a notification in the media style; the
+  system's media controls (notification shade, lock screen), headsets and other
+  controllers send their commands to the session. Only the platform's classes are used;
+  the app needs no library
+  ([decision 0019](decisions/0019-android-media-session.md)).
+- The backend is Java code that has to be in the app's package. One CMake call adds it:
+
+  ```cmake
+  nativeextras_add_android_classes(myapp)
+  ```
+
+  Without it `available` is false.
+- To play in the background the app's `AndroidManifest.xml` needs three things; the
+  gallery's has them (`examples/gallery/android/AndroidManifest.xml`):
+
+  ```xml
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+  <!-- in the activity: Qt halts the app's event loop in the background without it -->
+  <meta-data android:name="android.app.background_running" android:value="true" />
+
+  <!-- in the application -->
+  <service android:name="nativeextras.media.MediaSessionService"
+           android:foregroundServiceType="mediaPlayback"
+           android:exported="false" />
+  ```
+
+  The module starts the service when `playbackState` becomes `Playing` and lets it go
+  when playback pauses; the notification stays as long as the session is active. Without
+  the service everything works while the app is on screen, and the system may stop the
+  app soon after it leaves. Without `android.app.background_running` the commands arrive
+  only when the app is on screen again. With it, Qt's documentation warns, the app must
+  not draw while it is suspended.
+- Audio focus: each change of `playbackState` to `Playing` asks for the focus if the app
+  does not hold it; the module keeps it until the session becomes inactive. Losing it is
+  `interrupted()`; getting it back after a loss that was only for a while (a phone call)
+  is `interruptionEnded(true)`. A loss for good (another app plays) has no end. If the
+  focus is refused (a call is going on), `interrupted()` follows the change to `Playing`.
+  While another app only needs the volume lowered, the system does that itself and
+  nothing is reported.
+- `outputDisconnected()` is the system's "becoming noisy" event, reported while the state
+  is `Playing`.
+- The system's stop command arrives as `pauseRequested()`.
+- The notification needs no notification permission. Its icon and the name of its channel
+  ("Playback") are fixed for now, and it uses the notification id `0x4e454d`.
+- The artwork is scaled down to 1024 pixels on its longer side.
+- Before Android 13 the system's controls show the notification's own buttons (previous,
+  play or pause, next; no position slider). That part has not run anywhere yet.
+- An app that shrinks its code with R8 has to keep the classes in `nativeextras.media`
+  and their native methods.
