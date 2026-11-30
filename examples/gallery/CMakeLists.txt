@@ -83,6 +83,14 @@ if(IOS)
     target_link_libraries(NativeExtrasGallery PRIVATE "-framework AVFoundation")
 endif()
 
+if(ANDROID)
+    # Qt's manifest with the system's back callbacks enabled (android/AndroidManifest.xml),
+    # and the Java class NativeExtras.Navigation listens to them with
+    set_target_properties(NativeExtrasGallery PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android)
+    nativeextras_add_android_classes(NativeExtrasGallery)
+endif()
+
 # Placeholder cover images for the Media page, as Qt resources (qrc:/artwork/artwork<n>.png).
 # tools/make_artwork.py generates them at configure time instead of them being checked in.
 set(artwork_dir ${CMAKE_CURRENT_BINARY_DIR}/artwork)

@@ -2,10 +2,23 @@
 # NativeExtras.Navigation: a page stack with iOS-style page transitions and back swipe.
 # pagenavigator.h uses the ported math of the physics module (flutterroute.h includes
 # flutterphysics.h), so that one is a public dependency.
+# The system's back (systemback_p.h): Android's callbacks through a Java class that goes
+# into the app's package (nativeextras_add_android_classes), nothing elsewhere.
+if(ANDROID)
+    set(platform_sources systemback_android.cpp)
+else()
+    set(platform_sources systemback_stub.cpp)
+endif()
+
 nativeextras_add_module(Navigation
     SOURCES flutterroute.h flutterroute.cpp pagenavigator.h pagenavigator.cpp
+        systemback_p.h systemback.cpp ${platform_sources}
     QML_FILES RouteFrame.qml
     PUBLIC_LIBRARIES NativeExtrasPhysics
     PRIVATE_LIBRARIES NativeExtrasCore
     IMPORT_MODULES Physics
 )
+
+if(ANDROID)
+    nativeextras_android_backend(NativeExtrasNavigation android/SystemBackCallback.java)
+endif()

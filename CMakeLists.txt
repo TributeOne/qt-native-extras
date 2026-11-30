@@ -80,6 +80,72 @@ function(nativeextras_ios_backend target)
     )
 endfunction()
 
+# The Java classes of a module's Android backend (src/<module>/android/), compiled into
+# NativeExtras<Module>.jar. Pass the module's Java files. A static library cannot carry
+# Java code into an app: nativeextras_add_android_classes() puts the jar into the app's
+# package.
+function(nativeextras_android_backend target)
+    find_package(Java REQUIRED COMPONENTS Development)
+    include(UseJava)
+    # The Android API to compile against: the newest platform of the SDK, which is also
+    # the one Qt's deployment tool builds the app's package with. The classes check at run
+    # time what the device has.
+    file(GLOB platform_jars "${ANDROID_SDK_ROOT}/platforms/android-*/android.jar")
+    if(NOT platform_jars)
+        message(FATAL_ERROR "No Android platform in '${ANDROID_SDK_ROOT}/platforms' "
+            "(ANDROID_SDK_ROOT) to compile the Java classes of ${target} against.")
+    endif()
+    list(SORT platform_jars COMPARE NATURAL ORDER DESCENDING)
+    list(GET platform_jars 0 platform_jar)
+    # Java 17 as Qt's Gradle template compiles the app's own Java code
+    set(CMAKE_JAVA_COMPILE_FLAGS --release 17 -Xlint:all -Werror)
+    add_jar(${target}Classes
+        SOURCES ${ARGN}
+        INCLUDE_JARS "${platform_jar}"
+        OUTPUT_NAME ${target}
+        OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    set_property(GLOBAL APPEND PROPERTY NATIVEEXTRAS_ANDROID_JAR_TARGETS ${target}Classes)
+endfunction()
+
+# nativeextras_add_android_classes(<app target>)
+# Adds the Java classes of the modules' Android backends to the package of an app. Call it
+# once for the app's executable target, after add_subdirectory() of this project; it does
+# nothing on other platforms. Without it the modules work, minus what needs the classes
+# (the system's back callbacks of NativeExtras.Navigation).
+#
+# The jars go into the libs directory of the app's Android build directory, where Qt puts
+# its own jars and from where the Gradle build of Qt's package template takes every jar.
+function(nativeextras_add_android_classes target)
+    if(NOT ANDROID)
+        return()
+    endif()
+    get_property(jar_targets GLOBAL PROPERTY NATIVEEXTRAS_ANDROID_JAR_TARGETS)
+    # as Qt names the directory (QT_USE_TARGET_ANDROID_BUILD_DIR is Qt's variable)
+    get_target_property(binary_dir ${target} BINARY_DIR)
+    if(QT_USE_TARGET_ANDROID_BUILD_DIR)
+        set(libs_dir "${binary_dir}/android-build-${target}/libs")
+    else()
+        set(libs_dir "${binary_dir}/android-build/libs")
+    endif()
+    set(copies "")
+    foreach(jar_target IN LISTS jar_targets)
+        get_target_property(jar ${jar_target} JAR_FILE)
+        get_filename_component(jar_name "${jar}" NAME)
+        add_custom_command(
+            OUTPUT "${libs_dir}/${jar_name}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${jar}" "${libs_dir}/${jar_name}"
+            DEPENDS "${jar}" ${jar_target}
+            COMMENT "Copying ${jar_name} into the Android package of ${target}"
+            VERBATIM
+        )
+        list(APPEND copies "${libs_dir}/${jar_name}")
+    endforeach()
+    # the package is made after the app's library is built
+    add_custom_target(${target}_nativeextras_classes DEPENDS ${copies})
+    add_dependencies(${target} ${target}_nativeextras_classes)
+endfunction()
+
 add_subdirectory(src/core)
 add_subdirectory(src/physics)
 add_subdirectory(src/navigation)

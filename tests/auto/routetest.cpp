@@ -37,6 +37,7 @@
 #include "appshell.h"
 #include "bouncingscroller.h"
 #include "pagenavigator.h"
+#include "systemback_p.h"
 #include "testshellbackend.h"
 
 #include <QColor>
@@ -45,6 +46,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QKeyEvent>
 #include <QPointingDevice>
 #include <QQmlEngine>
 #include <QQuickWindow>
@@ -60,6 +62,26 @@
 using namespace flutter;
 
 namespace NativeExtras {
+
+namespace {
+
+// an item with the focus that takes the back key, as a Keys.onBackPressed handler does
+class BackKeyTaker : public QQuickItem
+{
+public:
+    int taken = 0;
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Back)
+            ++taken;
+        else
+            event->ignore();
+    }
+};
+
+} // namespace
 
 class RouteTest
 {
@@ -569,6 +591,174 @@ private:
     // with them its margins, change. A plain ListView keeps its contentY when a margin
     // grows, so without the shell its first rows end up under the bars. The test backend
     // reports the insets as bars would.
+    // the back key as Qt for Android delivers it: to the window. True if Qt would not
+    // close the window for it (the release or the last press before it was accepted).
+    bool backKey(int repeats = 0)
+    {
+        bool accepted = false;
+        for (int i = 0; i < repeats + 2; ++i) {
+            const bool release = i == repeats + 1;
+            QKeyEvent ev(release ? QEvent::KeyRelease : QEvent::KeyPress, Qt::Key_Back,
+                         Qt::NoModifier, QString(), i > 0 && !release);
+            ev.ignore();
+            QCoreApplication::sendEvent(w, &ev);
+            accepted = ev.isAccepted() || (release && accepted);
+        }
+        return accepted;
+    }
+
+    // The system's back (systemback_p.h): what the platform reports there reaches the
+    // navigator the user sees, and the back key pops after everything else in the window.
+    // The numbers: the progress p of the system's gesture puts the pages where a back swipe
+    // puts them for a finger that has travelled p widths (CupertinoPageTransition with
+    // linearTransition: the top page at p, the page below at -(1 - p) / 3 of the width).
+    void systemBackChecks(const Check &report)
+    {
+        const auto c = [&](const QString &name, bool ok, const QString &detail = {}) {
+            report(name, ok, detail);
+        };
+        PageNavigator *a = navs[0];
+        PageNavigator *b = navs[1];
+        SystemBack *back = SystemBack::instance();
+        const double width = a->width();
+        const auto routes = [](PageNavigator *nav) { return int(nav->m_routes.size()); };
+        const auto at = [&](double progress) {
+            return std::abs(x(top()) - progress * width) < 1e-9
+                    && std::abs(x(first()) - kParallax * (1.0 - progress) * width) < 1e-9
+                    && std::abs(top()->controller.value() - (1.0 - progress)) < 1e-12;
+        };
+        const auto where = [&] {
+            return QStringLiteral("top %1, below %2, value %3")
+                    .arg(num(x(top())), num(x(first())), num(top()->controller.value()));
+        };
+
+        // a first page: nobody takes the back, the key stays unaccepted (Qt closes)
+        c("system back: first page: no navigator takes it, the key is not accepted",
+          back && !back->target() && !backKey() && a->depth() == 1);
+        if (!back)
+            return;
+
+        // the gesture with its preview, canceled by the system
+        openItem(4, true);
+        int popsBefore = pops();
+        back->started();
+        const bool untouched = !a->userGestureInProgress() && top()->controller.value() == 1.0;
+        back->progressed(0.25);
+        c("system back: taken by the visible navigator with a pushed page, at the first progress",
+          back->target() == a && untouched && a->userGestureInProgress() && top()->gesture);
+        c("system back: progress 0.25: pages where the linear back swipe has them", at(0.25),
+          where());
+        back->progressed(0.6);
+        c("system back: progress 0.6: pages follow", at(0.6), where());
+        back->progressed(0.1);
+        c("system back: progress back to 0.1: pages follow", at(0.1), where());
+        back->cancelled();
+        c("system back canceled: no pop reported", pops() == popsBefore && a->depth() == 2
+              && !top()->popping, barInfo());
+        settle();
+        c("system back canceled: back in the pushed state", top()->controller.value() == 1.0
+              && x(top()) == 0.0 && routes(a) == 2 && !a->userGestureInProgress(), where());
+
+        // committed by the system below the position at which a finger's swipe would pop
+        // (0.5): the system decides
+        back->started();
+        back->progressed(0.3);
+        back->invoked();
+        c("system back committed at 0.3: one pop reported at once, the page goes on from there",
+          pops() == popsBefore + 1 && a->depth() == 1 && barDepth(0) == 0 && top()->popping
+              && at(0.3),
+          barInfo() + ' ' + where());
+        advance(1);
+        const bool movedOn = x(top()) > 0.3 * width;
+        settle();
+        c("system back committed: page removed, gesture over, nothing left to take a back",
+          movedOn && routes(a) == 1 && !a->userGestureInProgress() && !back->target());
+
+        // without a preview (a button, a key through the system; Android 13): a plain pop
+        openItem(1, true);
+        openItem(2, true);
+        popsBefore = pops();
+        back->started();
+        back->invoked();
+        const bool plainPop = a->depth() == 2 && top()->popping && !a->userGestureInProgress()
+                && top()->controller.status() == AnimationStatus::Reverse;
+        back->invoked();
+        c("system back without progress: plain pops, two backs pop two pages",
+          plainPop && a->depth() == 1 && pops() == popsBefore + 2, barInfo());
+        settle();
+        c("system back without progress: pages removed", routes(a) == 1);
+
+        // while a push runs the gesture grabs the page like a finger, without a jump
+        openItem(3, false);
+        advance(100);
+        const double xBefore = x(top());
+        back->started();
+        back->progressed(0.1);
+        c("system back during a push: grabs the page, which moves by the progress",
+          top()->grab.has_value() && !top()->controller.isAnimating()
+              && std::abs(x(top()) - xBefore - 0.1 * width) < 1e-9, num(x(top()) - xBefore));
+        back->invoked();
+        settle();
+        c("system back during a push: popped", routes(a) == 1 && !a->userGestureInProgress());
+
+        // the back key through Qt: pops when it goes up; a key held down pops once and is
+        // not passed on. A press without a release pops nothing: Android reports the back
+        // of that key itself when its callbacks are enabled.
+        openItem(1, true);
+        openItem(2, true);
+        QKeyEvent pressOnly(QEvent::KeyPress, Qt::Key_Back, Qt::NoModifier);
+        QCoreApplication::sendEvent(w, &pressOnly);
+        c("back key: the press alone pops nothing", a->depth() == 3 && !top()->popping);
+        const bool keyTaken = backKey();
+        c("back key: accepted, pops one page", keyTaken && a->depth() == 2 && top()->popping);
+        settle();
+        const bool heldTaken = backKey(3);
+        settle();
+        c("back key held down: accepted, pops one page only", heldTaken && a->depth() == 1
+              && routes(a) == 1);
+
+        // after everything else: an item with the focus that takes the key keeps it
+        openItem(1, true);
+        auto *taker = new BackKeyTaker;
+        taker->setParentItem(w->contentItem());
+        taker->forceActiveFocus();
+        const bool takerFirst = backKey() && taker->taken == 1 && a->depth() == 2;
+        delete taker;
+        c("back key: an item with the focus comes first", takerFirst);
+
+        // only a navigator the user sees: a hidden tab's pages stay, a disabled one's too
+        setTab(1);
+        c("system back: hidden tab with a pushed page: not taken", !back->target() && !backKey()
+              && a->depth() == 2 && b->depth() == 1);
+        setTab(0);
+        a->setEnabled(false);
+        const bool disabledOut = !back->target();
+        a->setEnabled(true);
+        c("system back: disabled navigator: not taken; enabled and visible again: taken",
+          disabledOut && back->target() == a);
+        // the tab is switched during the gesture: the page returns, and the commit that
+        // follows pops nothing, in neither tab
+        back->started();
+        back->progressed(0.5);
+        setTab(1);
+        const bool returned = !top()->gesture && !top()->popping;
+        openItem(5, true); // in the tab that shows now
+        const bool otherTab = back->target() == b;
+        back->invoked();
+        settle();
+        c("system back: tab switched during the gesture: canceled, the commit pops nothing",
+          returned && otherTab && a->depth() == 2 && b->depth() == 2
+              && a->m_routes.back()->controller.value() == 1.0, barInfo());
+        back->invoked();
+        settle();
+        c("system back: goes to the visible tab's navigator", a->depth() == 2 && b->depth() == 1);
+        setTab(0);
+        back->invoked();
+        settle();
+        c("system back: all pages popped", a->depth() == 1 && routes(a) == 1 && !back->target());
+        baseline();
+    }
+
     void insetChecks(const Check &c)
     {
         PageNavigator *a = navs[0];
@@ -1184,6 +1374,7 @@ private:
         goBack();
         settle();
 
+        systemBackChecks(c);
         insetChecks(c);
         lateBarChecks(c);
         drawnEffectChecks(c);

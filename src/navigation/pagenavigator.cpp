@@ -11,6 +11,7 @@
 #include "bouncingscroller.h"
 #include "frameclock.h"
 #include "framelog.h"
+#include "systemback_p.h"
 
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -30,10 +31,14 @@ PageNavigator::PageNavigator(QQuickItem *parent) : QQuickItem(parent)
     setFiltersChildMouseEvents(true);
     setAcceptTouchEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
+    if (SystemBack *back = SystemBack::instance())
+        back->add(this);
 }
 
 PageNavigator::~PageNavigator()
 {
+    if (SystemBack *back = SystemBack::instance())
+        back->remove(this);
     FrameClock::instance()->unsubscribe(this);
 }
 
@@ -450,7 +455,7 @@ void PageNavigator::onEdgeStart(int id, qreal x)
 void PageNavigator::onEdgeUpdate(int id, qreal x)
 {
     Route *r = find(id);
-    if (!r || !r->gesture || width() <= 0)
+    if (!r || !r->gesture || width() <= 0 || id == m_systemBack.route)
         return;
     const double delta = (x - r->gestureX) / width();
     r->gestureX = x;
@@ -464,7 +469,7 @@ void PageNavigator::onEdgeUpdate(int id, qreal x)
 void PageNavigator::onEdgeEnd(int id, const LsqVelocityTracker &tracker, qreal timestamp)
 {
     Route *r = find(id);
-    if (!r || !r->gesture)
+    if (!r || !r->gesture || id == m_systemBack.route)
         return;
     const double velocity = width() > 0 ? horizontalFlingVelocity(tracker.estimate(timestamp)) / width() : 0.0;
     dragEnd(r, velocity);
@@ -474,7 +479,7 @@ void PageNavigator::onEdgeEnd(int id, const LsqVelocityTracker &tracker, qreal t
 // _handleDragCancel: dragEnd(0.0), the position decides
 void PageNavigator::onEdgeCancel(int id)
 {
-    if (Route *r = find(id); r && r->gesture) {
+    if (Route *r = find(id); r && r->gesture && id != m_systemBack.route) {
         dragEnd(r, 0.0);
         finish();
     }
@@ -483,9 +488,15 @@ void PageNavigator::onEdgeCancel(int id)
 // _CupertinoBackGestureController.dragEnd (route.dart:851-912)
 void PageNavigator::dragEnd(Route *r, double velocity)
 {
+    settleGesture(r, backGestureAnimateForward(r == topPresent(), !r->popping, velocity,
+                                               r->controller.value()));
+}
+
+// the rest of dragEnd, after the decision: back in place (forward) or pop
+void PageNavigator::settleGesture(Route *r, bool forward)
+{
     r->gesture = false;
     const bool isCurrent = r == topPresent();
-    const bool forward = backGestureAnimateForward(isCurrent, !r->popping, velocity, r->controller.value());
     if (forward) {
         r->controller.animateTo(1.0, kDroppedSwipeDurationUs, Curve::FastEaseInToSlowEaseOut);
     } else {
@@ -505,6 +516,89 @@ void PageNavigator::dragEnd(Route *r, double velocity)
         didStopUserGesture();
     }
     armTickers();
+}
+
+// ---------------------------------------------------------------- the system's back
+
+// Whether a system back has a page to pop here. Visibility is SystemBack's part.
+bool PageNavigator::canHandleSystemBack() const
+{
+    const Route *r = topPresent();
+    return m_completed && r && !isFirst(r);
+}
+
+void PageNavigator::updateSystemBack()
+{
+    const bool can = canHandleSystemBack();
+    if (can == m_lastSystemBack)
+        return;
+    m_lastSystemBack = can;
+    if (SystemBack *back = SystemBack::instance())
+        back->update();
+}
+
+void PageNavigator::systemBackStarted()
+{
+    systemBackCancelled(); // one that never ended
+    m_systemBack.started = true;
+}
+
+// The top page follows the progress like a finger that went down in the edge strip and
+// has travelled `progress` widths: the same linear positions, also for a page that is
+// still being pushed (onEdgeStart).
+void PageNavigator::systemBackProgressed(double progress)
+{
+    if (!m_systemBack.started)
+        return;
+    Route *r = find(m_systemBack.route);
+    if (!r) {
+        if (m_systemBack.route >= 0)
+            return; // its page was removed under it
+        // as for a finger: not a page a finger holds, and not during a transition the
+        // swipe cannot take over. Such a back has no preview; it still pops when invoked.
+        r = topPresent();
+        if (!r || r->gesture || !edgeGestureEnabled(r))
+            return;
+        onEdgeStart(r->id, 0);
+        m_systemBack.route = r->id;
+        m_systemBack.startValue = r->controller.value();
+    }
+    FrameLog::note(FrameLog::BackSwipe);
+    r->controller.setValue(m_systemBack.startValue - std::clamp(progress, 0.0, 1.0));
+    checkHops();
+    finish();
+}
+
+// the system decided against the back: the page returns, wherever it is
+void PageNavigator::systemBackCancelled()
+{
+    const int id = m_systemBack.route;
+    m_systemBack = SystemBackGesture();
+    if (Route *r = find(id); r && r->gesture) {
+        settleGesture(r, true);
+        finish();
+    }
+}
+
+// The system decided for the back: the page the gesture moved goes on from where it is,
+// as after a back swipe. Without a gesture (a button, a key) it is a plain pop().
+void PageNavigator::systemBackInvoked()
+{
+    const int id = m_systemBack.route;
+    m_systemBack = SystemBackGesture();
+    if (Route *r = find(id); r && r->gesture) {
+        settleGesture(r, false);
+        finish();
+        return;
+    }
+    if (id >= 0)
+        return; // the page the gesture moved is gone already
+    // a finger holds a page: its release decides, as for a back button inside a page
+    for (const auto &r : m_routes) {
+        if (r->gesture)
+            return;
+    }
+    pop();
 }
 
 // ---------------------------------------------------------------- the navigator's edge strip
@@ -841,6 +935,7 @@ void PageNavigator::finish()
         emit transitionChanged(transition.top, transition.below, transition.routes, transition.running);
     if (gestureDiffers)
         emit userGestureInProgressChanged();
+    updateSystemBack();
 }
 
 namespace {
@@ -933,11 +1028,22 @@ void PageNavigator::geometryChange(const QRectF &newGeometry, const QRectF &oldG
         layout();
 }
 
-// a hidden tab: its touches end as canceled (a back swipe then decides by position)
+// a hidden tab: its touches end as canceled (a back swipe then decides by position), and a
+// system back gesture on it too (the page returns)
 void PageNavigator::itemChange(ItemChange change, const ItemChangeData &value)
 {
     QQuickItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged || change == ItemEnabledHasChanged
+        || change == ItemSceneChange) {
+        // which navigator a system back goes to depends on these
+        if (SystemBack *back = SystemBack::instance()) {
+            if (change == ItemSceneChange && value.window)
+                back->watch(value.window);
+            back->update();
+        }
+    }
     if (change == ItemVisibleHasChanged && !value.boolValue) {
+        systemBackCancelled();
         QList<QPointer<BouncingScroller>> scrollers;
         for (const auto &r : m_routes)
             scrollers.append(r->scroller);

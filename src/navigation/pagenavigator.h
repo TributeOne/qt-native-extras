@@ -74,6 +74,12 @@ class BouncingScroller;
 //   travel passes the slop first, the strip gives up, like the scroller's strip outside its
 //   page. The page needs nothing for this.
 // Popped routes stay visible until their animation ends.
+//
+// The system's own back (Android's back gesture, button and key; systemback_p.h) pops the
+// top page too. Where the system previews a back gesture, its progress moves the top page
+// like a finger in the edge strip that has travelled that fraction of the width, and the
+// system decides between pop and cancel, not the velocity rule above. This is a stand-in
+// until the platform's own page transition is ported.
 class PageNavigator : public QQuickItem
 {
     Q_OBJECT
@@ -142,6 +148,7 @@ protected:
 
 private:
     friend class RouteTest; // tests/auto/routetest.cpp; not part of the library
+    friend class SystemBack; // systemback_p.h
     using Status = flutter::AnimationStatus;
 
     struct Route {
@@ -205,6 +212,15 @@ private:
     void onEdgeEnd(int id, const flutter::LsqVelocityTracker &tracker, qreal timestamp);
     void onEdgeCancel(int id);
     void dragEnd(Route *r, double velocity);
+    void settleGesture(Route *r, bool forward);
+
+    // the system's back, called by SystemBack for the navigator it chose
+    bool canHandleSystemBack() const;
+    void systemBackStarted();
+    void systemBackProgressed(double progress);
+    void systemBackCancelled();
+    void systemBackInvoked();
+    void updateSystemBack();
 
     // the navigator's own edge strip, for pages without a scroller
     bool edgeGestureEnabled(const Route *r) const;
@@ -253,6 +269,16 @@ private:
         double pendingX = 0, pendingY = 0; // travel before the slop decided
         flutter::LsqVelocityTracker tracker; // down and moves, not the up
     } m_edgeTouch;
+
+    // The system's back gesture between its start and its end. It takes its route with the
+    // first progress, not at the start: a back without a preview (a button, a key) starts
+    // and ends without one, and is a plain pop().
+    struct SystemBackGesture {
+        bool started = false;
+        int route = -1;        // the route it moves
+        double startValue = 1; // that route's controller value when it was taken
+    } m_systemBack;
+    bool m_lastSystemBack = false; // canHandleSystemBack() as SystemBack knows it
 
     bool m_testMode = false;
     bool m_inTick = false;
