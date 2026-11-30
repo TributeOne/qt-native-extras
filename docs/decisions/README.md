@@ -22,6 +22,7 @@ before changing it.
 | [0014](0014-high-refresh-rate-is-opt-in.md) | High refresh rate is opt-in |
 | [0015](0015-keep-the-name.md) | Keep the name `qt-native-extras` |
 | [0016](0016-system-scroll-edge-effect.md) | The scroll edge effect is the system's where it works over Qt content, drawn by Qt elsewhere (proposed) |
+| [0017](0017-java-for-android-backends.md) | Android backends are written in Java |
 
 ## Adding a record
 

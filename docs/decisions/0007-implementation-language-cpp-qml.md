@@ -1,6 +1,7 @@
 # 0007. Implementation language: C++ and QML
 
-Status: accepted (2026-11-28)
+Status: accepted (2026-11-28); "Kotlin on Android" superseded by
+[0017](0017-java-for-android-backends.md)
 
 ## Context
 

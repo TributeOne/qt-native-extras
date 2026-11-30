@@ -23,14 +23,15 @@ messages, issues and pull requests.
 ## Repository layout
 
 ```
-src/<module>/        one directory per module, lowercase, one word
-src/<module>/ios/    Swift sources of the iOS backend
-examples/gallery/    the gallery app: one page per feature
-tests/auto/          automated tests and their host app
-tests/manual/        hand tests that need a device
-tools/               reference implementations and comparison scripts
-docs/                documentation
-docs/decisions/      decision records: what was decided and why
+src/<module>/          one directory per module, lowercase, one word
+src/<module>/ios/      Swift sources of the iOS backend
+src/<module>/android/  Java sources of the Android backend
+examples/gallery/      the gallery app: one page per feature
+tests/auto/            automated tests and their host app
+tests/manual/          hand tests that need a device
+tools/                 reference implementations and comparison scripts
+docs/                  documentation
+docs/decisions/        decision records: what was decided and why
 ```
 
 New top-level directories need a reason that none of the above covers.
@@ -46,6 +47,7 @@ New top-level directories need a reason that none of the above covers.
 | Private header | suffix `_p.h` | `bouncingscroller_p.h` |
 | Platform backend | suffix per platform | `mediasession_ios.mm`, `_android.cpp`, `_linux.cpp`, `_stub.cpp` |
 | Swift file | PascalCase, named after its main type | `MediaSessionController.swift` |
+| Java file | PascalCase, named after its class | `SystemBackCallback.java` |
 | QML file | PascalCase | `RouteFrame.qml` |
 | Python tool | `snake_case.py` | `compare_physics.py` |
 | Documentation | lowercase with hyphens | `flutter-reference.md` |
@@ -84,6 +86,16 @@ New top-level directories need a reason that none of the above covers.
 - Swift talks to C++ only through the module's `_ios.mm` file. No UIKit type leaves that
   file.
 - Objective-C++ files are compiled with ARC.
+
+## Java
+
+- Android backends are written in Java, not Kotlin: Qt's Android build compiles Java as it
+  is, and Kotlin would make every app that uses a module set up the Kotlin Gradle plugin
+  ([decision 0017](docs/decisions/0017-java-for-android-backends.md)).
+- Java talks to C++ only through the module's `_android.cpp` file. No Android type leaves
+  that file.
+- Java follows the [AOSP Java code style](https://source.android.com/docs/setup/contribute/code-style),
+  as Qt's own Android code does: 4 spaces, at most 100 columns.
 
 ## CMake
 
