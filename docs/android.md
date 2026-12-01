@@ -2,7 +2,7 @@
 
 What the modules do on Android today, what an app has to supply, and what is open. The
 bars are the Qt Quick backend's (Qt Quick Controls, Material style by default); native
-Android bars and Android's scroll physics and page transition are later steps of the [roadmap](roadmap.md).
+Android bars and Android's page transition are later steps of the [roadmap](roadmap.md).
 
 Everything here was run in an emulator with Android 16 (API 36) and Qt 6.11.3. It has not
 run on a real device or on an older Android yet.
@@ -77,6 +77,49 @@ Things to know:
 - An app that shrinks its code with R8 has to keep the class
   `nativeextras.navigation.SystemBackCallback` and its native methods.
 
+## Scrolling
+
+A `BouncingScroller` scrolls like Flutter does on Android unless told otherwise: its
+`physics` is `BouncingScroller.Platform` by default, which is `Clamping` on Android and
+`Bouncing` (the iOS behavior) everywhere else. Nothing has to be set for it.
+
+What `Clamping` is, in Flutter's terms `ClampingScrollPhysics` under a
+`StretchingOverscrollIndicator` (the defaults of a Material 3 app; see
+[flutter-reference.md](flutter-reference.md), sections 10 to 16):
+
+- A drag moves the content 1:1 from its first event: no start threshold, no friction.
+- The content stops at its edges. It never scrolls past them and does not bounce.
+- A fling follows Android's fling distance (Flutter's `ClampingScrollSimulation`), from the
+  velocity of Flutter's least-squares tracker. A swipe on a running fling adds no momentum.
+- A drag past an edge, or a fling into one, stretches the content instead, by Flutter's
+  amounts: up to 3.2 % for a drag over a whole viewport, about 1.9 % at most for a fling.
+  The stretch recedes by a spring within about 0.4 s when the finger lifts or moves back.
+- Taps, the touch slop, the edge strip of the back gesture and a touch stopping a fling
+  are the same for both behaviors.
+
+`physics: BouncingScroller.Bouncing` gives a list the iOS behavior on Android as well, and
+`Clamping` gives the Android one on iOS or the desktop; the gallery's Scroll physics page
+has a box to try all three on one device.
+
+Things to know:
+
+- **How the stretch is drawn.** Flutter has two ways: with its Impeller renderer, which is
+  what it uses on Android, a shader that stretches the picture unevenly (most at the edge
+  the content is pulled from); without it a plain scale around that edge, which Flutter
+  itself calls an approximation. This port draws the plain scale, on the list's content
+  item. Both show the same thing at the two edges of the list; in between they differ by
+  up to 5 logical pixels at full stretch on a 932 pixel high list. The shader is not
+  ported.
+- The stretched content reaches up to 3.2 % of the list's height beyond its far edge. A
+  list that does not fill the window should have `clip: true`.
+- What scrolls is the list's content item. Things that belong to the list but not to its
+  content (a `ScrollIndicator`, an item parented to the list itself) are not stretched.
+- Flutter takes the touch slop from the Android system (commonly 8 logical pixels). The
+  scroller uses Flutter's own 18 on every platform, also for `Clamping`.
+- It was compared with the reference by numbers, on macOS and in the emulator. Nobody has
+  scrolled it with a finger on a device yet, and it was not compared with a native Android
+  list.
+
 ## Media session
 
 `MediaSession` has an Android backend: the system's media session, the media notification,
@@ -93,6 +136,9 @@ shows function and looks. It says nothing about feel or frame rate.
 ## Open
 
 - A real device: feel, frame rate, the gesture's preview under a real finger.
+- Scrolling on a real device: the fling and the stretch under a finger, next to a native
+  list and to a Flutter app; whether the plain scale is good enough or the shader has to
+  be ported; the system's touch slop.
 - Android 13, 14 and 15, and versions before 13 (key path only). Three-button navigation.
 - The media session on a device: sound, a real headset, a real call, the lock screen, and
   the notification's buttons on Android 12 and older.

@@ -15,7 +15,8 @@ import NativeExtrasTestHost
 // tools/compare_physics.py and tools/compare_route.py start it with a test switch; without
 // one it can be used by hand.
 //
-// Switches: --physics-test=<scenario|all|live-fling> [--physics-out=<file or directory>]
+// Switches: --physics-test=<scenario|all|live-fling|clamping-live-fling>
+//           [--physics-out=<file or directory>]
 //           [--physics-dpr=<x>]  --route-test=<scenario|all> [--route-out=<file or directory>]
 //           --frame-log (frame episodes on the console)  --back-swipe (opens an item and
 //           swipes back in real time)
@@ -109,7 +110,7 @@ Window {
             const name = win.argValue("physics-test");
             const scroller = page ? page.scroller : null;
             const ok = TestDriver.runPhysicsTest(scroller, name, win.argValue("physics-out"));
-            if (!ok || name !== "live-fling") // live-fling quits when it is done
+            if (!ok || !name.endsWith("live-fling")) // the live flings quit when they are done
                 Qt.exit(ok ? 0 : 1);
         }
     }

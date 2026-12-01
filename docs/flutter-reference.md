@@ -345,3 +345,303 @@ if (animateForward) {
 - **Event rate and timestamps of real iOS touches** (60/120 Hz, coalescing) are engine runtime behavior and cannot be established from framework sources.
 - **Comparison with native UIKit:** The goal was to replicate Flutter. Differences between Flutter and UIKit were not investigated.
 - **Not covered:** scrollbar (CupertinoScrollbar), large-title navigation bar, hero flights, `CupertinoPageRoute` with `fullscreenDialog`, rubber-banding with nested scrollables, the predictive back API (`handleStartBackGesture`), and keyboard or trackpad scrolling.
+
+---
+
+## 10. Android scrolling: which classes apply
+
+Sections 10 to 16 are the template for `BouncingScroller` with `physics: Clamping`: the default behavior of a vertical `Scrollable` on `TargetPlatform.android` in a `MaterialApp` with Material 3, without customization. Version, source, units and sign conventions are those of the top of this document; paths are again relative to `packages/flutter/lib/src/`.
+
+```
+// material/app.dart:1153             MaterialApp: scrollBehavior ?? const MaterialScrollBehavior()
+// material/app.dart:845              getPlatform = Theme.of(context).platform
+// widgets/scroll_configuration.dart:234-236, 243-256   (MaterialScrollBehavior does not override it)
+physics         = ClampingScrollPhysics(parent: RangeMaintainingScrollPhysics())
+// widgets/scroll_configuration.dart:213-224
+velocityTracker = VelocityTracker.withKind(kind)          // the plain least-squares tracker
+// material/app.dart:869-901          useMaterial3 ? stretch : glow (:873-875), stretch on android only (:882-889)
+indicator       = StretchingOverscrollIndicator(axisDirection, clipBehavior: Clip.hardEdge)
+// widgets/scroll_configuration.dart:126-138
+multitouch      = MultitouchDragStrategy.latestPointer
+// material/app.dart:848-867          no scrollbar on android
+```
+- `ThemeData.useMaterial3` defaults to true (material/theme_data.dart:413), so the stretch is the default. With Material 2, or without a `MaterialApp` (the base `ScrollBehavior`, scroll_configuration.dart:178-195), Android gets the `GlowingOverscrollIndicator` instead. The glow is not part of this reference.
+- A vertical `ScrollView` without a controller of its own and with `primary` unset wraps the physics in `AlwaysScrollableScrollPhysics` (widgets/scroll_view.dart:135-142). The widget test showed the chain `AlwaysScrollableScrollPhysics -> ClampingScrollPhysics -> RangeMaintainingScrollPhysics`. Without that wrapper, content shorter than the viewport takes no drag at all (`shouldAcceptUserOffset`, scroll_physics.dart:218-227); with it, such content stretches in both directions. The reference and the port assume the wrapper, as the iOS part does ("short content still bounces").
+
+## 11. Constants (Android)
+
+| Name | Value | Source |
+|---|---|---|
+| Clamping.minFlingVelocity | kMinFlingVelocity = **50 lp/s** (iOS: 100) | widgets/scroll_physics.dart:469 |
+| Clamping.maxFlingVelocity | kMaxFlingVelocity = 8000 lp/s | scroll_physics.dart:472 |
+| Clamping.minFlingDistance | kTouchSlop = 18 lp | scroll_physics.dart:457 |
+| Clamping.dragStartDistanceMotionThreshold | **null**: no start threshold (iOS: 3.5 lp) | scroll_physics.dart:488 |
+| Clamping.carriedMomentum | **0**: no momentum from the fling before (iOS: up to 40000) | scroll_physics.dart:480-482 |
+| Clamping.applyPhysicsToUserOffset | identity: no friction | scroll_physics.dart:204-206 |
+| Spring (only when out of range) | the default spring of section 2 | scroll_physics.dart:411-418 |
+| Tolerance | as in section 2 (dpr 3: 6.667 lp/s, 0.333 lp) | scroll_physics.dart:439-445 |
+| ClampingScrollSimulation.friction | **0.015** | widgets/scroll_simulation.dart:169 |
+| _kDecelerationRate | ln 0.78 / ln 0.9 = **2.358201815** | scroll_simulation.dart:201 |
+| _kInflexion | 0.35 | scroll_simulation.dart:204 |
+| _physicalCoeff | 9.80665 · 39.37 · 160.0 · 0.84 = 51890.2017 lp/s² | scroll_simulation.dart:208-215 |
+| referenceVelocity | friction · _physicalCoeff / _kInflexion = 2223.866 lp/s | scroll_simulation.dart:221 |
+| Tracker: history, horizon, min. samples | 20 samples, 100 ms, 3 | gestures/velocity_tracker.dart:143-145 |
+| Tracker: _assumePointerMoveStoppedMilliseconds | 40 ms | velocity_tracker.dart:142 |
+| Stretch: _stretchIntensity | **0.016** | widgets/overscroll_indicator.dart:870 |
+| Stretch: _exponentialScalar | e / 0.33 = 8.237218 | overscroll_indicator.dart:869 |
+| Stretch: minOverscroll, maxOverscroll | −1.0, 1.0 | overscroll_indicator.dart:872-873 |
+| Stretch: _flingVelocityFriction, _maxFlingVelocity | 1/6000, 0.5 | overscroll_indicator.dart:877, 885 |
+| Stretch: _absorbImpactVelocityFriction, _maxAbsorbImpactVelocity | 1/3000, 1.25 | overscroll_indicator.dart:881, 889 |
+| Stretch: kNaturalFrequency, kDampingRatio | 24.657, 0.98 (Android's EdgeEffect.java) | overscroll_indicator.dart:895-896 |
+| Stretch: kTimeCorrectionFactor | 0.8 ("eyeballed" against the platform) | overscroll_indicator.dart:914 |
+| Stretch spring | mass 1, stiffness 24.657²·0.8² = 389.0993, ratio 0.98 → damping 38.6622 (underdamped) | overscroll_indicator.dart:920, 928-932 |
+| Stretch simulation tolerance | the default 1e-3 (stretch and stretch/s) | physics/tolerance.dart:20 |
+| Shader: maxStretchIntensity, interpolationStrength | 1.0, 0.7 | widgets/stretch_effect.dart:155, 158 |
+| precisionErrorTolerance | 1e-10 | foundation/constants.dart:71 |
+
+**Other versions.** Only 3.41.7 was read. Nothing here was compared with an older or newer Flutter; read the stretch (its spring, the velocities going into it, the shader of section 15.3) and `ClampingScrollSimulation` again before assuming any of this for another version.
+
+## 12. Dragging and the edges
+
+### 12.1 Drag start
+The recognizer and the arena are those of section 3.1. Two things differ in `ScrollPositionWithSingleContext.drag` (widgets/scroll_position_with_single_context.dart:264-276):
+```
+carriedVelocity              = physics.carriedMomentum(heldPreviousVelocity) = 0     // no momentum
+motionStartDistanceThreshold = physics.dragStartDistanceMotionThreshold     = null  // scroll_activity.dart:274
+   => _offsetSinceLastStop stays null: every delta passes _adjustForScrollStartThreshold unchanged (:350-394)
+```
+So the first move event already moves the content 1:1, and a fling that is touched and swiped again gets nothing added.
+
+### 12.2 A move: applyUserOffset, setPixels, applyBoundaryConditions
+```
+// scroll_position_with_single_context.dart:129-132, scroll_physics.dart:204-206
+applyUserOffset(delta): setPixels(pixels - delta)
+
+// widgets/scroll_position.dart:366-400
+setPixels(newPixels):
+  if newPixels == pixels: return 0
+  overscroll = physics.applyBoundaryConditions(position, newPixels)
+  old = pixels; pixels = newPixels - overscroll
+  if pixels != old:  ScrollUpdateNotification            // first
+  if |overscroll| > 1e-10:  OverscrollNotification(overscroll); return overscroll   // then
+  return 0
+
+// scroll_physics.dart:847-889   ClampingScrollPhysics.applyBoundaryConditions(position, value)
+if value < pixels && pixels <= min:  return value - pixels    // at or past the top, moving out: nothing moves
+if max <= pixels && pixels < value:  return value - pixels    // at or past the bottom, moving out
+if value < min && min < pixels:      return value - min       // crossing the top edge: stop on it
+if pixels < max && max < value:      return value - max       // crossing the bottom edge
+return 0
+```
+**Details**
+- `pixels` never leaves the range through a drag or a fling. A move that crosses an edge puts the position exactly on it; the rest of the delta is the overscroll, which only the indicator sees.
+- A drag carries its `DragUpdateDetails` in the `OverscrollNotification` and velocity 0 (scroll_activity.dart:511-524); a fling carries its velocity and no details (:646-657). The indicator tells the two apart by that.
+- Moving back from an edge is not held back: the first delta toward the content moves it 1:1, whatever the stretch still shows.
+- Content shorter than the viewport (`min == max`): the first two rules both apply, so every delta is overscroll, in either direction, and `pixels` never changes.
+- A position that already is out of range (only after the extents changed) may move back in but not further out.
+
+## 13. Release: fling velocity and the ballistic activity
+
+### 13.1 The plain VelocityTracker (gestures/velocity_tracker.dart:138-256)
+```
+addPosition(t, pos): ring buffer of 20 samples; reset stopwatch                          // :163-171
+getVelocityEstimate():
+  if stopwatch since last sample > 40 ms: velocity 0 AND offset 0                        // :181-188
+  from the newest sample backwards, while age <= 100 ms and gap to the next newer <= 40 ms:   // :207-230
+     collect (time = -age in ms, position), weight 1
+  offset = newest.pos - oldest collected.pos
+  if >= 3 samples: quadratic least squares fit (gestures/lsq_solver.dart:106-201);
+                   velocity = linear coefficient · 1000                                  // :232-246
+  else velocity = 0 (offset stays)                                                       // :250-255
+```
+Samples are the local positions of PointerDown and PointerMove (gestures/monodrag.dart:654-667), their times `Duration`s, i.e. whole microseconds.
+
+### 13.2 Recognizer rules (gestures/monodrag.dart:942-962, widgets/scrollable.dart:799-801)
+```
+isFling = |v| > minFlingVelocity (50) && |offset| > minFlingDistance (18)
+if !isFling: velocity = 0
+else:        velocity = clamp(v, -8000, +8000)
+```
+`offset` is the distance over the samples of the fit only, so at most over the last 100 ms. A swipe needs more than 18 lp within that window to become a fling, however far it went before.
+
+### 13.3 ScrollDragController.end and createBallisticSimulation
+```
+// scroll_activity.dart:419-442
+velocity = -primaryVelocity                 // no carried momentum (retainMomentum is false)
+goBallistic(velocity)
+
+// scroll_physics.dart:892-925   ClampingScrollPhysics.createBallisticSimulation(position, velocity)
+if outOfRange:
+   end = pixels > max ? max : min
+   return ScrollSpringSimulation(spring, pixels, end, min(0.0, velocity), tolerance)
+if |velocity| < tolerance.velocity: return null
+if velocity > 0 && pixels >= max:   return null
+if velocity < 0 && pixels <= min:   return null
+return ClampingScrollSimulation(position: pixels, velocity: velocity, tolerance: tolerance)
+
+// scroll_position_with_single_context.dart:149-157
+goBallistic: simulation != null ? BallisticScrollActivity : goIdle()
+```
+**Details**
+- A release at an edge with a velocity toward it starts nothing: the position goes idle, and the `ScrollEndNotification` of the drag hands the finger's velocity to the stretch (section 15.1).
+- The spring branch is only reached after the extents changed while the position was out of range. `math.min(0.0, velocity)` drops a positive velocity at either edge (:907): at the top that is the velocity back toward the content, at the bottom the one away from it.
+
+### 13.4 The ballistic activity at an edge (widgets/scroll_activity.dart:584-666)
+```
+per frame: t = frame time - time of first frame
+           overscroll = setPixels(sim.x(t))                 // :619-635
+           if |overscroll| >= 1e-10: goIdle()               // the fling ends on the edge, in this frame
+           (else) if sim.isDone(t): goBallistic(0.0)        // in range: idle
+OverscrollNotification.velocity = AnimationController.velocity = sim.dx(t)    // :646-657
+           // 0 if the simulation is done in that same frame (animation/animation_controller.dart:401-408, 947-953)
+```
+The fling does not slow down toward the edge and does not bounce: it stops on the edge in the first frame whose `x(t)` lies beyond it, and its velocity at that moment goes into the stretch.
+
+## 14. ClampingScrollSimulation (widgets/scroll_simulation.dart:164-266)
+
+```
+rate = ln 0.78 / ln 0.9                                                       // :201
+referenceVelocity = friction · _physicalCoeff / _kInflexion                   // :221
+androidDuration   = (|v| / referenceVelocity)^(1 / (rate - 1))                // :224-225  (s)
+duration = rate · _kInflexion · androidDuration                               // :229
+distance = v · duration / rate                                                // :235  (signed)
+x(t)  = position + distance · (1 - (1 - clamp(t/duration, 0, 1))^rate)        // :251-254
+dx(t) = v · (1 - clamp(t/duration, 0, 1))^(rate - 1)                          // :257-260
+isDone(t) = t >= duration                                                     // :263-265
+```
+Source lines:
+```dart
+// scroll_simulation.dart:251-260
+double x(double time) {
+  final double t = clampDouble(time / _duration, 0.0, 1.0);
+  return position + _distance * (1.0 - math.pow(1.0 - t, _kDecelerationRate));
+}
+double dx(double time) {
+  final double t = clampDouble(time / _duration, 0.0, 1.0);
+  return velocity * math.pow(1.0 - t, _kDecelerationRate - 1.0);
+}
+```
+**Details**
+- It travels the distance of Android's `OverScroller` (`getSplineFlingDistance`) in a shorter time (`rate · 0.35 ≈ 0.825` of Android's duration) and without the spline, so that the deceleration depends on the velocity only (:139-146). It is not Android's curve.
+- Examples: 300 lp/s → 24.02 lp in 188.8 ms; 3000 lp/s → 1308.92 lp in 1028.9 ms; 8000 lp/s → 7186.36 lp in 2118.4 ms.
+- The tolerance is not used: the simulation ends by time, exactly at `position + distance` with velocity 0, in the first frame with `t >= duration`. There is no early stop as with the iOS friction simulation, and the dpr only decides whether a fling starts at all (`|v| >= tolerance.velocity`).
+
+## 15. Stretch overscroll (widgets/overscroll_indicator.dart:662-1038)
+
+The indicator wraps the scrollable, listens to its scroll notifications and keeps one number, `overscroll` in −1..1 (the stretch): negative when the content is pulled at the top (leading) edge, positive at the bottom. `_StretchController` owns it.
+
+### 15.1 Notifications (overscroll_indicator.dart:718-780)
+```
+OverscrollNotification(overscroll, velocity, dragDetails):
+  _totalOverscroll += overscroll                                    // lp, signed
+  if velocity != 0:          controller.absorbImpact(velocity)      // a fling hit the edge
+  elif dragDetails != null:  controller.pull(clamp(_totalOverscroll / viewportDimension, -1, 1))
+ScrollUpdateNotification:    _totalOverscroll = 0; controller.scrollEnd(0.0)     // the position moved
+ScrollEndNotification:       _totalOverscroll = 0
+                             controller.scrollEnd(dragDetails?.velocity.dy ?? 0.0)   // finger velocity
+```
+A `ScrollEndNotification` is sent when a scrolling activity (drag, ballistic) is replaced by one that is not (idle, hold) (widgets/scroll_position.dart:1011-1036). It is sent by the old activity, and only a drag's carries details, with the finger velocity after the recognizer's rules of section 13.2 (scroll_activity.dart:526-535). A drag that goes on into a fling sends none.
+
+### 15.2 _StretchController (overscroll_indicator.dart:837-1038)
+```
+pull(d):                                           // d = total overscroll / viewport, -1..1      :1012-1029
+  if an animation runs: _interruptedOverscroll = its current value; stop it
+  overscroll = clamp(sign(d) · 0.016 · (|d| + 1 - e^(-|d| · e/0.33)) + _interruptedOverscroll, -1, 1)
+
+absorbImpact(v):                                   // v = the fling's velocity, lp/s               :957-968
+  if v == 0: return
+  animate(spring from overscroll to 0 with velocity clamp(v / 3000, -1.25, 1.25) · 0.8)
+
+scrollEnd(v):                                      // v = finger velocity, lp/s                    :971-984
+  if v == 0 && overscroll == 0: return
+  if no animation runs:
+     animate(spring from overscroll to 0 with velocity clamp(-v / 6000, -0.5, 0.5) · 0.8)
+
+animate(sim):                                      // AnimationController.unbounded, own Ticker    :991-1006
+  per frame: overscroll = clamp(sim.x(t), -1, 1);  t = frame time - time of first frame
+  when sim.isDone(t): overscroll = 0; _interruptedOverscroll = 0
+sim = SpringSimulation(mass 1, stiffness 389.0993, damping 38.6622; start, end 0, velocity)   // :928-952
+      x(t) as in section 5.2 (underdamped), isDone: |x| < 1e-3 && |dx| < 1e-3
+```
+Source lines:
+```dart
+// overscroll_indicator.dart:1019-1028
+final pullDistance = normalizedOverscroll;
+final double absDistance = pullDistance.abs();
+final double linearIntensity = _stretchIntensity * absDistance;
+final double exponentialIntensity =
+    _stretchIntensity * (1 - math.exp(-absDistance * _exponentialScalar));
+final double directionSign = pullDistance.sign;
+final double newOverscroll = directionSign * (linearIntensity + exponentialIntensity);
+overscroll = newOverscroll + _interruptedOverscroll;
+```
+**Details**
+- The pull is a function of the total overscroll of the drag, not incremental: 200 lp of 932 give 0.016702, a whole viewport 0.031996, which is the most a drag can reach (3.2 %). It is computed from the finger's travel past the edge, so it does not depend on the event rate.
+- After a pull the stretch stays as it is until something starts an animation: the lift (`scrollEnd` with the finger's velocity) or a move back into the content (`scrollEnd(0)` through the update notification). The content itself moves back 1:1 at once; the stretch follows by its spring. A release from 0.016702 at rest is back at 0 after 384 ms.
+- The velocity of a lift in motion stretches further first: lifted at 3000 lp/s with the finger still moving in the direction of the pull, 0.016702 grows to 0.021418 after 28 ms.
+- A fling into an edge: 3000 lp/s give a peak of 0.015121 51 ms after the impact, at rest after 430 ms. From 3750 lp/s on the velocity is capped (1.25), peak 0.018902.
+- The animation's time base is that of a Ticker: `t = 0` at its first frame. One started inside a frame (the impact happens in the fling's tick) takes that frame's time stamp and ticks for the first time in the next frame (scheduler/ticker.dart:202-205). One started by a pointer event has `t = 0` at the next frame.
+- `scrollEnd` does nothing while an animation runs. `absorbImpact` replaces a running one, starting from the current value.
+- **Quirk:** `_interruptedOverscroll` is only reset when an animation runs to its end (:998-999), not when a new pull starts. A pull that interrupts a recede therefore adds the interrupted value to every later pull of that gesture, and to those of later gestures until an animation completes. The reference and the port keep that.
+- **Quirk:** the confirmation notification (`OverscrollIndicatorNotification`) is dispatched for every overscroll notification, because the check `_lastNotification.runtimeType is! OverscrollNotification` (:729) is always true. Nothing in a default app disallows the indicator, so this has no effect here.
+- The spring is underdamped but almost critical (ratio 0.98): released at rest, it swings past zero by about 2e-7 of the start value, far below the simulation's tolerance. The stretch does not visibly oscillate.
+
+### 15.3 How the stretch is drawn (widgets/stretch_effect.dart, material/shaders/stretch_effect.frag)
+```
+// overscroll_indicator.dart:795-830
+stretchStrength = -overscroll                      // axis direction down; > 0: pulled at the top
+child = StretchEffect(stretchStrength, axis, child: the scrollable)
+ClipRect only if stretch != 0 and viewportDimension != the screen's main axis size (then Clip.hardEdge)
+```
+`StretchEffect.build` has two paths (stretch_effect.dart:89-111):
+
+**With shader filters** (`ui.ImageFilter.isShaderFilterSupported`, which is true exactly when Impeller is on: engine `lib/ui/painting.dart:4412`; Impeller is the default on Android, engine `common/settings.h:222-228`): the scrollable is drawn into a layer and filtered with the fragment shader `shaders/stretch_effect.frag`, itself a port of Android's `StretchEffect.cpp`. With `o = stretchStrength`, `u_max_stretch_intensity = 1` and `u_interpolation_strength = 0.7`, the output pixel at the normalized position `p` (0 = top of the viewport, 1 = bottom) shows the source at
+```
+o > 0:  src(p) = 1/(1+o) - (1-p) / (1 + o·(0.3 + 0.7·(1-p)))           // stretch_effect.frag:30-46, 122
+o < 0:  src(p) = 1 - (1/(1+|o|) - p / (1 + |o|·(0.3 + 0.7·p)))          // :48-66
+```
+The edge the content is pulled from stays (`src(0) = 0` for `o > 0`), the other edge shows the source at `1/(1+|o|)` from it, and in between the stretch is uneven: strongest at the pulled edge (magnified by `(1+|o|)²/(1+0.3·|o|)`, about `1+1.7·|o|`), weakest at the far edge (`1+0.3·|o|`). Hit tests are not transformed.
+
+**Without shader filters** (Skia; also `flutter test`): a `Transform` with `Matrix4.diagonal3Values(1, 1 + |stretchStrength|, 1)`, aligned to the top center for `stretchStrength > 0` and to the bottom center otherwise, `FilterQuality.medium` while stretched (stretch_effect.dart:94-110). A uniform scale of the whole scrollable around the pulled edge. Flutter's documentation calls it an approximation of the shader (:16-17).
+
+Both paths agree at the two edges of the viewport. In between, the uniform scale shows content up to 1.6 lp (stretch 0.01), 3.2 lp (0.02) or 5.0 lp (0.032) further along than the shader does, at the middle of a 932 lp viewport.
+
+**Pitfall of the Transform path:** a `Transform` also transforms hit tests, and a pointer keeps the transform of its down event. A finger that goes down while the content is stretched by `s` therefore has all its deltas and tracker positions divided by `1 + |s|` for that gesture (gestures/monodrag.dart:664, 677-679). The widget test showed exactly this (6 lp moves arrive as 5.9456 lp at a stretch of 0.00914). The shader path does not transform hit tests. The reference and the port follow the shader path here: deltas are not scaled.
+
+## 16. Android scrolling: porting, reference script, cross-check
+
+### 16.1 Porting to Qt
+Pitfalls 1, 3, 5, 10 and 11 of section 7 apply unchanged (of 11 only the hold: its velocity is not used). Pitfall 2 matters for the tracker only, since a drag moves 1:1. Pitfalls 4, 6, 7, 8 and 9 are iOS only. In addition:
+
+1. The edge is exact. Clamp with the four rules of 12.2, not with `qBound`: they also say how much of a move was overscroll, which is what drives the stretch, and they treat short content and a position out of range as Flutter does.
+2. Send the stretch its events in Flutter's order: for a move, first "the position changed" (if it did), then "overscroll"; a "scroll end" when a drag or a fling is followed by idle or hold, with the finger's velocity only after a drag.
+3. A fling ends in the frame it reaches the edge. Hand `sim.dx(t)` of that frame to the stretch, 0 if the simulation is done in it.
+4. The stretch animates on its own clock subscription, independent of the scroll activity: it goes on while the position is idle, held or dragged again. When both run in a frame, the stretch ticks first (its Ticker is the older one in every case that can occur).
+5. Tracker: the fit's times are whole microseconds from each sample's own time stamp (round every time stamp, then subtract). `lsq_velocity_estimate` in `tools/flutter_ref.py` rounds the differences instead; feed it time stamps that are already whole microseconds. At 120 Hz (8333.33 µs) the two differ by 1e-5 of the velocity.
+6. Draw the stretch on the viewport's own coordinates: the fixed edge is the top or bottom of the viewport, not of the content. In Qt Quick the transform sits on the Flickable's content item, so its origin has to follow `contentY`.
+
+### 16.2 What the port does differently, on purpose
+- **Drawing:** the port draws the stretch as the Transform path does (a scale of the content item along the scroll axis). The shader path, which is what an Android device shows, is not ported: it needs the list rendered into a texture and a shader of this module's own. The amount and its timing are the same for both.
+- **Pointer deltas while stretched** are not scaled (the shader path's behavior, see 15.3).
+- **Clip:** Flutter clips the stretched scrollable to its box when it does not fill the screen. The port leaves that to the target's own `clip`.
+- **Touch slop:** on an Android device the slop that decides the arena is the system's, `ViewConfiguration.getScaledTouchSlop()` divided by the dpr (engine `FlutterView.java:1579`; gestures/gesture_settings.dart:30-32, gestures/events.dart:2552-2561), commonly 8 lp instead of 18. The port keeps 18 for both behaviors; the arena is shared and unchanged. `minFlingDistance` is 18 in Flutter too.
+- **RangeMaintainingScrollPhysics** (scroll_physics.dart:567-651) is not ported, as for iOS: when the content shrinks under an idle position, Flutter corrects the position at once, the port lets the spring of 13.3 bring it back.
+
+### 16.3 Reference script
+| Command | Purpose |
+|---|---|
+| `clamping-fling --pixels 4900 --min 0 --max 5000 --viewport 932 --velocity 3000 [--dt-ms 1 --dpr 3 --raw]` | fling per frame until the position and the stretch rest: `pixels`, `velocity`, `phase` (ballistic/stretch/idle), `stretch` |
+| `clamping-drag --pixels 0 --drag 0:300 [--finger-speed 600 --event-hz 120 --slop --lift-delay-ms 0 --dt-ms]` | drag (waypoints `a:b:c`), lift, then frames until rest: `pixels` and `stretch`; one frame follows each event |
+| `stretch --pull -200 --viewport 932 [--release-velocity 0]` or `stretch --impact 3000` | the stretch over time after a pull is released or a fling hit the edge, with the scale of the Transform path |
+
+In Python, `ClampingScrollable` is the model of the whole (position, physics, indicator) with `hold`, `drag_start`, `drag_update`, `drag_end`, `go_ballistic` and `frame`; `tools/compare_physics.py` replays the test host's runs with it.
+
+**Cross-check against real Flutter.** `flutter test` on 2026-12-01 in a scratch project outside the repo with SDK 3.41.7, 430×932 lp at dpr 3:
+- Unit level: `ClampingScrollSimulation` (six velocities, every ms until done), `ClampingScrollPhysics.applyBoundaryConditions` (162 cases incl. short content and positions out of range), `createBallisticSimulation` (40 cases, type and values), the physics' constants, `VelocityTracker` (seven sample sets). Deviation 0.0 for the simulations and the boundary rules, 2.7e-11 lp/s for the tracker.
+- Widget level: a default `MaterialApp` with a `ListView` (which confirmed the classes of section 10: `MaterialScrollBehavior`, the physics chain, `VelocityTracker`, one `StretchingOverscrollIndicator`, no glow). 22 runs: flings from goBallistic at 300 to 20000 lp/s in range, into both edges, at an edge; drags into both edges with and without a tap competitor; out, back in, out again, rest, lift; a drag across an edge; swipes with uneven sample spacing with and without the 40 ms rule; a swipe whose fling hits the edge; a touch during a fling and a pull during the recede; short content. Per frame `position.pixels` and `StretchEffect.stretchStrength` were compared with `ClampingScrollable`: all runs have the same frame count until rest, positions deviate by at most 1.4e-10 lp, the stretch by at most 6.4e-17.
+- `flutter test` has no Impeller, so it ran the Transform path. For the one run with a touch during a stretch, the replay had to divide the finger's deltas by the scale at touch down (15.3); without that the stretch deviates by 6.3e-5 (0.06 lp of a 932 lp viewport). The shader path was read, not run.
+
+### 16.4 Not sourced or not covered
+- **What an Android device shows** was not measured: neither the shader's picture nor native Android's own stretch and fling. The goal was to replicate Flutter; `ClampingScrollSimulation` deliberately differs from Android's curve (section 14), and Flutter's stretch timing is its own estimate (`kTimeCorrectionFactor`).
+- **Event rate and time stamps of real Android touches** (and Flutter's optional resampling) are engine runtime behavior.
+- **Not covered:** `GlowingOverscrollIndicator` (Material 2), the shader drawing, horizontal scrolling and reversed axes, `OverscrollIndicatorNotification.disallowIndicator`, nested scrollables, multitouch (`latestPointer`), `ScrollBehavior.dragDevices`, trackpad and mouse wheel (`pointerScroll`), `animateTo`/`jumpTo`, scrollbars, and Android's haptics.

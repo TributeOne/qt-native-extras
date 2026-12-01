@@ -18,6 +18,13 @@ derived from Flutter and carry a header saying so:
 - `tools/flutter_ref.py`
 - `docs/flutter-reference.md` (a description of Flutter's behavior with source references)
 
+The physics files, the Python reference and the reference document also cover Flutter's
+Android scroll behavior (`ClampingScrollPhysics`, `ClampingScrollSimulation`, the plain
+`VelocityTracker` and the stretch of `StretchingOverscrollIndicator`). Flutter's source
+states that the constants of that fling and of that stretch come from Android's
+`OverScroller.java` and `EdgeEffect.java` (Android Open Source Project); they were taken
+here from Flutter, not from Android.
+
 Flutter is distributed under the following license:
 
 ```

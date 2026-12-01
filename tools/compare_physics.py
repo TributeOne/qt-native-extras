@@ -8,6 +8,11 @@ and prints the maximum position deviation (lp) per scenario. The drag part of `v
 (irregular event intervals that the CLI cannot generate) is recomputed with the classes
 from flutter_ref.py.
 
+The scenarios named clamping-* are Flutter's Android behavior (physics: Clamping). Each is
+one run of events and frames that the CSV describes; it is replayed with flutter_ref's
+ClampingScrollable, and position and stretch are compared frame by frame (the stretch as a
+distance: times the viewport).
+
 Usage:
   python3 tools/compare_physics.py [--app build-macos/tests/auto/NativeExtrasTestHost.app/Contents/MacOS/NativeExtrasTestHost]
                                    [--dpr 3] [--csv-dir DIR] [--keep DIR] [--limit 0.01]
@@ -47,7 +52,7 @@ def read_csv(path):
                     name, _, rest = line[8:].partition(": FAIL")
                     rest = "FAIL" + rest
                 checks.append((name, rest.startswith("OK"), rest))
-            elif line == "# ballistic":
+            elif line in ("# ballistic", "# stretch"):
                 blocks.append([])
             elif line.startswith("#"):
                 for tok in line[1:].split():
@@ -55,8 +60,8 @@ def read_csv(path):
                         k, v = tok.split("=", 1)
                         meta[k] = v
             else:
-                t, p = line.split(",")[:2]
-                blocks[-1].append((float(t), float(p)))
+                # t and pixels; the clamping scenarios have the stretch as a third column
+                blocks[-1].append(tuple(float(x) for x in line.split(",")))
     return meta, blocks, checks
 
 
@@ -110,6 +115,56 @@ def drag_reference(m, samples, start):
     return rows
 
 
+def clamping_reference(m, start):
+    """Replays a clamping-* run of the test host (physicstest.cpp, runClamping) with the
+    reference's ClampingScrollable -> rows (t, pixels, stretch) and the tracker's estimate."""
+    sc = fr.ClampingScrollable(start, 0.0, float(m["max"]), float(m["viewport"]), float(m["dpr"]))
+    frame_ms = float(m["frame_ms"])
+    rows = []
+
+    def frame(t):
+        sc.frame(t)
+        rows.append((t, sc.pixels, sc.stretch.overscroll))
+
+    if "velocity" in m:
+        sc.go_ballistic(float(m["velocity"]))
+    estimate, fling, start_ms = None, 0.0, 0.0
+    if "samples" in m:
+        samples = [tuple(float(x) for x in s.split(":")) for s in m["samples"].split(",")]
+        for n in range(int(m["pre_frames"])):
+            frame(n * frame_ms)
+        sc.hold()
+        if m["tap_member"] != "1":    # alone in the arena: the drag starts at touch down
+            sc.drag_start()
+        frame(samples[0][0])
+        acc = 0.0
+        for (_, y0), (t1, y1) in zip(samples, samples[1:]):
+            if sc.activity != "drag":
+                acc += y1 - y0
+                if abs(acc) > fr.K_TOUCH_SLOP:
+                    sc.drag_start()
+            else:
+                sc.drag_update(y1 - y0)
+            frame(t1)
+        start_ms = float(m["lift_ms"])
+        stopped = math.floor(start_ms - samples[-1][0]) > 40   # _assumePointerMoveStoppedMilliseconds
+        # as the tracker gets them: the position in the scroller, the time a whole number of
+        # microseconds (a Duration)
+        y_down = float(m["finger_y"])
+        tracked = [(math.floor(t * 1000.0 + 0.5) / 1e6, y_down + y) for t, y in samples]
+        estimate = (0.0, 0.0) if stopped else fr.lsq_velocity_estimate(tracked)
+        if sc.activity == "drag":
+            fling = -fr.clamping_fling_velocity(*estimate) or 0.0
+            sc.drag_end(-fling)
+        else:
+            sc.go_ballistic(0.0)    # the touch never became a drag: the hold is canceled
+    for n in range(30001):
+        frame(start_ms + n * frame_ms)
+        if sc.settled:
+            break
+    return rows, estimate, fling
+
+
 def compare(name, m, blocks, checks):
     """-> list of (part, max. deviation lp, note)"""
     dpr = m["dpr"]
@@ -151,6 +206,47 @@ def compare(name, m, blocks, checks):
         note = (f"{len(app)} frames, interval {min(steps):.3f}..{max(steps):.3f} ms, "
                 f"end app {app[-1][0]:.3f} ms, isDone only in the last frame: {'yes' if end_ok else 'NO'}")
         add("ballistic (frames)", dp if end_ok else math.inf, extra=note)
+    elif name == "clamping-live-fling":
+        # like live-fling, into the bottom edge: the frames up to the impact against the
+        # simulation, the edge in the frame the simulation passes it, then the stretch's own
+        # frames against its spring, started with the velocity of the impact
+        app, stretch = blocks[0], blocks[1] if len(blocks) > 1 else []
+        hi = float(m["max"])
+        sim = fr.create_clamping_ballistic(app[0][1], 0.0, hi, float(m["velocity"]), float(dpr))
+        dp = max(abs(p - min(sim.x(t / 1000.0), hi)) for t, p in app)
+        past = [sim.x(t / 1000.0) > hi for t, _ in app]
+        hit_ok = past[-1] and not any(past[:-1]) and app[-1][1] == hi
+        add("ballistic (frames)", dp if hit_ok else math.inf, extra=
+            f"{len(app)} frames, edge hit only in the last one at {app[-1][0]:.3f} ms: {'yes' if hit_ok else 'NO'}")
+        st = fr.StretchController()
+        st.on_overscroll(1.0, sim.dx(app[-1][0] / 1000.0), False, float(m["viewport"]), 0.0)
+        ds, running = 0.0, []
+        for t, value in stretch:
+            st.tick(t)
+            ds = max(ds, abs(value - st.overscroll))
+            running.append(st.animating)
+        end_ok = bool(running) and not running[-1] and all(running[:-1])
+        steps = [b[0] - a[0] for a, b in zip(stretch, stretch[1:])]
+        add("stretch x viewport", ds * float(m["viewport"]) if end_ok else math.inf, extra=
+            f"{len(stretch)} frames" + (f", interval {min(steps):.3f}..{max(steps):.3f} ms" if steps else "")
+            + f", peak {max((v for _, v in stretch), default=0.0):.5f}, at rest only in the last frame: "
+            + ("yes" if end_ok else "NO"))
+    elif name.startswith("clamping") and blocks[0]:
+        app = blocks[0]
+        rows, estimate, fling = clamping_reference(m, app[0][1])
+        dp, dt, na, nr = diff(app, rows)
+        add("pixels", dp, dt, na, nr, f"end t={app[-1][0]:.0f} ms at {app[-1][1]:.4f}")
+        n = min(len(app), len(rows))
+        ds = max((abs(a[2] - b[2]) for a, b in zip(app[:n], rows[:n])), default=0.0)
+        peak = max(app, key=lambda r: abs(r[2]))
+        add("stretch x viewport", ds * float(m["viewport"]),
+            extra=f"peak {peak[2]:.5f} at {peak[0]:.0f} ms" if peak[2] else "none")
+        if estimate is not None:
+            add("tracker v (lp/s)", abs(float(m["lsq_v"]) - estimate[0]),
+                extra=f"app {float(m['lsq_v']):.4f}, ref {estimate[0]:.4f}, offset app "
+                      f"{float(m['lsq_offset']):.1f} / ref {estimate[1]:.1f}")
+            add("fling-v (lp/s)", abs(float(m["fling_v"]) - fling),
+                extra=f"app {float(m['fling_v']):.4f}, ref {fling:.4f}")
     elif name.startswith("fling") or name.startswith("release"):
         app = blocks[0]
         rows, err = ref_positions("fling", *scroll_args(m), "--pixels", app[0][1], "--velocity",
@@ -210,6 +306,8 @@ def main():
         device.run(["--physics-test=all", f"--physics-out={out}", f"--physics-dpr={a.dpr}"])
         # the same fling on the app's real frame clock (screen dpr)
         device.run(["--physics-test=live-fling", f"--physics-out={out}/live-fling.csv"])
+        # and a fling into an edge under Clamping, with the stretch it leaves
+        device.run(["--physics-test=clamping-live-fling", f"--physics-out={out}/clamping-live-fling.csv"])
         device.fetch(out, d)
     elif not d:
         d = a.keep or tempfile.mkdtemp(prefix="physics-")
@@ -222,6 +320,12 @@ def main():
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if r.returncode != 0:
             sys.exit(f"App run live-fling failed ({r.returncode}):\n{r.stderr}")
+        # and a fling into an edge under Clamping, with the stretch it leaves
+        cmd = [a.app, "--physics-test=clamping-live-fling",
+               f"--physics-out={os.path.join(d, 'clamping-live-fling.csv')}"]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            sys.exit(f"App run clamping-live-fling failed ({r.returncode}):\n{r.stderr}")
 
     ok = True
     print(f"{'Scenario':<22} {'Part':<24} {'max. dev.':>12}  Note")

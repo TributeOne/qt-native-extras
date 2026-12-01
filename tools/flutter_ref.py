@@ -35,6 +35,18 @@ Cross-checked (2026-10-26) with `flutter test` against the real SDK classes
 CupertinoPageRoute push/pop and back swipe in a widget test): max. deviation <= 5e-7 lp
 (rounding of the CSV output), same row count / same isDone time.
 
+Android scrolling (the commands clamping-fling, clamping-drag and stretch; the block
+"Android scrolling" below) is ported from:
+  widgets/scroll_physics.dart        ClampingScrollPhysics
+  widgets/scroll_simulation.dart     ClampingScrollSimulation
+  widgets/scroll_position.dart       setPixels, beginActivity
+  widgets/scroll_activity.dart       BallisticScrollActivity at an edge, the notifications
+  widgets/overscroll_indicator.dart  StretchingOverscrollIndicator, _StretchController
+  widgets/stretch_effect.dart        StretchEffect (the path without shader filters)
+Cross-checked (2026-12-01) with `flutter test` against the real SDK classes and a default
+MaterialApp with a ListView in a widget test: positions deviate by at most 1.4e-10 lp, the
+stretch by at most 6.4e-17 (docs/flutter-reference.md, section 16.3).
+
 Usage: python3 tools/flutter_ref.py <cmd> [options]   (--help per command)
 Output: CSV on stdout (first column t_ms), summary on stderr.
 """
@@ -599,6 +611,312 @@ def _lsq_solve(x, y, w, degree):
     return c
 
 
+# ---------------------------------------------------------------- Android scrolling
+# ClampingScrollPhysics, ClampingScrollSimulation and StretchingOverscrollIndicator: what a
+# Scrollable does on TargetPlatform.android in a MaterialApp with Material 3 (see
+# docs/flutter-reference.md, sections 10-16). Times of the model below are in ms.
+CLAMPING_FRICTION = 0.015                                      # widgets/scroll_simulation.dart:169
+CLAMPING_DECELERATION_RATE = math.log(0.78) / math.log(0.9)    # :201
+CLAMPING_INFLEXION = 0.35                                      # :204
+CLAMPING_PHYSICAL_COEFF = 9.80665 * 39.37 * 160.0 * 0.84       # :208-215  (lp/s^2)
+
+# _StretchController (widgets/overscroll_indicator.dart)
+STRETCH_EXPONENTIAL_SCALAR = math.e / 0.33                     # :869
+STRETCH_INTENSITY = 0.016                                      # :870
+STRETCH_FLING_VELOCITY_FRICTION = 1 / 6000                     # :877
+STRETCH_ABSORB_IMPACT_VELOCITY_FRICTION = 1 / 3000             # :881
+STRETCH_MAX_FLING_VELOCITY = 0.5                               # :885
+STRETCH_MAX_ABSORB_IMPACT_VELOCITY = 1.25                      # :889
+STRETCH_NATURAL_FREQUENCY = 24.657                             # :895
+STRETCH_DAMPING_RATIO = 0.98                                   # :896
+STRETCH_TIME_CORRECTION = 0.8                                  # :914
+STRETCH_SPRING = SpringDescription.with_damping_ratio(         # :920, 928-932
+    1, STRETCH_NATURAL_FREQUENCY * STRETCH_NATURAL_FREQUENCY * STRETCH_TIME_CORRECTION * STRETCH_TIME_CORRECTION,
+    STRETCH_DAMPING_RATIO)
+
+
+def _clamp(v, lo, hi):
+    return lo if v < lo else hi if v > hi else v
+
+
+def _elapsed_s(frame_ms, start_ms):
+    """Elapsed time of a Ticker: a Duration, whole microseconds."""
+    return math.floor((frame_ms - start_ms) * 1000.0 + 0.5) / 1e6
+
+
+class ClampingScrollSimulation:
+    """widgets/scroll_simulation.dart:164-266."""
+
+    def __init__(self, position, velocity, friction=CLAMPING_FRICTION, tolerance=None):
+        self.tolerance = tolerance or Tolerance()
+        self.position, self.velocity = position, velocity
+        reference_velocity = friction * CLAMPING_PHYSICAL_COEFF / CLAMPING_INFLEXION           # :221
+        android_duration = math.pow(abs(velocity) / reference_velocity,
+                                    1 / (CLAMPING_DECELERATION_RATE - 1.0))                    # :224-225
+        self.duration = CLAMPING_DECELERATION_RATE * CLAMPING_INFLEXION * android_duration     # :229
+        self.distance = velocity * self.duration / CLAMPING_DECELERATION_RATE                  # :235
+
+    def x(self, time):   # :251-254
+        t = _clamp(time / self.duration, 0.0, 1.0)
+        return self.position + self.distance * (1.0 - math.pow(1.0 - t, CLAMPING_DECELERATION_RATE))
+
+    def dx(self, time):  # :257-260
+        t = _clamp(time / self.duration, 0.0, 1.0)
+        return self.velocity * math.pow(1.0 - t, CLAMPING_DECELERATION_RATE - 1.0)
+
+    def is_done(self, time):  # :263-265
+        return time >= self.duration
+
+
+def clamping_apply_boundary_conditions(pixels, lo, hi, value):
+    """ClampingScrollPhysics.applyBoundaryConditions, scroll_physics.dart:847-889.
+
+    value: the proposed new pixels. Returns the part of the change that is not applied."""
+    if value < pixels and pixels <= lo:     # underscroll
+        return value - pixels
+    if hi <= pixels and pixels < value:     # overscroll
+        return value - pixels
+    if value < lo and lo < pixels:          # hit top edge
+        return value - lo
+    if pixels < hi and hi < value:          # hit bottom edge
+        return value - hi
+    return 0.0
+
+
+def create_clamping_ballistic(pixels, lo, hi, velocity, dpr=3.0):
+    """ClampingScrollPhysics.createBallisticSimulation, scroll_physics.dart:892-925."""
+    tol = tolerance_for(dpr)
+    if out_of_range(pixels, lo, hi):
+        end = hi if pixels > hi else lo
+        return ScrollSpringSimulation(DEFAULT_SPRING, pixels, end, min(0.0, velocity), tolerance=tol)
+    if abs(velocity) < tol.velocity:
+        return None
+    if velocity > 0.0 and pixels >= hi:
+        return None
+    if velocity < 0.0 and pixels <= lo:
+        return None
+    return ClampingScrollSimulation(pixels, velocity, tolerance=tol)
+
+
+def clamping_fling_velocity(finger_velocity_px_s, finger_offset_px):
+    """Recognizer level (monodrag.dart:942-962) with the limits of ClampingScrollPhysics:
+    minFlingVelocity 50, minFlingDistance 18, maxFlingVelocity 8000 (scroll_physics.dart:457-472).
+
+    Takes the estimate of the plain VelocityTracker (lsq_velocity_estimate; after 40 ms without
+    a sample both are 0, velocity_tracker.dart:181-188). Returns the finger velocity dy of the
+    DragEndDetails (0 if not a fling); the scroll velocity for goBallistic is its negative."""
+    if not (abs(finger_velocity_px_s) > K_MIN_FLING_VELOCITY and abs(finger_offset_px) > K_TOUCH_SLOP):
+        return 0.0
+    return _clamp(finger_velocity_px_s, -K_MAX_FLING_VELOCITY, K_MAX_FLING_VELOCITY)
+
+
+class SpringSimulation(ScrollSpringSimulation):
+    """The plain SpringSimulation (spring_simulation.dart:204-262, snapToEnd false): x does not snap."""
+
+    def x(self, t):
+        return self._end + self._sol.x(t)
+
+
+class StretchController:
+    """_StretchController (widgets/overscroll_indicator.dart:837-1029) together with the
+    notification handling of _StretchingOverscrollIndicatorState (:718-780).
+
+    overscroll: the stretch, -1..1; negative = pulled at the leading (top) edge. It is drawn
+    with stretchStrength = -overscroll (:808), see stretch_scale()."""
+
+    def __init__(self):
+        self.overscroll = 0.0       # _overscrollNotifier.value
+        self.total = 0.0            # _totalOverscroll, lp
+        self._interrupted = 0.0     # _interruptedOverscroll
+        self._sim = None            # the simulation of _controller
+        self._value = 0.0           # _controller.value
+        self._start = None          # frame time of t = 0 (ms); None = the next frame
+
+    @property
+    def animating(self):
+        return self._sim is not None
+
+    def _set(self, value):          # :846-848
+        self.overscroll = _clamp(value, -1.0, 1.0)
+
+    def _animate(self, velocity, frame_ms):   # :945-952, 991-1006
+        self._sim = SpringSimulation(STRETCH_SPRING, self.overscroll, 0.0, velocity * STRETCH_TIME_CORRECTION)
+        self._value = self._sim.x(0.0)
+        # a Ticker started inside a frame takes that frame's time stamp (scheduler/ticker.dart:202-205)
+        self._start = frame_ms
+
+    def absorb_impact(self, velocity, frame_ms=None):   # :957-968
+        if velocity == 0.0:
+            return
+        self._animate(_clamp(velocity * STRETCH_ABSORB_IMPACT_VELOCITY_FRICTION,
+                             -STRETCH_MAX_ABSORB_IMPACT_VELOCITY, STRETCH_MAX_ABSORB_IMPACT_VELOCITY), frame_ms)
+
+    def scroll_end(self, velocity, frame_ms=None):      # :971-984
+        if velocity == 0.0 and self.overscroll == 0.0:
+            return
+        scaled = _clamp(-(velocity * STRETCH_FLING_VELOCITY_FRICTION),
+                        -STRETCH_MAX_FLING_VELOCITY, STRETCH_MAX_FLING_VELOCITY)
+        if self._sim is None:
+            self._animate(scaled, frame_ms)
+
+    def pull(self, normalized_overscroll):              # :1012-1029
+        if self._sim is not None:
+            self._interrupted = self._value
+            self._sim = None
+        distance = abs(normalized_overscroll)
+        linear = STRETCH_INTENSITY * distance
+        exponential = STRETCH_INTENSITY * (1 - math.exp(-distance * STRETCH_EXPONENTIAL_SCALAR))
+        sign = (normalized_overscroll > 0) - (normalized_overscroll < 0)
+        # _interruptedOverscroll is only cleared when an animation runs to its end (:999)
+        self._set(sign * (linear + exponential) + self._interrupted)
+
+    def tick(self, frame_ms):
+        """One frame of the running animation (AnimationController._tick, then the listener
+        :993-996; when the simulation is done, whenComplete :997-1002 runs before the build)."""
+        if self._sim is None:
+            return
+        if self._start is None:
+            self._start = frame_ms
+        t = _elapsed_s(frame_ms, self._start)
+        self._value = self._sim.x(t)
+        self._set(self._value)
+        if self._sim.is_done(t):
+            self._set(0.0)
+            self._interrupted = 0.0
+            self._sim = None
+
+    # _StretchingOverscrollIndicatorState._handleScrollNotification
+    def on_overscroll(self, overscroll, velocity, drag, viewport, frame_ms=None):   # :727-757
+        self.total += overscroll
+        if velocity != 0.0:
+            self.absorb_impact(velocity, frame_ms)
+        elif drag:
+            self.pull(_clamp(self.total / viewport, -1.0, 1.0))
+
+    def on_scroll_end(self, finger_velocity, frame_ms=None):                        # :758-773
+        self.total = 0.0
+        self.scroll_end(finger_velocity, frame_ms)
+
+    def on_scroll_update(self, frame_ms=None):                                      # :774-777
+        self.total = 0.0
+        self.scroll_end(0.0, frame_ms)
+
+
+def stretch_scale(overscroll):
+    """StretchEffect without shader filters (widgets/stretch_effect.dart:73-110): the scale along
+    the scroll axis and the viewport edge that stays in place."""
+    strength = -overscroll   # overscroll_indicator.dart:808
+    return 1.0 + abs(strength), "top" if strength > 0 else "bottom"
+
+
+class ClampingScrollable:
+    """A vertical Scrollable with Flutter's Android defaults: ScrollPositionWithSingleContext
+    with ClampingScrollPhysics under a StretchingOverscrollIndicator.
+
+    Events (hold, drag_*) happen between frames; frame(t_ms) is one frame. An animation that an
+    event starts has t = 0 at the next frame, one started inside a frame at that frame."""
+
+    def __init__(self, pixels, lo, hi, viewport, dpr=3.0):
+        self.pixels, self.lo, self.hi, self.viewport, self.dpr = pixels, lo, hi, viewport, dpr
+        self.stretch = StretchController()
+        self.activity = "idle"     # idle, hold, drag, ballistic
+        self.sim = None
+        self._sim_start = None
+        self.sim_t = 0.0
+
+    @property
+    def settled(self):
+        return self.activity != "ballistic" and not self.stretch.animating
+
+    @property
+    def phase(self):
+        return "stretch" if self.activity == "idle" and self.stretch.animating else self.activity
+
+    @property
+    def velocity(self):
+        return self.sim.dx(self.sim_t) if self.activity == "ballistic" else 0.0
+
+    def _begin(self, activity, end_velocity=0.0, frame_ms=None):
+        """ScrollPosition.beginActivity (scroll_position.dart:1011-1036): leaving a scrolling
+        activity for one that is not sends a ScrollEndNotification; only a drag's carries the
+        finger velocity (scroll_activity.dart:526-535)."""
+        was_scrolling = self.activity in ("drag", "ballistic")
+        self.activity = activity
+        if activity != "ballistic":
+            self.sim = None
+        if was_scrolling and activity not in ("drag", "ballistic"):
+            self.stretch.on_scroll_end(end_velocity, frame_ms)
+
+    def set_pixels(self, value, velocity=0.0, drag=False, frame_ms=None):
+        """ScrollPosition.setPixels (scroll_position.dart:366-400). Returns the overscroll."""
+        if value == self.pixels:
+            return 0.0
+        overscroll = clamping_apply_boundary_conditions(self.pixels, self.lo, self.hi, value)
+        old = self.pixels
+        self.pixels = value - overscroll
+        if self.pixels != old:
+            self.stretch.on_scroll_update(frame_ms)
+        if abs(overscroll) > PRECISION_ERROR_TOLERANCE:
+            self.stretch.on_overscroll(overscroll, velocity, drag, self.viewport, frame_ms)
+            return overscroll
+        return 0.0
+
+    def hold(self):
+        """Touch down (ScrollPositionWithSingleContext.hold): stops a running fling."""
+        self._begin("hold")
+
+    def drag_start(self):
+        self._begin("drag")
+
+    def drag_update(self, delta):
+        """Finger delta (positive = down). No start threshold, no friction:
+        dragStartDistanceMotionThreshold is null and applyPhysicsToUserOffset the identity."""
+        if delta != 0.0:
+            self.set_pixels(self.pixels - delta, drag=True)
+
+    def drag_end(self, finger_velocity):
+        """finger_velocity: clamping_fling_velocity(...). ScrollDragController.end, no carried momentum."""
+        self.go_ballistic(-finger_velocity, end_velocity=finger_velocity)
+
+    def go_ballistic(self, velocity, frame_ms=None, end_velocity=0.0):
+        sim = create_clamping_ballistic(self.pixels, self.lo, self.hi, velocity, self.dpr)
+        if sim is None:
+            self._begin("idle", end_velocity, frame_ms)
+            return
+        self._begin("ballistic")
+        self.sim, self._sim_start, self.sim_t = sim, frame_ms, 0.0
+
+    def frame(self, frame_ms):
+        # the indicator's ticker is the older one whenever both run, so it ticks first
+        self.stretch.tick(frame_ms)
+        if self.activity != "ballistic":
+            return
+        if self._sim_start is None:
+            self._sim_start = frame_ms
+        t = self.sim_t = _elapsed_s(frame_ms, self._sim_start)
+        done = self.sim.is_done(t)
+        # AnimationController.velocity is 0 once the simulation is done (animation_controller.dart:401-408)
+        overscroll = self.set_pixels(self.sim.x(t), velocity=0.0 if done else self.sim.dx(t), frame_ms=frame_ms)
+        if overscroll != 0.0:        # BallisticScrollActivity._tick: applyMoveTo failed -> goIdle
+            self._begin("idle", frame_ms=frame_ms)
+        elif done:
+            self.go_ballistic(0.0, frame_ms)
+
+
+def run_clamping(sc, start_ms, dt_ms, t_limit_ms=30000.0):
+    """Frames every dt_ms from start_ms until the scrollable and its stretch are at rest.
+    Returns rows (t_ms, pixels, velocity, phase, stretch)."""
+    rows = []
+    n = 0
+    while True:
+        t = start_ms + n * dt_ms
+        sc.frame(t)
+        rows.append((t, sc.pixels, sc.velocity, sc.phase, sc.stretch.overscroll))
+        if sc.settled or n * dt_ms > t_limit_ms:
+            return rows
+        n += 1
+
+
 # ---------------------------------------------------------------- Output
 def out(rows, header):
     w = sys.stdout.write
@@ -780,6 +1098,142 @@ def cmd_velocity(a):
         ["t_ms", "ios_v", "ios_offset", "scroll_fling_v_ios", "lsq_v", "lsq_offset"])
 
 
+CLAMPING_HEADER = ["t_ms", "pixels", "velocity", "phase", "stretch"]
+
+
+def cmd_clamping_fling(a):
+    v = a.velocity
+    if not a.raw:
+        v = -clamping_fling_velocity(-v, math.inf)
+    sc = ClampingScrollable(a.pixels, a.min, a.max, a.viewport, a.dpr)
+    sc.go_ballistic(v)
+    sim = sc.sim
+    rows = run_clamping(sc, 0.0, a.dt_ms)
+    out(rows, CLAMPING_HEADER)
+    msg = f"# v_start={v:.3f} lp/s"
+    if isinstance(sim, ClampingScrollSimulation):
+        msg += f", duration={sim.duration*1000:.3f} ms, distance={sim.distance:.3f} lp"
+    elif sim is None:
+        msg += ", no simulation (idle)"
+    else:
+        msg += ", out of range: spring to the edge"
+    peak = max(rows, key=lambda r: abs(r[4]))
+    if peak[4] != 0.0:
+        scale, edge = stretch_scale(peak[4])
+        msg += f", stretch peak {peak[4]:.6f} at {peak[0]:.0f} ms (scale {scale:.6f} from the {edge})"
+    info(msg + f", end t={rows[-1][0]:.3f} ms at pixels={rows[-1][1]:.4f}")
+
+
+def cmd_clamping_drag(a):
+    pts = [float(p) for p in a.drag.split(":")]
+    if len(pts) < 2:
+        sys.exit("--drag needs at least start:end")
+    step = a.finger_speed / a.event_hz
+    dt = 1000.0 / a.event_hz
+    fingers = [pts[0]]
+    for p0, p1 in zip(pts, pts[1:]):
+        n = max(1, int(math.ceil(abs(p1 - p0) / step)))
+        for k in range(1, n + 1):
+            fingers.append(p0 + (p1 - p0) * k / n)
+    sc = ClampingScrollable(a.pixels if a.pixels is not None else a.min, a.min, a.max, a.viewport, a.dpr)
+    samples = [(0.0, fingers[0])]
+    sc.hold()
+    acc = 0.0
+    if not a.slop:
+        sc.drag_start()
+    rows = [(0.0, fingers[0], sc.pixels, sc.phase, sc.stretch.overscroll)]
+    for i in range(1, len(fingers)):
+        ts = i * dt
+        delta = fingers[i] - fingers[i - 1]
+        samples.append((math.floor(ts * 1000.0 + 0.5) / 1e6, fingers[i]))   # a Duration: whole microseconds
+        if sc.activity != "drag":
+            acc += delta
+            if abs(acc) > K_TOUCH_SLOP:   # DragStartBehavior.start: the travel so far is dropped
+                sc.drag_start()
+        else:
+            sc.drag_update(delta)
+        sc.frame(ts)
+        rows.append((ts, fingers[i], sc.pixels, sc.phase, sc.stretch.overscroll))
+    lift = (len(fingers) - 1) * dt + a.lift_delay_ms
+    v, off = (0.0, 0.0) if math.floor(a.lift_delay_ms) > 40 else lsq_velocity_estimate(samples)
+    fv = clamping_fling_velocity(v, off)
+    if sc.activity == "drag":
+        sc.drag_end(fv)
+    else:
+        sc.go_ballistic(0.0)   # the recognizer gave up: the hold is canceled
+    for r in run_clamping(sc, lift, a.dt_ms if a.dt_ms else dt):
+        rows.append((r[0], fingers[-1], r[1], r[3], r[4]))
+    out(rows, ["t_ms", "finger_px", "pixels", "phase", "stretch"])
+    info(f"# lift at {lift:.3f} ms: tracker v={v:.1f} lp/s (finger), offset {off:.1f}, fling v (scroll)={-fv:.1f} lp/s; "
+         f"end t={rows[-1][0]:.3f} ms at pixels={rows[-1][2]:.4f}")
+
+
+def cmd_stretch(a):
+    st = StretchController()
+    if a.impact is not None:
+        st.absorb_impact(a.impact)
+        what = f"impact {a.impact:.1f} lp/s"
+    else:
+        st.on_overscroll(a.pull, 0.0, True, a.viewport)
+        what = f"pull {a.pull:.1f} lp of {a.viewport:.0f} -> stretch {st.overscroll:.6f}"
+        st.on_scroll_end(a.release_velocity)
+    rows = []
+    n = 0
+    while True:
+        t = n * a.dt_ms
+        st.tick(t)
+        rows.append((t, st.overscroll, stretch_scale(st.overscroll)[0]))
+        if not st.animating:
+            break
+        n += 1
+    out(rows, ["t_ms", "stretch", "scale"])
+    peak = max(rows, key=lambda r: abs(r[1]))
+    info(f"# {what}; peak {peak[1]:.6f} at {peak[0]:.0f} ms (scale {peak[2]:.6f} from the "
+         f"{stretch_scale(peak[1])[1]}), at rest after {rows[-1][0]:.0f} ms")
+
+
+def _selftest_clamping(check):
+    sim = ClampingScrollSimulation(0.0, 3000.0)
+    check("Clamping fling 3000: ends at position + distance", sim.x(sim.duration) == sim.distance and sim.dx(sim.duration) == 0.0,
+          f"{sim.distance:.2f} lp in {sim.duration*1000:.0f} ms")
+    ref_v = CLAMPING_FRICTION * CLAMPING_PHYSICAL_COEFF / CLAMPING_INFLEXION
+    android = CLAMPING_FRICTION * CLAMPING_PHYSICAL_COEFF * math.exp(
+        math.log(3000.0 / ref_v) * CLAMPING_DECELERATION_RATE / (CLAMPING_DECELERATION_RATE - 1.0))
+    check("Clamping fling distance = Android's getSplineFlingDistance", abs(sim.distance - android) < 1e-9)
+    check("Boundary: in range moves freely", clamping_apply_boundary_conditions(100, 0, 5000, 60) == 0.0)
+    check("Boundary: crossing the top edge keeps the rest", clamping_apply_boundary_conditions(10, 0, 5000, -25) == -25.0)
+    check("Boundary: at the edge nothing moves outward", clamping_apply_boundary_conditions(5000, 0, 5000, 5007) == 7.0)
+    check("No ballistic toward the edge it rests at", create_clamping_ballistic(0, 0, 5000, -3000) is None)
+    check("Out of range: spring without outward velocity",
+          isinstance(create_clamping_ballistic(-50, 0, 5000, 900), ScrollSpringSimulation))
+    check("Fling rule: 60 lp/s over 20 lp is a fling, 50 is not",
+          clamping_fling_velocity(60, 20) == 60 and clamping_fling_velocity(50, 20) == 0.0)
+    sc = ClampingScrollable(4900, 0, 5000, 932)
+    sc.go_ballistic(3000)
+    rows = run_clamping(sc, 0.0, 1.0)
+    hit = next(r for r in rows if r[1] == 5000.0)
+    check("Fling into the bottom edge stops there", rows[-1][1] == 5000.0 and all(r[1] <= 5000.0 for r in rows),
+          f"hit at {hit[0]:.0f} ms")
+    check("Impact stretches from the bottom and recedes to 0",
+          max(r[4] for r in rows) > 0.01 and rows[-1][4] == 0.0 and stretch_scale(0.02)[1] == "bottom",
+          f"peak {max(r[4] for r in rows):.5f}")
+    st = StretchController()
+    st.on_overscroll(-932.0, 0.0, True, 932.0)
+    check("Pull by a viewport stretches by 0.016 * (2 - e^(-e/0.33))",
+          abs(st.overscroll + 0.016 * (2 - math.exp(-math.e / 0.33))) < 1e-15 and stretch_scale(st.overscroll)[1] == "top",
+          f"{st.overscroll:.6f}")
+    sc = ClampingScrollable(0, 0, 5000, 932)
+    sc.hold()
+    sc.drag_start()
+    sc.drag_update(100.0)
+    pulled = sc.stretch.overscroll
+    sc.drag_update(-40.0)
+    check("Dragging back moves 1:1 at once and starts the recede",
+          sc.pixels == 40.0 and sc.stretch.animating and sc.stretch.overscroll == pulled and pulled < 0)
+    s = STRETCH_SPRING
+    check("Stretch spring is underdamped", s.damping ** 2 - 4 * s.mass * s.stiffness < 0, f"k={s.stiffness:.3f} c={s.damping:.4f}")
+
+
 def cmd_selftest(_a):
     ok = True
 
@@ -827,8 +1281,45 @@ def cmd_selftest(_a):
     check("iOS tracker, constant motion 1250 lp/s", abs(ios_velocity_estimate(smp)[0] - 1250) < 1e-6)
     check("LSQ tracker, constant motion 1250 lp/s", abs(lsq_velocity_estimate(smp)[0] - 1250) < 1e-6)
     check("Fling v is clamped", gesture_fling_velocity(-20000, -100) == 8000.0)
+    _selftest_clamping(check)
     info("SELFTEST " + ("PASSED" if ok else "FAILED"))
     sys.exit(0 if ok else 1)
+
+
+def _add_clamping_commands(sub):
+    def scroll(sp):
+        sp.add_argument("--min", type=float, default=0.0, help="minScrollExtent (lp)")
+        sp.add_argument("--max", type=float, default=5000.0, help="maxScrollExtent = content height - viewport (lp)")
+        sp.add_argument("--viewport", type=float, default=932.0, help="viewportDimension (lp)")
+        sp.add_argument("--dpr", type=float, default=3.0, help="devicePixelRatio (tolerances)")
+
+    sp = sub.add_parser("clamping-fling", help="Android: ClampingScrollSimulation, the edge and the stretch it leaves")
+    scroll(sp)
+    sp.add_argument("--pixels", type=float, default=0.0)
+    sp.add_argument("--velocity", type=float, default=3000.0, help="Scroll velocity lp/s (positive = pixels grows)")
+    sp.add_argument("--dt-ms", type=float, default=1.0, help="Frame interval ms")
+    sp.add_argument("--raw", action="store_true", help="Without the recognizer's min/max fling rules")
+    sp.set_defaults(fn=cmd_clamping_fling)
+
+    sp = sub.add_parser("clamping-drag", help="Android: drag (also into an edge), then lift: pixels and stretch")
+    scroll(sp)
+    sp.add_argument("--pixels", type=float, default=None, help="Start position (default = --min)")
+    sp.add_argument("--drag", default="0:300", help="Finger positions a:b[:c...] in lp, positive = down")
+    sp.add_argument("--finger-speed", type=float, default=600.0, help="lp/s")
+    sp.add_argument("--event-hz", type=float, default=120.0, help="Touch event rate; one frame follows each event")
+    sp.add_argument("--slop", action="store_true", help="Swallow kTouchSlop 18 lp first (only if the gesture arena has competitors)")
+    sp.add_argument("--lift-delay-ms", type=float, default=0.0, help="Time between the last move and the lift")
+    sp.add_argument("--dt-ms", type=float, default=0.0, help="Frame interval after the lift (default: the event interval)")
+    sp.set_defaults(fn=cmd_clamping_drag)
+
+    sp = sub.add_parser("stretch", help="Android: the stretch overscroll over time, after a pull or an impact")
+    sp.add_argument("--pull", type=float, default=-200.0, help="Total overscroll of a drag in lp (negative = at the top edge)")
+    sp.add_argument("--viewport", type=float, default=932.0, help="viewportDimension (lp)")
+    sp.add_argument("--release-velocity", type=float, default=0.0, help="Finger velocity at the lift, lp/s (positive = down)")
+    sp.add_argument("--impact", type=float, default=None,
+                    help="Instead of a pull: a fling hits the edge with this scroll velocity (lp/s, positive = bottom edge)")
+    sp.add_argument("--dt-ms", type=float, default=1.0, help="Frame interval ms")
+    sp.set_defaults(fn=cmd_stretch)
 
 
 def main():
@@ -878,6 +1369,8 @@ def main():
     sp.add_argument("--fling-offset", type=float, default=None,
                     help="VelocityEstimate.offset.dx (finger distance in the LSQ window <=100 ms); default = --release-x")
     sp.set_defaults(fn=cmd_backswipe)
+
+    _add_clamping_commands(sub)
 
     sp = sub.add_parser("velocity", help="Fling velocity from touch samples (iOS tracker and LSQ)")
     sp.add_argument("--samples", required=True, help="t_ms:pos,t_ms:pos,...")

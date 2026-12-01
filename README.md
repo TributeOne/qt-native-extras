@@ -8,7 +8,8 @@ Add-on modules for Qt Quick that make an app feel at home on a phone, starting w
   on iOS 27, one drawn by Qt Quick on iOS 26, where the system's does not work over Qt
   content. That effect on iOS 26 is the only thing that is imitated.
 - **Scroll physics and page transitions that feel native.** The iOS bounce, fling and
-  back swipe, ported from Flutter and checked against it numerically.
+  back swipe, and Android's scrolling with its hard edges and stretch, ported from Flutter
+  and checked against it numerically.
 - **A media session.** What the app's own player plays shows up on the lock screen and in
   Control Center, and their buttons come back to the app.
 
@@ -62,11 +63,12 @@ Early. The APIs are not stable and nothing is packaged.
 | Part | State |
 |---|---|
 | Scroll physics, page transitions | Compared with a reference of the Flutter classes in automated tests; used on an iPhone at 120 Hz |
+| Scroll physics, Android behavior | Flutter's Android scrolling (`physics: Clamping`, the default on Android), compared with the reference in the same tests on macOS and in an Android emulator. Not yet tried under a finger on a real device. The stretch at the edges is drawn as a plain scale, which is Flutter's fallback and not what its shader shows on a device ([docs/android.md](docs/android.md#scrolling)) |
 | App shell, native backend | iOS 26 or later; passed its hand test (`tests/manual/shell.md`) on iPhones with iOS 26.7 and iOS 27.2. The scroll edge effect is the system's on iOS 27 and drawn by Qt Quick on iOS 26 |
 | App shell, Qt Quick backend | Runs on macOS, iOS and Android |
 | Android | Edge to edge with the shell's insets, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
 | Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. macOS backend, run on macOS 15 under the control of a script; its hand test has not been done yet. Automated test of the platform-independent part. No Linux or Windows backend yet |
-| Android backends for the bars and the scroll physics; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
+| Android backend for the bars; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
 The modules grow with what real apps need ([decision 0005](docs/decisions/0005-scope-driven-by-real-apps.md)).
 Why things are the way they are is recorded in [docs/decisions](docs/decisions/README.md).
@@ -82,7 +84,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | QML module | Link target | What it has |
 |---|---|---|
 | `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames) and `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks). See [docs/core.md](docs/core.md) |
-| `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics` |
+| `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute` |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
 | `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
@@ -157,6 +159,11 @@ Things to know:
   physics need every event.
 - `BouncingScroller` takes every touch over its target: rows get `tapped(x, y)`; controls
   inside the list get no touches. One finger at a time.
+- `BouncingScroller.physics` is `BouncingScroller.Platform` unless set: Android's behavior
+  on Android, the iOS one everywhere else, desktop included. Set `Bouncing` or `Clamping`
+  to have one of them on every platform. With `Clamping`, a list that does not fill the
+  window should have `clip: true`: the stretch draws its content up to 3.2 % of the list's
+  height beyond the far edge.
 - Every page of a `PageNavigator` except the first can be swiped back from the left edge
   (`edgeWidth`), whatever it contains. A control inside the strip still gets taps; a
   horizontal drag that starts there becomes the back swipe once it passes the touch slop.
@@ -203,7 +210,9 @@ python3 tools/flutter_ref.py selftest
 
 Both compare scripts start the test host
 (`build-macos/tests/auto/NativeExtrasTestHost.app`, or `--app <binary>`) with a test
-switch and exit with 0 when every scenario is within its limit. The media session's test
+switch and exit with 0 when every scenario is within its limit. The scroll scenarios named
+`clamping-*` run with `physics: Clamping`, all others with `Bouncing`, whatever the
+platform, so both behaviors are compared on macOS and on a device. The media session's test
 is a Qt Test program of its own (`NativeExtrasMediaTest`). The test code lives in
 `tests/auto` and is not part of the libraries.
 

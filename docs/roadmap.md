@@ -13,7 +13,7 @@ component wherever the platform has one users know
 
 | Module | iOS | Android | macOS | Linux | Windows |
 |---|---|---|---|---|---|
-| Physics (scroll) | iOS physics, verified | iOS physics | – | – | – |
+| Physics (scroll) | iOS physics, verified | Android physics with the stretch, verified; iOS physics on request | – | – | – |
 | Navigation (page transitions) | iOS transition, verified | iOS transition, system back with preview | – | – | – |
 | Shell (bars, search) | native on iOS 26 and 27 | Qt Quick backend | Qt Quick backend | Qt Quick backend | Qt Quick backend |
 | Media (media session) | native | native | native | – | – |
@@ -53,6 +53,14 @@ test in `tests/manual/media.md`) and Android versions before 16.
 - `BouncingScroller` and `PageNavigator` then choose the platform's behavior by default,
   with the other one selectable. This probably means renaming `BouncingScroller`; that is
   a decision of its own.
+
+Scroll physics: ported and compared with the Python reference, on macOS and in an emulator
+with Android 16 ([android.md](android.md#scrolling), [flutter-reference.md](flutter-reference.md)
+sections 10 to 16). `BouncingScroller.physics` chooses the behavior: `Platform` (the
+default: Android's on Android, the iOS one elsewhere), `Bouncing` or `Clamping`. Open: a
+real device, for feel and frame rate; the stretch is drawn as Flutter's plain scale, not
+as the shader Flutter uses on a device; the system's touch slop; and the name
+`BouncingScroller`, which no longer says what the type does.
 
 ## 4. Android: native bars
 

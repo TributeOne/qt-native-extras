@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
-// constants and formulas of Flutter 3.41.7's iOS scroll physics (BouncingScrollPhysics, friction and spring
-// simulations, velocity tracking).
+// constants and formulas of Flutter 3.41.7's scroll physics: on iOS BouncingScrollPhysics
+// with its friction and spring simulations and velocity tracking, on Android
+// ClampingScrollPhysics with its fling simulation, the plain velocity tracker and the
+// stretch of the StretchingOverscrollIndicator.
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -12,9 +14,11 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <variant>
 
 // Port of Flutter 3.41.7's iOS scroll physics (BouncingScrollPhysics, decelerationRate
-// normal), following docs/flutter-reference.md and tools/flutter_ref.py line by line. No Qt in
+// normal) and, in the last part of this file, of its Android scroll behavior, following
+// docs/flutter-reference.md and tools/flutter_ref.py line by line. No Qt in
 // here: BouncingScroller feeds it touch deltas and frame times and writes the result back.
 // Units: logical pixels, seconds for simulations, milliseconds for event timestamps.
 // `pixels` grows towards the end of the content (Qt's contentY); a finger delta is
@@ -132,11 +136,12 @@ std::optional<BouncingScrollSimulation> createBallisticSimulation(double pixels,
                                                                   double velocity, double devicePixelRatio);
 
 // ScrollDragController.update/end (scroll_activity.dart:334-442): start threshold and
-// carried momentum. Timestamps in ms.
+// carried momentum. Timestamps in ms. startThreshold false: physics without a
+// dragStartDistanceMotionThreshold (ClampingScrollPhysics), every delta passes.
 class ScrollDragController
 {
 public:
-    ScrollDragController(double startTimestamp, double carriedVelocity);
+    ScrollDragController(double startTimestamp, double carriedVelocity, bool startThreshold = true);
     // finger delta of one move event -> offset to hand to applyPhysicsToUserOffset (0 = none)
     double update(double offset, double timestamp);
     // fling velocity in scroll direction (pixels grow) -> velocity for goBallistic
@@ -146,7 +151,8 @@ private:
     double m_carried;
     bool m_retainMomentum;
     double m_lastNonStationary;
-    std::optional<double> m_offsetSinceLastStop = 0.0; // empty = threshold already broken
+    bool m_startThreshold;
+    std::optional<double> m_offsetSinceLastStop; // empty = threshold already broken
 };
 
 // IOSScrollViewFlingVelocityTracker (velocity_tracker.dart:295-397), both axes
@@ -173,8 +179,141 @@ private:
     int m_count = 0;
 };
 
-// VerticalDragGestureRecognizer.isFlingGesture/considerFling (monodrag.dart:942-962) with
-// the Bouncing limits: primary (vertical) finger velocity, 0 if not a fling, else clamped
-double verticalFlingVelocity(const VelocityEstimate &estimate);
+// VerticalDragGestureRecognizer.isFlingGesture/considerFling (monodrag.dart:942-962):
+// primary (vertical) finger velocity, 0 if not a fling, else clamped. minFlingVelocity is
+// the physics' (Bouncing 100, Clamping 50); distance and maximum are the same for both.
+double verticalFlingVelocity(const VelocityEstimate &estimate,
+                             double minFlingVelocity = kBouncingMinFlingVelocity);
+
+// ---------------------------------------------------------------- Android
+//
+// What a Scrollable does on TargetPlatform.android in a MaterialApp with Material 3
+// (widgets/scroll_configuration.dart:216-256, material/app.dart:869-901):
+// ClampingScrollPhysics, the plain VelocityTracker and a StretchingOverscrollIndicator.
+// See docs/flutter-reference.md, sections 10 to 16.
+
+constexpr double kClampingFriction = 0.015;              // scroll_simulation.dart:169
+constexpr double kClampingInflexion = 0.35;              // scroll_simulation.dart:204
+constexpr double kPrecisionErrorTolerance = 1e-10;       // foundation/constants.dart:71
+
+// _StretchController (overscroll_indicator.dart:869-914)
+constexpr double kStretchIntensity = 0.016;
+constexpr double kStretchFlingVelocityFriction = 1.0 / 6000;
+constexpr double kStretchAbsorbImpactVelocityFriction = 1.0 / 3000;
+constexpr double kStretchMaxFlingVelocity = 0.5;
+constexpr double kStretchMaxAbsorbImpactVelocity = 1.25;
+constexpr double kStretchNaturalFrequency = 24.657;
+constexpr double kStretchDampingRatio = 0.98;
+constexpr double kStretchTimeCorrectionFactor = 0.8;
+
+// widgets/scroll_simulation.dart:164-266: Android's fling, made ballistic
+class ClampingScrollSimulation
+{
+public:
+    ClampingScrollSimulation(double position, double velocity);
+    double x(double t) const;
+    double dx(double t) const;
+    bool isDone(double t) const { return t >= m_duration; }
+    double duration() const { return m_duration; }
+    double distance() const { return m_distance; }
+
+private:
+    double m_position;
+    double m_velocity;
+    double m_duration;
+    double m_distance;
+};
+
+// The simulation of a ballistic scroll activity, whichever physics made it
+class BallisticSimulation
+{
+public:
+    BallisticSimulation(const BouncingScrollSimulation &sim) : m_sim(sim) {}
+    BallisticSimulation(const ClampingScrollSimulation &sim) : m_sim(sim) {}
+    BallisticSimulation(const ScrollSpringSimulation &sim) : m_sim(sim) {}
+    double x(double t) const { return std::visit([t](const auto &s) { return s.x(t); }, m_sim); }
+    double dx(double t) const { return std::visit([t](const auto &s) { return s.dx(t); }, m_sim); }
+    bool isDone(double t) const
+    {
+        return std::visit([t](const auto &s) { return s.isDone(t); }, m_sim);
+    }
+
+private:
+    std::variant<BouncingScrollSimulation, ClampingScrollSimulation, ScrollSpringSimulation> m_sim;
+};
+
+// ClampingScrollPhysics.applyBoundaryConditions (scroll_physics.dart:847-889): the part of
+// a move from `pixels` to `value` that the edges do not let through (the overscroll)
+double clampingBoundaryConditions(double pixels, double min, double max, double value);
+// ClampingScrollPhysics.createBallisticSimulation (scroll_physics.dart:892-925); empty when
+// Flutter would go idle
+std::optional<BallisticSimulation> createClampingBallisticSimulation(double pixels, double min,
+                                                                     double max, double velocity,
+                                                                     double devicePixelRatio);
+
+// VelocityTracker (gestures/velocity_tracker.dart:138-256) with LeastSquaresSolver
+// (gestures/lsq_solver.dart:106-201): quadratic fit over at most 100 ms, stops at a gap
+// over 40 ms, needs 3 samples. The tracker of a Scrollable on Android.
+class VelocityTracker
+{
+public:
+    void reset();
+    void addPosition(double timestampMs, double x, double y);
+    // nowMs stands in for Flutter's stopwatch since the last sample (the 40 ms rule)
+    VelocityEstimate estimate(double nowMs) const;
+
+private:
+    struct Sample { double t, x, y; };
+    std::array<std::optional<Sample>, kTrackerSamples> m_samples {};
+    int m_index = 0;
+};
+
+// _StretchController with the notification handling of
+// _StretchingOverscrollIndicatorState (overscroll_indicator.dart:708-1029): how far the
+// content is stretched when a drag or a fling runs into an edge, and how that recedes.
+// The three notification functions take what Flutter's ScrollNotifications carry.
+class StretchController
+{
+public:
+    // -1..1, negative when the content is pulled away from the leading (top) edge. Drawn
+    // with stretchStrength = -overscroll (overscroll_indicator.dart:808).
+    double overscroll() const { return m_overscroll; }
+    bool animating() const { return m_sim.has_value(); }
+    // grows with every animation started: each has its own ticker, so its own time zero
+    int animationSerial() const { return m_serial; }
+
+    // OverscrollNotification: `overscroll` lp did not go into the position; velocity is the
+    // fling's (0 for a drag), viewport the viewportDimension
+    void overscrolled(double overscroll, double velocity, bool drag, double viewport);
+    // ScrollUpdateNotification: the position moved
+    void scrollUpdated();
+    // ScrollEndNotification; fingerVelocity is the velocity of a drag's end, else 0
+    void scrollEnded(double fingerVelocity);
+    // one frame of the running animation; t in s since its first frame
+    void tick(double t);
+
+private:
+    void setOverscroll(double value);
+    void animate(double velocity);
+    void absorbImpact(double velocity);
+    void scrollEnd(double velocity);
+    void pull(double normalizedOverscroll);
+
+    double m_overscroll = 0.0;      // _overscrollNotifier.value
+    double m_totalOverscroll = 0.0; // of the indicator's state, lp
+    double m_interrupted = 0.0;     // _interruptedOverscroll
+    double m_value = 0.0;           // _controller.value
+    std::optional<ScrollSpringSimulation> m_sim;
+    int m_serial = 0;
+};
+
+// StretchEffect without shader filters (widgets/stretch_effect.dart:73-110): the scale
+// along the scroll axis for a StretchController's overscroll, around the leading edge of
+// the viewport (fromLeadingEdge) or the trailing one
+struct StretchScale {
+    double scale = 1.0;
+    bool fromLeadingEdge = false;
+};
+StretchScale stretchScale(double overscroll);
 
 } // namespace flutter

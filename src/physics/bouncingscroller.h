@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's scroll gestures and gesture arena (drag start, slop,
-// overscroll friction, fling).
+// overscroll friction, fling) and of its Android scroll position (edges, stretch overscroll).
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -19,8 +19,24 @@
 
 namespace NativeExtras {
 
-// Scrolls a Flickable/ListView like Flutter's BouncingScrollPhysics on iOS (see
-// flutterphysics.h). It sits as a transparent layer over `target` (reparented there),
+class StretchTransform;
+
+// Scrolls a Flickable/ListView like a Flutter Scrollable, with one of two behaviors
+// (`physics`, see flutterphysics.h):
+//
+// - Bouncing, Flutter's on iOS: BouncingScrollPhysics. The content follows the finger past
+//   its edges with friction and springs back.
+// - Clamping, Flutter's on Android: ClampingScrollPhysics with its own fling and velocity
+//   tracker, no start threshold and no carried momentum. The content stops at its edges;
+//   a drag or a fling that runs into one stretches it instead, by the amount of Flutter's
+//   StretchingOverscrollIndicator. The stretch is drawn as Flutter draws it without shader
+//   filters: a scale of the target's content item along the scroll axis, around the edge
+//   of the viewport the content is pulled from. With Impeller, which is what Flutter
+//   uses on Android, a shader spreads the same stretch unevenly over the viewport; that is
+//   not ported. The stretched content reaches up to 3.2 % of the viewport beyond the
+//   target's far edge, so a target that does not fill the window should clip.
+//
+// It sits as a transparent layer over `target` (reparented there),
 // takes every touch, mouse and wheel event over it and sets the target's contentY; the
 // target itself runs with interactive: false.
 //
@@ -40,6 +56,9 @@ class BouncingScroller : public QQuickItem
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QQuickItem *target READ target WRITE setTarget NOTIFY targetChanged)
+    // Platform: Clamping on Android, Bouncing everywhere else. A fling that runs while this
+    // changes goes on with its velocity under the new rules.
+    Q_PROPERTY(Physics physics READ physics WRITE setPhysics NOTIFY physicsChanged FINAL)
     // content children are tappable: a touch on one competes with a tap; see tapped()
     Q_PROPERTY(bool tapEnabled MEMBER m_tapEnabled NOTIFY tapEnabledChanged)
     // a horizontal drag from the left edge competes with scrolling (back swipe); checked at
@@ -63,11 +82,16 @@ class BouncingScroller : public QQuickItem
     Q_PROPERTY(bool scrolling READ scrolling NOTIFY scrollingChanged)
 
 public:
+    enum Physics { Platform, Bouncing, Clamping };
+    Q_ENUM(Physics)
+
     explicit BouncingScroller(QQuickItem *parent = nullptr);
     ~BouncingScroller() override;
 
     QQuickItem *target() const { return m_target; }
     void setTarget(QQuickItem *target);
+    Physics physics() const { return m_physics; }
+    void setPhysics(Physics physics);
     bool edgeDragging() const { return m_touch.state == Touch::Edge; }
     bool scrolling() const { return m_activity == Activity::Drag || m_activity == Activity::Ballistic; }
     bool contentIgnored() const { return m_contentIgnored; }
@@ -87,6 +111,7 @@ public:
 
 signals:
     void targetChanged();
+    void physicsChanged();
     void tapEnabledChanged();
     void edgeGestureChanged();
     void edgeDraggingChanged();
@@ -154,6 +179,19 @@ private:
     void syncSize();
     bool inEdgeStrip(QPointF pos) const;
 
+    // Clamping (Flutter's Android behavior)
+    bool clamping() const;
+    // ScrollPosition.setPixels under ClampingScrollPhysics: moves as far as the edges allow,
+    // tells the stretch what happened and returns the overscroll (0 if none). velocity: the
+    // fling's, 0 for a drag.
+    double clampedMove(double pixels, double velocity, bool drag);
+    // after anything that may have changed the stretch or started its animation
+    void syncStretch();
+    void applyStretch();
+    void resetStretch();
+    // one frame of the stretch's animation; frameTime as for frameTick
+    void stretchTick(double frameTime);
+
     QPointer<QQuickItem> m_target;
     QQuickItem *m_content = nullptr;
     QMetaProperty m_contentY, m_originY, m_contentHeight, m_topMargin, m_bottomMargin;
@@ -168,14 +206,24 @@ private:
     bool m_contentIgnored = false;
     qreal m_hitShift = 0;
 
+    Physics m_physics = Platform;
+    flutter::StretchController m_stretch;
+    int m_stretchSerial = 0;             // the animation m_stretchStart belongs to
+    double m_stretchStart = qQNaN();     // frame time of its t = 0, NaN: the next frame
+    QObject m_stretchClock;              // the animation's subscription to the FrameClock
+    StretchTransform *m_stretchTransform = nullptr;
+    double m_dragEndVelocity = 0;        // finger velocity of the DragEndDetails
+    double m_tickFrame = qQNaN();        // inside frameTick: its frame time
+
     Activity m_activity = Activity::Idle;
     bool m_ignorePointer = false;        // ScrollActivity.shouldIgnorePointer
-    std::optional<flutter::BouncingScrollSimulation> m_sim;
+    std::optional<flutter::BallisticSimulation> m_sim;
     double m_simStart = qQNaN();         // frame time of t = 0
     double m_simLastT = 0;               // last ticked simulation time (s)
     double m_heldVelocity = 0;           // _heldPreviousVelocity
     std::optional<flutter::ScrollDragController> m_drag;
     flutter::IOSVelocityTracker m_tracker;
+    flutter::VelocityTracker m_plainTracker; // the one Clamping reads; both get every sample
 
     struct Touch {
         enum State { None, Possible, Dragging, Edge, Done } state = None;
@@ -196,6 +244,7 @@ private:
     bool m_testMode = false;
     double m_testDpr = 0; // test mode: instead of the screen's
     std::function<void(double, double)> m_frameLog; // live-fling: (t ms, pixels) per frame
+    std::function<void(double, double)> m_stretchLog; // (t ms, stretch) per frame of its animation
     int m_testTaps = 0;
     int m_testEdgeStarts = 0;
 };

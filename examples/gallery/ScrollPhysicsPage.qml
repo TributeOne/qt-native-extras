@@ -7,8 +7,10 @@ import NativeExtras.Core
 import NativeExtras.Physics
 import NativeExtras.Shell
 
-// NativeExtras.Physics: a long list scrolled by BouncingScroller (drag, fling, bounce at
-// both ends). The ListView itself is not interactive; its margins are the shell's insets,
+// NativeExtras.Physics: a long list scrolled by BouncingScroller (drag, fling, and at both
+// ends the bounce of iOS or the stretch of Android). The button in the bar switches between
+// the two behaviors, so both can be tried on one device; "Platform" is the default.
+// The ListView itself is not interactive; its margins are the shell's insets,
 // so the rows scroll under the bars. The label in the corner shows the frame rate of the
 // last run of frames (FrameLog.fps), e.g. 120 while scrolling on a 120 Hz display.
 ListView {
@@ -31,6 +33,17 @@ ListView {
     }
 
     NavigationBar.title: qsTr("Scroll physics")
+    NavigationBar.trailingActions: [physicsAction]
+
+    ShellAction {
+        id: physicsAction
+
+        // in the order of BouncingScroller.Physics
+        readonly property list<string> names: [qsTr("Platform"), qsTr("Bouncing"), qsTr("Clamping")]
+
+        text: names[list.scroller.physics]
+        onTriggered: list.scroller.physics = (list.scroller.physics + 1) % 3
+    }
 
     // FrameLog measures the window it is given; only while this page exists
     Binding {

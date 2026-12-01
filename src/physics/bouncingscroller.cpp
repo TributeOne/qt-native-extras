@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's scroll gestures and gesture arena (drag start, slop,
-// overscroll friction, fling).
+// overscroll friction, fling) and of its Android scroll position (edges, stretch overscroll).
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -12,6 +12,8 @@
 #include "framelog.h"
 
 #include <QLineF>
+#include <QMatrix4x4>
+#include <QOperatingSystemVersion>
 #include <QQuickWindow>
 #include <QTouchEvent>
 #include <QWheelEvent>
@@ -19,6 +21,39 @@
 namespace NativeExtras {
 
 using namespace flutter;
+
+// The stretch of the Clamping behavior as Flutter's StretchEffect draws it without shader
+// filters (stretch_effect.dart:94-110): a scale along the scroll axis around an edge of the
+// viewport. It is a transform of the target's content item, so `origin` is that edge in
+// the content item's coordinates.
+class StretchTransform : public QQuickTransform
+{
+public:
+    using QQuickTransform::QQuickTransform;
+
+    void set(double scale, double origin)
+    {
+        if (scale == m_scale && (scale == 1.0 || origin == m_origin))
+            return;
+        m_scale = scale;
+        m_origin = origin;
+        update();
+    }
+
+    void applyTo(QMatrix4x4 *matrix) const override
+    {
+        if (m_scale == 1.0)
+            return;
+        // the offset in double: the origin is a position in a long list, and a float product
+        // of it would move the content by visible fractions of a pixel
+        matrix->translate(0, float(m_origin * (1.0 - m_scale)));
+        matrix->scale(1, float(m_scale));
+    }
+
+private:
+    double m_scale = 1.0;
+    double m_origin = 0.0;
+};
 
 BouncingScroller::BouncingScroller(QQuickItem *parent) : QQuickItem(parent)
 {
@@ -29,6 +64,7 @@ BouncingScroller::BouncingScroller(QQuickItem *parent) : QQuickItem(parent)
 BouncingScroller::~BouncingScroller()
 {
     stopClock();
+    FrameClock::instance()->unsubscribe(&m_stretchClock);
 }
 
 void BouncingScroller::startClock()
@@ -116,8 +152,12 @@ void BouncingScroller::setTarget(QQuickItem *target)
 {
     if (target == m_target)
         return;
-    if (m_target)
+    if (m_target) {
         disconnect(m_target, nullptr, this, nullptr);
+        if (m_content)
+            disconnect(m_content, nullptr, this, nullptr);
+    }
+    resetStretch(); // its transform belongs to the old target's content
     m_target = target;
     m_content = nullptr;
     if (target) {
@@ -232,11 +272,124 @@ double BouncingScroller::devicePixelRatio() const
     return window() ? window()->effectiveDevicePixelRatio() : 1.0;
 }
 
+// ---------------------------------------------------------------- physics
+
+bool BouncingScroller::clamping() const
+{
+    if (m_physics != Platform)
+        return m_physics == Clamping;
+    return QOperatingSystemVersion::currentType() == QOperatingSystemVersion::Android;
+}
+
+void BouncingScroller::setPhysics(Physics physics)
+{
+    if (physics == m_physics)
+        return;
+    const bool wasClamping = clamping();
+    m_physics = physics;
+    if (wasClamping != clamping()) {
+        if (wasClamping)
+            resetStretch();
+        // like a ScrollPosition whose physics change (ScrollActivity.resetActivity): a fling
+        // goes on with its velocity under the new rules, and a position they do not allow
+        // is brought back
+        if (m_activity == Activity::Ballistic && m_sim)
+            goBallistic(m_sim->dx(m_simLastT));
+        else
+            onDimensionsChanged();
+    }
+    emit physicsChanged();
+}
+
+// ScrollPosition.setPixels (scroll_position.dart:366-400) with the notifications the
+// StretchingOverscrollIndicator listens to, in Flutter's order: the update, then the
+// overscroll
+double BouncingScroller::clampedMove(double value, double velocity, bool drag)
+{
+    const double p = pixels();
+    if (value == p)
+        return 0.0;
+    double overscroll = clampingBoundaryConditions(p, minExtent(), maxExtent(), value);
+    if (value - overscroll != p) {
+        setPixels(value - overscroll);
+        m_stretch.scrollUpdated();
+    }
+    if (std::abs(overscroll) > kPrecisionErrorTolerance)
+        m_stretch.overscrolled(overscroll, velocity, drag, viewport());
+    else
+        overscroll = 0.0;
+    syncStretch();
+    return overscroll;
+}
+
+void BouncingScroller::syncStretch()
+{
+    if (m_stretch.animationSerial() != m_stretchSerial) {
+        m_stretchSerial = m_stretch.animationSerial();
+        // a Ticker started inside a frame takes that frame's time stamp, else the next one's
+        m_stretchStart = m_tickFrame;
+        if (qIsNaN(m_stretchStart) && !m_testMode && FrameClock::instance()->inFrame())
+            m_stretchStart = FrameClock::instance()->frameTime();
+    }
+    FrameClock *clock = FrameClock::instance();
+    if (!m_stretch.animating())
+        clock->unsubscribe(&m_stretchClock);
+    else if (!m_testMode && !clock->isSubscribed(&m_stretchClock))
+        clock->subscribe(&m_stretchClock, [this](double t) { stretchTick(t); });
+    applyStretch();
+}
+
+void BouncingScroller::stretchTick(double frameTime)
+{
+    if (!m_stretch.animating()) {
+        FrameClock::instance()->unsubscribe(&m_stretchClock);
+        return;
+    }
+    if (qIsNaN(m_stretchStart))
+        m_stretchStart = frameTime;
+    // Flutter's elapsed time is a Duration: whole microseconds
+    const double elapsedUs = std::round((frameTime - m_stretchStart) * 1000.0);
+    FrameLog::note(FrameLog::Fling);
+    m_stretch.tick(elapsedUs / 1e6);
+    syncStretch();
+    if (m_stretchLog)
+        m_stretchLog(elapsedUs / 1000.0, m_stretch.overscroll());
+}
+
+void BouncingScroller::applyStretch()
+{
+    const StretchScale stretch = stretchScale(m_stretch.overscroll());
+    if (!m_content || (!m_stretchTransform && stretch.scale == 1.0))
+        return;
+    if (!m_stretchTransform) {
+        m_stretchTransform = new StretchTransform(this);
+        m_stretchTransform->appendToItem(m_content);
+        // the viewport's edge moves through the content while the stretch recedes
+        connect(m_content, &QQuickItem::yChanged, this, &BouncingScroller::applyStretch,
+                Qt::UniqueConnection);
+    }
+    const double top = -m_content->y();
+    m_stretchTransform->set(stretch.scale, stretch.fromLeadingEdge ? top : top + viewport());
+}
+
+// no stretch and no transform on the content
+void BouncingScroller::resetStretch()
+{
+    m_stretch = StretchController();
+    m_stretchSerial = 0;
+    m_stretchStart = qQNaN();
+    m_dragEndVelocity = 0.0;
+    FrameClock::instance()->unsubscribe(&m_stretchClock);
+    delete m_stretchTransform;
+    m_stretchTransform = nullptr;
+}
+
 // ---------------------------------------------------------------- activities
 
 void BouncingScroller::setActivity(Activity activity, bool ignorePointer)
 {
     const bool wasScrolling = scrolling();
+    const bool wasDrag = m_activity == Activity::Drag;
     m_activity = activity;
     m_ignorePointer = ignorePointer;
     if (activity != Activity::Ballistic) {
@@ -247,6 +400,13 @@ void BouncingScroller::setActivity(Activity activity, bool ignorePointer)
         m_drag.reset();
     if (wasScrolling != scrolling())
         emit scrollingChanged();
+    // ScrollPosition.beginActivity: leaving a scrolling activity for one that is not sends
+    // a ScrollEndNotification; only a drag's carries the finger's velocity
+    if (clamping() && wasScrolling && !scrolling()) {
+        m_stretch.scrollEnded(wasDrag ? m_dragEndVelocity : 0.0);
+        syncStretch();
+    }
+    m_dragEndVelocity = 0.0;
 }
 
 // ScrollPositionWithSingleContext.hold: stop where we are, remember the fling's velocity
@@ -260,12 +420,14 @@ void BouncingScroller::hold()
 // the vertical drag recognizer won: ScrollPositionWithSingleContext.drag
 void BouncingScroller::startDrag(double timestamp)
 {
-    const double carried = carriedMomentum(m_heldVelocity);
+    // ClampingScrollPhysics carries no momentum and has no start threshold
+    const bool clamp = clamping();
+    const double carried = clamp ? 0.0 : carriedMomentum(m_heldVelocity);
     m_heldVelocity = 0.0;
     m_touch.state = Touch::Dragging;
     m_touch.tap = m_touch.edge = false;
     setActivity(Activity::Drag, true); // touch drags ignore pointers (scroll_activity.dart:538)
-    m_drag.emplace(timestamp, carried);
+    m_drag.emplace(timestamp, carried, !clamp);
     setKeepTouchGrab(true);
     setKeepMouseGrab(true);
 }
@@ -273,8 +435,13 @@ void BouncingScroller::startDrag(double timestamp)
 void BouncingScroller::endDrag(double timestamp)
 {
     // DragGestureRecognizer._checkEnd, then ScrollDragController.end
-    const VelocityEstimate estimate = m_tracker.estimate(timestamp);
-    const double velocity = m_drag ? m_drag->endVelocity(-verticalFlingVelocity(estimate)) : 0.0;
+    const bool clamp = clamping();
+    const VelocityEstimate estimate = clamp ? m_plainTracker.estimate(timestamp)
+                                            : m_tracker.estimate(timestamp);
+    const double fingerVelocity = verticalFlingVelocity(
+            estimate, clamp ? kMinFlingVelocity : kBouncingMinFlingVelocity);
+    const double velocity = m_drag ? m_drag->endVelocity(-fingerVelocity) : 0.0;
+    m_dragEndVelocity = fingerVelocity;
     m_touch.state = Touch::None;
     setKeepTouchGrab(false);
     setKeepMouseGrab(false);
@@ -286,7 +453,12 @@ void BouncingScroller::goBallistic(double velocity, double startFrame)
     const double p = pixels(), lo = minExtent(), hi = maxExtent();
     // ScrollPosition.shouldIgnorePointer at this moment becomes the fling's flag
     const bool ignore = !outOfRange(p, lo, hi) && m_ignorePointer;
-    auto sim = createBallisticSimulation(p, lo, hi, velocity, devicePixelRatio());
+    std::optional<BallisticSimulation> sim;
+    if (clamping())
+        sim = createClampingBallisticSimulation(p, lo, hi, velocity, devicePixelRatio());
+    else if (const auto bouncing
+             = createBallisticSimulation(p, lo, hi, velocity, devicePixelRatio()))
+        sim = *bouncing;
     if (!sim) {
         setActivity(Activity::Idle, false);
         return;
@@ -317,6 +489,23 @@ void BouncingScroller::frameTick(double frameTime)
     const double t = elapsedUs / 1e6;
     m_simLastT = t;
     FrameLog::note(FrameLog::Fling);
+    if (clamping()) {
+        // BallisticScrollActivity._tick under ClampingScrollPhysics: an edge takes the rest
+        // of the move and ends the fling (applyMoveTo), and the stretch absorbs the
+        // velocity, which AnimationController reports as 0 in the frame the simulation is
+        // done (animation_controller.dart:401-408)
+        const bool done = m_sim->isDone(t);
+        m_tickFrame = frameTime;
+        const double overscroll = clampedMove(m_sim->x(t), done ? 0.0 : m_sim->dx(t), false);
+        if (m_frameLog)
+            m_frameLog(elapsedUs / 1000.0, pixels());
+        if (overscroll != 0.0)
+            setActivity(Activity::Idle, false);
+        else if (done)
+            goBallistic(0.0, frameTime);
+        m_tickFrame = qQNaN();
+        return;
+    }
     setPixels(m_sim->x(t));
     if (m_frameLog)
         m_frameLog(elapsedUs / 1000.0, pixels());
@@ -370,6 +559,8 @@ bool BouncingScroller::pointerDown(QPointF pos, double timestamp)
     m_touch.edge = inStrip;
     m_tracker.reset();
     m_tracker.addPosition(timestamp, pos.x(), pos.y());
+    m_plainTracker.reset();
+    m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
     hold(); // onDown comes before the arena decides
     // alone in the arena: accepted at once, nothing to drop
     if (!m_touch.tap && !m_touch.edge)
@@ -411,11 +602,17 @@ void BouncingScroller::pointerMove(QPointF pos, double timestamp)
         return;
     case Touch::Dragging: {
         m_tracker.addPosition(timestamp, pos.x(), pos.y());
+        m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
         const double offset = m_drag ? m_drag->update(delta.y(), timestamp) : 0.0;
         if (offset != 0.0) {
             FrameLog::note(FrameLog::Drag);
             const double p = pixels();
-            setPixels(p - applyPhysicsToUserOffset(p, minExtent(), maxExtent(), viewport(), offset));
+            if (clamping()) { // applyPhysicsToUserOffset is the identity there
+                clampedMove(p - offset, 0.0, true);
+            } else {
+                setPixels(p - applyPhysicsToUserOffset(p, minExtent(), maxExtent(), viewport(),
+                                                       offset));
+            }
         }
         return;
     }
@@ -423,6 +620,7 @@ void BouncingScroller::pointerMove(QPointF pos, double timestamp)
         break;
     }
     m_tracker.addPosition(timestamp, pos.x(), pos.y());
+    m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
     m_touch.pendingX += delta.x();
     m_touch.pendingY += delta.y();
     // the tap (deepest, so first) gives up beyond the slop, measured as a distance
