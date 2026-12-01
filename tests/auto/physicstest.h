@@ -5,11 +5,11 @@
 
 namespace NativeExtras {
 
-class BouncingScroller;
+class PlatformScroller;
 
 // runs a scroll physics scenario (or "all", or "live-fling" or "clamping-live-fling", which
 // quit the app when they are done) on the scroller and writes CSV to outPath (a directory
 // for "all"); see physicstest.cpp
-bool runPhysicsTest(BouncingScroller *scroller, const QString &scenario, const QString &outPath);
+bool runPhysicsTest(PlatformScroller *scroller, const QString &scenario, const QString &outPath);
 
 } // namespace NativeExtras

@@ -50,17 +50,16 @@ test in `tests/manual/media.md`) and Android versions before 16.
 - Port Flutter's Android scroll behavior (clamping physics with the stretch overscroll)
   and its Android page transition, verified against the Python reference like the iOS
   ports.
-- `BouncingScroller` and `PageNavigator` then choose the platform's behavior by default,
-  with the other one selectable. This probably means renaming `BouncingScroller`; that is
-  a decision of its own.
+- The scroller and `PageNavigator` then choose the platform's behavior by default, with
+  the other one selectable. The scroller was called `BouncingScroller` and is now
+  `PlatformScroller` ([decision 0021](decisions/0021-rename-the-scroller.md)).
 
 Scroll physics: ported and compared with the Python reference, on macOS and in an emulator
 with Android 16 ([android.md](android.md#scrolling), [flutter-reference.md](flutter-reference.md)
-sections 10 to 16). `BouncingScroller.physics` chooses the behavior: `Platform` (the
+sections 10 to 16). `PlatformScroller.physics` chooses the behavior: `Platform` (the
 default: Android's on Android, the iOS one elsewhere), `Bouncing` or `Clamping`. Open: a
 real device, for feel and frame rate; the stretch is drawn as Flutter's plain scale, not
-as the shader Flutter uses on a device; the system's touch slop; and the name
-`BouncingScroller`, which no longer says what the type does.
+as the shader Flutter uses on a device; and the system's touch slop.
 
 Page transitions: done in an emulator with Android 16. `PageNavigator.pageTransition`
 (`PlatformTransition`, `SlideTransition`, `FadeTransition`) chooses between the iOS

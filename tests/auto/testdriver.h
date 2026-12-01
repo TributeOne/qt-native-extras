@@ -20,7 +20,7 @@ class TestDriver : public QObject
 public:
     using QObject::QObject;
 
-    // scroller: a BouncingScroller; false if it is none or a scenario could not be written
+    // scroller: a PlatformScroller; false if it is none or a scenario could not be written
     Q_INVOKABLE bool runPhysicsTest(QQuickItem *scroller, const QString &scenario,
                                     const QString &outPath);
     // navigator: a PageNavigator of the window under test

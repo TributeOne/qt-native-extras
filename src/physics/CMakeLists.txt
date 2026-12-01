@@ -2,7 +2,7 @@
 # NativeExtras.Physics: iOS-style bouncing and Android-style clamping scroll physics and
 # scroll gestures for a Flickable.
 nativeextras_add_module(Physics
-    SOURCES flutterphysics.h flutterphysics.cpp bouncingscroller.h bouncingscroller.cpp
+    SOURCES flutterphysics.h flutterphysics.cpp platformscroller.h platformscroller.cpp
     PRIVATE_LIBRARIES NativeExtrasCore
     IMPORT_MODULES Core
 )

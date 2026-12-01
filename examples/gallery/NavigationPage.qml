@@ -11,7 +11,7 @@ import NativeExtras.Shell
 // back button, the system's back, or (with the slide transition) a swipe from the left
 // edge, which follows the finger. Every page of a PageNavigator can be swiped back,
 // whatever it contains; this one is a list, so the swipe competes with scrolling in its
-// BouncingScroller. The button in the bar switches the navigator's page transition, for
+// PlatformScroller. The button in the bar switches the navigator's page transition, for
 // all pages of the gallery, so both can be tried on one device.
 ListView {
     id: list
@@ -20,7 +20,7 @@ ListView {
     property int level: 1
     // in the order of PageNavigator.PageTransition
     readonly property list<string> transitionNames: [qsTr("Platform"), qsTr("Slide"), qsTr("Fade")]
-    readonly property BouncingScroller scroller: BouncingScroller {
+    readonly property PlatformScroller scroller: PlatformScroller {
         target: list
         tapEnabled: true
         onTapped: (x, y) => {

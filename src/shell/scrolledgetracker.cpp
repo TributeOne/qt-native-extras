@@ -153,7 +153,7 @@ void ScrollEdgeTracker::marginsChanged()
 // top with the old ones goes to its top with the new ones, likewise at its end. A list
 // anywhere else was scrolled there and keeps its place, and a list that is moving belongs
 // to the finger or to its own animation. Flickable itself brings a list back in range when
-// a margin shrinks, and BouncingScroller keeps the place relative to the content's start;
+// a margin shrinks, and PlatformScroller keeps the place relative to the content's start;
 // both have happened already when this runs, and then there is nothing left to do.
 void ScrollEdgeTracker::keepAtRest(Rest &rest)
 {

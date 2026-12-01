@@ -96,8 +96,8 @@ Things to know:
 
 ## Scrolling
 
-A `BouncingScroller` scrolls like Flutter does on Android unless told otherwise: its
-`physics` is `BouncingScroller.Platform` by default, which is `Clamping` on Android and
+A `PlatformScroller` scrolls like Flutter does on Android unless told otherwise: its
+`physics` is `PlatformScroller.Platform` by default, which is `Clamping` on Android and
 `Bouncing` (the iOS behavior) everywhere else. Nothing has to be set for it.
 
 What `Clamping` is, in Flutter's terms `ClampingScrollPhysics` under a
@@ -114,7 +114,7 @@ What `Clamping` is, in Flutter's terms `ClampingScrollPhysics` under a
 - Taps, the touch slop, the edge strip of the back gesture and a touch stopping a fling
   are the same for both behaviors.
 
-`physics: BouncingScroller.Bouncing` gives a list the iOS behavior on Android as well, and
+`physics: PlatformScroller.Bouncing` gives a list the iOS behavior on Android as well, and
 `Clamping` gives the Android one on iOS or the desktop; the gallery's Scroll physics page
 has a button in the bar to try all three on one device.
 

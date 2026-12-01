@@ -22,8 +22,8 @@ ListView {
         }
         return out;
     }
-    // the list scrolls with BouncingScroller, like every list in the gallery
-    readonly property BouncingScroller scroller: BouncingScroller {
+    // the list scrolls with PlatformScroller, like every list in the gallery
+    readonly property PlatformScroller scroller: PlatformScroller {
         target: list
     }
 

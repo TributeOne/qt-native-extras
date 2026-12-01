@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Scroll physics test of the test host (--physics-test=<scenario|all>
 // [--physics-out=<file or directory>] [--physics-dpr=<x>, default the screen's]): feeds
-// touch sequences with fixed timestamps into BouncingScroller's pointer functions (the
+// touch sequences with fixed timestamps into PlatformScroller's pointer functions (the
 // same ones touchEvent() calls) and samples the ballistic on a fixed frame grid through
 // frameTick(). Every row reads the target's contentY back, so whatever the ListView does
 // to it shows up. tools/compare_physics.py checks the CSVs against tools/flutter_ref.py.
@@ -17,7 +17,7 @@
 // "t_ms,pixels,stretch" (see runClamping); clamping-live-fling is live-fling's counterpart.
 #include "physicstest.h"
 
-#include "bouncingscroller.h"
+#include "platformscroller.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -37,7 +37,7 @@ namespace NativeExtras {
 class PhysicsTest
 {
 public:
-    explicit PhysicsTest(BouncingScroller *s) : s(s) {}
+    explicit PhysicsTest(PlatformScroller *s) : s(s) {}
 
     static QStringList scenarios()
     {
@@ -59,7 +59,7 @@ public:
         out.clear();
         reset();
         const bool clamping = name.startsWith("clamping-");
-        s->setPhysics(clamping ? BouncingScroller::Clamping : BouncingScroller::Bouncing);
+        s->setPhysics(clamping ? PlatformScroller::Clamping : PlatformScroller::Bouncing);
         min = s->minExtent();
         max = s->maxExtent() - min;
         line(QStringLiteral("# scenario=%1 min=0 max=%2 viewport=%3 dpr=%4 offset=%5")
@@ -101,7 +101,7 @@ public:
     QString out;
 
 private:
-    BouncingScroller *s;
+    PlatformScroller *s;
     double min = 0, max = 0;
 
     static QString num(double v) { return QString::number(v, 'g', 10); }
@@ -111,8 +111,8 @@ private:
 
     void reset()
     {
-        s->m_touch = BouncingScroller::Touch();
-        s->setActivity(BouncingScroller::Activity::Idle, false);
+        s->m_touch = PlatformScroller::Touch();
+        s->setActivity(PlatformScroller::Activity::Idle, false);
         s->m_heldVelocity = 0;
         s->m_testTaps = 0;
         s->m_testEdgeStarts = 0;
@@ -140,14 +140,14 @@ private:
     {
         if (header)
             line("# ballistic");
-        if (s->m_activity != BouncingScroller::Activity::Ballistic) {
+        if (s->m_activity != PlatformScroller::Activity::Ballistic) {
             row(0, rel());
             return;
         }
         for (int n = 0; n <= 30000; ++n) {
             s->frameTick(n * dt);
             row(n * dt, rel());
-            if (s->m_activity != BouncingScroller::Activity::Ballistic)
+            if (s->m_activity != PlatformScroller::Activity::Ballistic)
                 break;
         }
     }
@@ -196,7 +196,7 @@ private:
         }
         // lift after 100 ms without moving: no fling, but out of range a spring would start
         send(QEvent::TouchEnd, QEventPoint::Released, y + 300, 1000 + 60 * 8 + 100);
-        line(QStringLiteral("# qt_touch_delivered=%1").arg(int(s->m_touch.state == BouncingScroller::Touch::None)));
+        line(QStringLiteral("# qt_touch_delivered=%1").arg(int(s->m_touch.state == PlatformScroller::Touch::None)));
         reset();
         return true;
     }
@@ -272,7 +272,7 @@ private:
             ys << -20.0 * i;
         }
         swipe(600, ts, ys, 0, false);
-        for (int n = 0; n * 1000.0 / 120 <= 150 && s->m_activity == BouncingScroller::Activity::Ballistic; ++n)
+        for (int n = 0; n * 1000.0 / 120 <= 150 && s->m_activity == PlatformScroller::Activity::Ballistic; ++n)
             s->frameTick(n * 1000.0 / 120);
         const bool ignoring = s->m_ignorePointer;
         // second swipe, its own timestamps
@@ -283,7 +283,7 @@ private:
         }
         const double heldFrom = s->m_sim ? s->m_sim->dx(s->m_simLastT) : 0.0;
         s->pointerDown(QPointF(200, 600), ts2[0]);
-        const bool dragAtDown = s->m_touch.state == BouncingScroller::Touch::Dragging;
+        const bool dragAtDown = s->m_touch.state == PlatformScroller::Touch::Dragging;
         for (int i = 1; i < ts2.size(); ++i)
             s->pointerMove(QPointF(200, 600 + ys2[i]), ts2[i]);
         const VelocityEstimate e = s->m_tracker.estimate(ts2.last());
@@ -305,8 +305,8 @@ private:
 
     bool gestures()
     {
-        using A = BouncingScroller::Activity;
-        using T = BouncingScroller::Touch;
+        using A = PlatformScroller::Activity;
+        using T = PlatformScroller::Touch;
         const double dt = 1000.0 / 120;
         const bool edgeBefore = s->m_edgeEnabled;
         const bool tapBefore = s->m_tapEnabled;
@@ -491,7 +491,7 @@ private:
     {
         for (int n = 0; n <= 30000; ++n) {
             frameRow(from + n * frameMs);
-            if (s->m_activity != BouncingScroller::Activity::Ballistic && !s->m_stretch.animating())
+            if (s->m_activity != PlatformScroller::Activity::Ballistic && !s->m_stretch.animating())
                 break;
         }
     }
@@ -522,14 +522,14 @@ private:
         s->pointerDown(QPointF(200, y), path.ts[0]);
         line(QStringLiteral("# samples=%1 lift_ms=%2 pre_frames=%3 finger_y=%4 tap_member=%5")
                  .arg(samples.join(','), full(lift)).arg(preFrames).arg(num(y))
-                 .arg(int(s->m_touch.state == BouncingScroller::Touch::Possible)));
+                 .arg(int(s->m_touch.state == PlatformScroller::Touch::Possible)));
         frameRow(path.ts[0]);
         for (int i = 1; i < path.ts.size(); ++i) {
             s->pointerMove(QPointF(200, y + path.ys[i]), path.ts[i]);
             frameRow(path.ts[i]);
         }
         const VelocityEstimate e = s->m_plainTracker.estimate(lift);
-        const bool dragging = s->m_touch.state == BouncingScroller::Touch::Dragging;
+        const bool dragging = s->m_touch.state == PlatformScroller::Touch::Dragging;
         line(QStringLiteral("# lsq_v=%1 lsq_offset=%2 fling_v=%3")
                  .arg(num(e.vy), num(e.offsetY),
                       num(dragging ? -verticalFlingVelocity(e, kMinFlingVelocity) : 0.0)));
@@ -616,17 +616,17 @@ private:
 
     bool clampingGestures()
     {
-        using A = BouncingScroller::Activity;
-        using T = BouncingScroller::Touch;
+        using A = PlatformScroller::Activity;
+        using T = PlatformScroller::Touch;
         const double dt = 1000.0 / 120;
         const bool tapBefore = s->m_tapEnabled;
         s->m_tapEnabled = false; // the drag starts at touch down
 
-        s->setPhysics(BouncingScroller::Platform);
+        s->setPhysics(PlatformScroller::Platform);
         const bool android
                 = QOperatingSystemVersion::currentType() == QOperatingSystemVersion::Android;
         check("Platform is Clamping on Android only", s->clamping() == android);
-        s->setPhysics(BouncingScroller::Clamping);
+        s->setPhysics(PlatformScroller::Clamping);
 
         // no start threshold: the first 2 lp of a drag move the content by 2 lp
         setRel(1000);
@@ -670,10 +670,10 @@ private:
         check("pull at the bottom: stretched from the bottom", rel() == max && pulledBottom > 0
                   && drawn(pulledBottom), QStringLiteral("stretch %1").arg(num(pulledBottom)));
         // the other behavior has no stretch
-        s->setPhysics(BouncingScroller::Bouncing);
+        s->setPhysics(PlatformScroller::Bouncing);
         check("no stretch under Bouncing", s->m_stretch.overscroll() == 0 && drawn(0));
         s->pointerCancel(dt);
-        s->setPhysics(BouncingScroller::Clamping);
+        s->setPhysics(PlatformScroller::Clamping);
 
         s->m_tapEnabled = tapBefore;
         reset();
@@ -683,21 +683,21 @@ private:
 
 public:
     // runs `scenario` (or "all") on the scroller and writes the CSV(s)
-    static bool runAll(BouncingScroller *s, const QString &scenario, const QString &outPath)
+    static bool runAll(PlatformScroller *s, const QString &scenario, const QString &outPath)
     {
         if (!s->m_target)
             return false;
         if (scenario == "live-fling" || scenario == "clamping-live-fling") {
-            s->m_touch = BouncingScroller::Touch();
-            s->setActivity(BouncingScroller::Activity::Idle, false);
+            s->m_touch = PlatformScroller::Touch();
+            s->setActivity(PlatformScroller::Activity::Idle, false);
             if (scenario == "live-fling") {
-                s->setPhysics(BouncingScroller::Bouncing);
+                s->setPhysics(PlatformScroller::Bouncing);
                 return liveFling(s, s->minExtent(), outPath);
             }
-            s->setPhysics(BouncingScroller::Clamping);
+            s->setPhysics(PlatformScroller::Clamping);
             return clampingLiveFling(s, s->minExtent(), outPath);
         }
-        const BouncingScroller::Physics physicsBefore = s->physics();
+        const PlatformScroller::Physics physicsBefore = s->physics();
         s->m_testMode = true;
         s->stopClock();
         s->m_testDpr = 0;
@@ -735,7 +735,7 @@ public:
 
     // live-fling: a fling of 3000 lp/s from 1000 on the real frame clock (FrameClock,
     // sub-ms), logged per frame; writes the CSV and quits when the fling has ended
-    static bool liveFling(BouncingScroller *s, double min, const QString &outPath)
+    static bool liveFling(PlatformScroller *s, double min, const QString &outPath)
     {
         auto *out = new QString(QStringLiteral("# scenario=live-fling min=0 max=%1 viewport=%2 dpr=%3 offset=%4\n"
                                                "# velocity=3000\n")
@@ -746,7 +746,7 @@ public:
             *out += QString::number(t, 'g', 10) + ',' + QString::number(p - min, 'g', 10) + '\n';
         };
         s->goBallistic(3000);
-        QObject::connect(s, &BouncingScroller::scrollingChanged, s, [s, out, outPath] {
+        QObject::connect(s, &PlatformScroller::scrollingChanged, s, [s, out, outPath] {
             s->m_frameLog = {};
             QFile f(outPath);
             const bool ok = !outPath.isEmpty() && f.open(QIODevice::WriteOnly | QIODevice::Truncate);
@@ -765,7 +765,7 @@ public:
     // frame clock, which runs into the bottom edge and stretches the content. Logged per
     // frame: the fling as "t_ms,pixels", then after "# stretch" the stretch's animation as
     // "t_ms,stretch" with its own t = 0 at the frame of the impact. Quits when that is done.
-    static bool clampingLiveFling(BouncingScroller *s, double min, const QString &outPath)
+    static bool clampingLiveFling(PlatformScroller *s, double min, const QString &outPath)
     {
         const double max = s->maxExtent() - min;
         const auto out = std::make_shared<QString>(
@@ -796,7 +796,7 @@ public:
     }
 };
 
-bool runPhysicsTest(BouncingScroller *scroller, const QString &scenario, const QString &outPath)
+bool runPhysicsTest(PlatformScroller *scroller, const QString &scenario, const QString &outPath)
 {
     return scroller && PhysicsTest::runAll(scroller, scenario, outPath);
 }

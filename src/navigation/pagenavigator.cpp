@@ -9,7 +9,7 @@
 
 #include "pagenavigator.h"
 
-#include "bouncingscroller.h"
+#include "platformscroller.h"
 #include "frameclock.h"
 #include "framelog.h"
 #include "systemback_p.h"
@@ -244,13 +244,13 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
     r->id = m_nextId++;
     r->frame = frame;
     r->page = page;
-    r->scroller = qobject_cast<BouncingScroller *>(page->property("scroller").value<QObject *>());
+    r->scroller = qobject_cast<PlatformScroller *>(page->property("scroller").value<QObject *>());
     const int id = r->id;
     r->controller.onStatusChanged = [this, id](Status status) { onStatus(id, status); };
-    if (BouncingScroller *s = r->scroller) {
-        connect(s, &BouncingScroller::edgeDragStarted, this, [this, id](qreal x, qreal, qreal) { onEdgeStart(id, x); });
-        connect(s, &BouncingScroller::edgeDragUpdated, this, [this, id](qreal x, qreal, qreal) { onEdgeUpdate(id, x); });
-        connect(s, &BouncingScroller::edgeDragEnded, this, [this, id, s](qreal, qreal, qreal t) {
+    if (PlatformScroller *s = r->scroller) {
+        connect(s, &PlatformScroller::edgeDragStarted, this, [this, id](qreal x, qreal, qreal) { onEdgeStart(id, x); });
+        connect(s, &PlatformScroller::edgeDragUpdated, this, [this, id](qreal x, qreal, qreal) { onEdgeUpdate(id, x); });
+        connect(s, &PlatformScroller::edgeDragEnded, this, [this, id, s](qreal, qreal, qreal t) {
             LsqVelocityTracker tracker;
             for (const QVariant &v : s->edgeSamples()) {
                 const QVariantMap sample = v.toMap();
@@ -259,7 +259,7 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
             }
             onEdgeEnd(id, tracker, t);
         });
-        connect(s, &BouncingScroller::edgeDragCanceled, this, [this, id] { onEdgeCancel(id); });
+        connect(s, &PlatformScroller::edgeDragCanceled, this, [this, id] { onEdgeCancel(id); });
     }
     m_routes.push_back(std::move(route));
     return r;
@@ -871,7 +871,7 @@ bool PageNavigator::childMouseEventFilter(QQuickItem *, QEvent *event)
     }
 }
 
-// from the global position, like BouncingScroller: the same as scenePosition() when Qt
+// from the global position, like PlatformScroller: the same as scenePosition() when Qt
 // delivers, and also right for events a test sends to the window itself
 QPointF PageNavigator::edgeScenePosition(const QEventPoint &point) const
 {
@@ -1204,7 +1204,7 @@ void PageNavigator::layout()
         r->frame->setProperty("shadowAlpha", shadowAlpha);
         r->frame->setProperty("barrierAlpha", barrierAlpha);
         r->frame->setProperty("barrierAbsorbs", ps == Status::Forward || ps == Status::Completed);
-        if (BouncingScroller *s = r->scroller) {
+        if (PlatformScroller *s = r->scroller) {
             s->setContentIgnored(ps == Status::Reverse || lin);
             s->setHitShift(hitShift);
             // the strip at the navigator's left edge, which is the page's once it has arrived
@@ -1238,10 +1238,10 @@ void PageNavigator::itemChange(ItemChange change, const ItemChangeData &value)
     }
     if (change == ItemVisibleHasChanged && !value.boolValue) {
         systemBackCancelled();
-        QList<QPointer<BouncingScroller>> scrollers;
+        QList<QPointer<PlatformScroller>> scrollers;
         for (const auto &r : m_routes)
             scrollers.append(r->scroller);
-        for (const QPointer<BouncingScroller> &s : scrollers)
+        for (const QPointer<PlatformScroller> &s : scrollers)
             if (s)
                 s->cancelTouch();
         if (m_edgeTouch.state == EdgeTouch::Dragging) {

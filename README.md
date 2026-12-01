@@ -85,7 +85,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | QML module | Link target | What it has |
 |---|---|---|
 | `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames) and `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks). See [docs/core.md](docs/core.md) |
-| `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping` |
+| `NativeExtras.Physics` | `NativeExtras::Physics` | `PlatformScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute`; on Android by default with Android's transition and its predictive back transition, a port of Flutter's `MaterialPageRoute` there (`pageTransition` selects either) |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
 | `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
@@ -124,7 +124,7 @@ Window {
 
             // PageNavigator looks for a property with this name: the scroller takes every
             // touch over the page, so the back swipe competes with scrolling in it
-            readonly property BouncingScroller scroller: BouncingScroller {
+            readonly property PlatformScroller scroller: PlatformScroller {
                 target: list
                 tapEnabled: true
                 onTapped: (x, y) => {
@@ -158,9 +158,9 @@ Things to know:
 - Set `QML_NO_TOUCH_COMPRESSION=1` before creating the application (see
   `tests/auto/main.cpp`). Qt Quick otherwise merges touch moves per frame, and the scroll
   physics need every event.
-- `BouncingScroller` takes every touch over its target: rows get `tapped(x, y)`; controls
+- `PlatformScroller` takes every touch over its target: rows get `tapped(x, y)`; controls
   inside the list get no touches. One finger at a time.
-- `BouncingScroller.physics` is `BouncingScroller.Platform` unless set: Android's behavior
+- `PlatformScroller.physics` is `PlatformScroller.Platform` unless set: Android's behavior
   on Android, the iOS one everywhere else, desktop included. Set `Bouncing` or `Clamping`
   to have one of them on every platform. With `Clamping`, a list that does not fill the
   window should have `clip: true`: the stretch draws its content up to 3.2 % of the list's

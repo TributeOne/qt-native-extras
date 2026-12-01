@@ -43,8 +43,8 @@ New top-level directories need a reason that none of the above covers.
 | Module directory | lowercase, one word | `src/physics` |
 | QML module URI | `NativeExtras.<Module>` | `NativeExtras.Physics` |
 | CMake target to link | `NativeExtras::<Module>` | `NativeExtras::Physics` |
-| C++ file | lowercase class name, no separators | `bouncingscroller.h`, `bouncingscroller.cpp` |
-| Private header | suffix `_p.h` | `bouncingscroller_p.h` |
+| C++ file | lowercase class name, no separators | `platformscroller.h`, `platformscroller.cpp` |
+| Private header | suffix `_p.h` | `platformscroller_p.h` |
 | Platform backend | suffix per platform; `_darwin` for iOS and macOS together | `mediasession_ios.mm`, `_macos.mm`, `_darwin.mm`, `_android.cpp`, `_linux.cpp`, `_stub.cpp` |
 | Swift file | PascalCase, named after its main type | `MediaSessionController.swift` |
 | Java file | PascalCase, named after its class | `SystemBackCallback.java` |

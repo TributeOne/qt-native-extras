@@ -51,7 +51,7 @@ class StretchTransform;
 // the page) and so handles the move first.
 //
 // Flings run on the shared FrameClock (frameclock.h).
-class BouncingScroller : public QQuickItem
+class PlatformScroller : public QQuickItem
 {
     Q_OBJECT
     QML_ELEMENT
@@ -85,8 +85,8 @@ public:
     enum Physics { Platform, Bouncing, Clamping };
     Q_ENUM(Physics)
 
-    explicit BouncingScroller(QQuickItem *parent = nullptr);
-    ~BouncingScroller() override;
+    explicit PlatformScroller(QQuickItem *parent = nullptr);
+    ~PlatformScroller() override;
 
     QQuickItem *target() const { return m_target; }
     void setTarget(QQuickItem *target);

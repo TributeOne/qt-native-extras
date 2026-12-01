@@ -74,7 +74,7 @@ public:
     explicit FrameLog(QObject *parent = nullptr);
     ~FrameLog() override;
 
-    // what is running now; called by BouncingScroller and PageNavigator per step
+    // what is running now; called by PlatformScroller and PageNavigator per step
     static void note(Activity activity);
     // Time from a page change request to its first moving frame, which the episodes leave
     // out (an episode starts with its first frame): QML calls navStart where the request

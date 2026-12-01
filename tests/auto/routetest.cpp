@@ -2,7 +2,7 @@
 // Page transition test of the test host (--route-test=<scenario|all>
 // [--route-out=<file or directory>]): drives the host's own functions (openItem, goBack in
 // Main.qml), real QTouchEvents sent to the window (Qt's delivery, the page's
-// BouncingScroller, its gesture arena) and the navigators' frameTick() on a fixed 1 ms
+// PlatformScroller, its gesture arena) and the navigators' frameTick() on a fixed 1 ms
 // grid, and reads back the real item positions: the pages' x in the navigator, the
 // barrier's and the shadow's colour alpha. tools/compare_route.py checks the CSVs against
 // tools/flutter_ref.py route/backswipe.
@@ -17,7 +17,7 @@
 // - an AppShell whose ShellTabs hold those navigators;
 // - openInsetPage(plain): pushes a list page whose margins are AppShell.topInset and
 //   AppShell.bottomInset and that sets no NavigationBar property, as a plain ListView or
-//   with a BouncingScroller; setTopTitle(title) and addTopAction() set NavigationBar
+//   with a PlatformScroller; setTopTitle(title) and addTopAction() set NavigationBar
 //   properties of the top page.
 //
 // The bar model: while the test runs, the shell's backend is TestShellBackend
@@ -44,7 +44,7 @@
 #include "routetest.h"
 
 #include "appshell.h"
-#include "bouncingscroller.h"
+#include "platformscroller.h"
 #include "pagenavigator.h"
 #include "systemback_p.h"
 #include "testshellbackend.h"
@@ -1282,7 +1282,7 @@ private:
         goBack();
         settle();
 
-        // BouncingScroller pages keep their own rule: the place relative to the content's
+        // PlatformScroller pages keep their own rule: the place relative to the content's
         // start, so the top stays the top and a scrolled list moves with the margin
         openInsetPage(false);
         QQuickItem *bouncing = topPage(a);
@@ -1291,11 +1291,11 @@ private:
         const bool staysAtTop = near(contentY(bouncing), -120);
         bouncing->setProperty("contentY", 300);
         backend->reportInsets(0, 100, 80);
-        c("insets: BouncingScroller page as before (top stays the top, a scrolled list keeps its place in the content)",
+        c("insets: PlatformScroller page as before (top stays the top, a scrolled list keeps its place in the content)",
           startsAtTop && staysAtTop && near(contentY(bouncing), 320), where(bouncing));
         bouncing->setProperty("contentY", restEnd(bouncing));
         backend->reportInsets(0, 100, 140);
-        c("insets: BouncingScroller page at its end stays there", near(contentY(bouncing), restEnd(bouncing)),
+        c("insets: PlatformScroller page at its end stays there", near(contentY(bouncing), restEnd(bouncing)),
           where(bouncing));
         goBack();
         settle();
@@ -1591,7 +1591,7 @@ private:
         // pages ignore touches while the drop animation runs (user gesture)
         advance(100);
         press(QPointF(200, y));
-        const bool rootTook = rootScroller()->m_touch.state != BouncingScroller::Touch::None;
+        const bool rootTook = rootScroller()->m_touch.state != PlatformScroller::Touch::None;
         advance(40);
         release(QPointF(200, y));
         c("drop animation: pages ignore touches", !rootTook && pushes() == 1, barInfo());

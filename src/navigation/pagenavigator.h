@@ -24,7 +24,7 @@
 
 namespace NativeExtras {
 
-class BouncingScroller;
+class PlatformScroller;
 
 // A page stack that moves like Flutter 3.41.7's Navigator: with CupertinoPageRoutes on iOS
 // (docs/flutter-reference.md section 6; replaces StackView, whose transitions cannot follow a
@@ -66,7 +66,7 @@ class BouncingScroller;
 //
 // The edge strip (Flutter: a translucent _CupertinoBackGestureDetector over the page) has two
 // implementations, chosen per page:
-// - a page that declares `property BouncingScroller scroller`: the scroller takes every touch
+// - a page that declares `property PlatformScroller scroller`: the scroller takes every touch
 //   over the page anyway, so the strip's horizontal drag is a member of its gesture arena
 //   (against the vertical scroll drag and a row tap), and the route's pointer rules go
 //   through it too;
@@ -190,7 +190,7 @@ private:
         int id = 0;
         QQuickItem *frame = nullptr;
         QQuickItem *page = nullptr;
-        QPointer<BouncingScroller> scroller;
+        QPointer<PlatformScroller> scroller;
         flutter::AnimationController controller;
         double tickerStart = qQNaN();  // frame time of t = 0, NaN = the next frame
         int tickerSerial = 0;          // controller.simulationSerial() the ticker started for

@@ -9,7 +9,7 @@
 
 namespace NativeExtras {
 
-// One clock for all Flutter-style animations (BouncingScroller's flings, PageNavigator's
+// One clock for all Flutter-style animations (PlatformScroller's flings, PageNavigator's
 // page transitions), like Flutter's SchedulerBinding with its frame time stamp.
 //
 // It ticks once per frame from Qt Quick's animation driver: that call sits at the right

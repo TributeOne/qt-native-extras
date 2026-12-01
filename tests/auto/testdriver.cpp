@@ -5,7 +5,7 @@
 #include "routetest.h"
 #include "testshellbackend.h"
 
-#include "bouncingscroller.h"
+#include "platformscroller.h"
 #include "pagenavigator.h"
 
 #include <QQuickWindow>
@@ -21,7 +21,7 @@ bool TestDriver::runPhysicsTest(QQuickItem *scroller, const QString &scenario,
         if (auto *shell = scroller->window()->findChild<AppShell *>())
             TestShellBackend::install(shell);
     }
-    return NativeExtras::runPhysicsTest(qobject_cast<BouncingScroller *>(scroller), scenario,
+    return NativeExtras::runPhysicsTest(qobject_cast<PlatformScroller *>(scroller), scenario,
                                         outPath);
 }
 

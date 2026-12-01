@@ -19,7 +19,7 @@
 // Port of Flutter 3.41.7's iOS scroll physics (BouncingScrollPhysics, decelerationRate
 // normal) and, in the last part of this file, of its Android scroll behavior, following
 // docs/flutter-reference.md and tools/flutter_ref.py line by line. No Qt in
-// here: BouncingScroller feeds it touch deltas and frame times and writes the result back.
+// here: PlatformScroller feeds it touch deltas and frame times and writes the result back.
 // Units: logical pixels, seconds for simulations, milliseconds for event timestamps.
 // `pixels` grows towards the end of the content (Qt's contentY); a finger delta is
 // positive when the finger moves down.

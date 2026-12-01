@@ -6,7 +6,7 @@
 
 int main(int argc, char *argv[])
 {
-    // Qt Quick merges touch moves until the next frame; BouncingScroller needs every
+    // Qt Quick merges touch moves until the next frame; PlatformScroller needs every
     // event's raw delta and timestamp (the overscroll friction is applied per event)
     qputenv("QML_NO_TOUCH_COMPRESSION", "1");
     // 120 Hz on ProMotion devices; has to come before the application object, and on

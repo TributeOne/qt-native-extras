@@ -7,14 +7,14 @@ import NativeExtras.Physics
 import NativeExtras.Shell
 
 // The start page: one row per entry of the table of pages (Main.qml). The list scrolls
-// with BouncingScroller, which takes every touch, so a row tap comes from the scroller.
+// with PlatformScroller, which takes every touch, so a row tap comes from the scroller.
 ListView {
     id: list
 
     required property list<PageEntry> pages
     // PageNavigator looks for a property with this name: the scroller takes every touch
     // over the page, so the back swipe and the route's touch rules go through it
-    readonly property BouncingScroller scroller: BouncingScroller {
+    readonly property PlatformScroller scroller: PlatformScroller {
         target: list
         tapEnabled: true
         onTapped: (x, y) => {

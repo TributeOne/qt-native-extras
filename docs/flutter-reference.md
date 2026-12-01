@@ -1,6 +1,6 @@
 # Flutter Reference: Scrolling and Page Transitions on iOS and Android
 
-> **Note.** This document summarizes behavior of the Flutter framework ([flutter/flutter](https://github.com/flutter/flutter), BSD-3-Clause, Copyright 2014 The Flutter Authors; see `THIRD_PARTY_NOTICES.md`). It is the reference that `flutterphysics.*`, `bouncingscroller.*`, `flutterroute.*`, `pagenavigator.*` and `tools/flutter_ref.py` were ported from.
+> **Note.** This document summarizes behavior of the Flutter framework ([flutter/flutter](https://github.com/flutter/flutter), BSD-3-Clause, Copyright 2014 The Flutter Authors; see `THIRD_PARTY_NOTICES.md`). It is the reference that `flutterphysics.*`, `platformscroller.*`, `flutterroute.*`, `pagenavigator.*` and `tools/flutter_ref.py` were ported from.
 
 Authoritative template for the Qt port. Sections 1 to 9 hold the default behavior on `TargetPlatform.iOS`, sections 10 to 16 Android scrolling and section 17 the Android page transition, each without customization.
 
@@ -350,7 +350,7 @@ if (animateForward) {
 
 ## 10. Android scrolling: which classes apply
 
-Sections 10 to 16 are the template for `BouncingScroller` with `physics: Clamping`: the default behavior of a vertical `Scrollable` on `TargetPlatform.android` in a `MaterialApp` with Material 3, without customization. Version, source, units and sign conventions are those of the top of this document; paths are again relative to `packages/flutter/lib/src/`.
+Sections 10 to 16 are the template for `PlatformScroller` with `physics: Clamping`: the default behavior of a vertical `Scrollable` on `TargetPlatform.android` in a `MaterialApp` with Material 3, without customization. Version, source, units and sign conventions are those of the top of this document; paths are again relative to `packages/flutter/lib/src/`.
 
 ```
 // material/app.dart:1153             MaterialApp: scrollBehavior ?? const MaterialScrollBehavior()

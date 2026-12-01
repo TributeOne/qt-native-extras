@@ -93,7 +93,7 @@ row stays above the accessory bar or the keyboard that came up). This holds for 
 page of a tab, covered pages and tabs that are not shown included, with both backends
 and whether or not there is a scroll edge effect. A list that was scrolled somewhere else
 keeps its place, and a list that is moving (under a finger or in a fling) is not touched.
-Lists with a `BouncingScroller` did this for their top before and behave as they did.
+Lists with a `PlatformScroller` did this for their top before and behave as they did.
 The list is found as for the [scroll edge effect](#scroll-edge-effect): the page itself
 if it is a `Flickable`, else the first `Flickable` among its descendants that is not
 hidden, looked up when the shell takes the page over and again when its tab is shown; a

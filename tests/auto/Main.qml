@@ -60,7 +60,7 @@ Window {
     }
 
     // A list page whose margins are the insets the shell gives it (AppShell.topInset), also
-    // while a test runs: a plain ListView, or one with a BouncingScroller. It sets no
+    // while a test runs: a plain ListView, or one with a PlatformScroller. It sets no
     // NavigationBar property.
     function openInsetPage(plain) {
         stack.push(plain === true ? plainPage : insetPage, {}, true);
@@ -176,12 +176,12 @@ Window {
         }
     }
 
-    // A page: a ListView scrolled by a BouncingScroller, so the ListView itself is not
+    // A page: a ListView scrolled by a PlatformScroller, so the ListView itself is not
     // interactive. PageNavigator finds the scroller through the property of that name.
     component ScrollPage: ListView {
         id: page
 
-        readonly property BouncingScroller scroller: BouncingScroller {
+        readonly property PlatformScroller scroller: PlatformScroller {
             target: page
         }
 

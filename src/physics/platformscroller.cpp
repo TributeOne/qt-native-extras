@@ -6,7 +6,7 @@
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
 
-#include "bouncingscroller.h"
+#include "platformscroller.h"
 
 #include "frameclock.h"
 #include "framelog.h"
@@ -55,30 +55,30 @@ private:
     double m_origin = 0.0;
 };
 
-BouncingScroller::BouncingScroller(QQuickItem *parent) : QQuickItem(parent)
+PlatformScroller::PlatformScroller(QQuickItem *parent) : QQuickItem(parent)
 {
     setAcceptTouchEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
 }
 
-BouncingScroller::~BouncingScroller()
+PlatformScroller::~PlatformScroller()
 {
     stopClock();
     FrameClock::instance()->unsubscribe(&m_stretchClock);
 }
 
-void BouncingScroller::startClock()
+void PlatformScroller::startClock()
 {
     if (!FrameClock::instance()->isSubscribed(this))
         FrameClock::instance()->subscribe(this, [this](double t) { frameTick(t); });
 }
 
-void BouncingScroller::stopClock()
+void PlatformScroller::stopClock()
 {
     FrameClock::instance()->unsubscribe(this);
 }
 
-void BouncingScroller::setContentIgnored(bool ignored)
+void PlatformScroller::setContentIgnored(bool ignored)
 {
     if (ignored == m_contentIgnored)
         return;
@@ -86,7 +86,7 @@ void BouncingScroller::setContentIgnored(bool ignored)
     emit contentIgnoredChanged();
 }
 
-void BouncingScroller::setHitShift(qreal shift)
+void PlatformScroller::setHitShift(qreal shift)
 {
     if (shift == m_hitShift)
         return;
@@ -96,7 +96,7 @@ void BouncingScroller::setHitShift(qreal shift)
     emit hitShiftChanged();
 }
 
-void BouncingScroller::setEdgeGesture(bool enabled, qreal width, QQuickItem *reference)
+void PlatformScroller::setEdgeGesture(bool enabled, qreal width, QQuickItem *reference)
 {
     if (enabled == m_edgeEnabled && width == m_edgeWidth && reference == m_edgeReference)
         return;
@@ -119,7 +119,7 @@ void BouncingScroller::setEdgeGesture(bool enabled, qreal width, QQuickItem *ref
 }
 
 // pos in this item's coordinates; the strip spans the reference's height
-bool BouncingScroller::inEdgeStrip(QPointF pos) const
+bool PlatformScroller::inEdgeStrip(QPointF pos) const
 {
     if (!m_edgeEnabled)
         return false;
@@ -131,12 +131,12 @@ bool BouncingScroller::inEdgeStrip(QPointF pos) const
 
 // Qt Quick hit-tests items outside their parents' bounds unless a parent clips, so the
 // strip gets its touches even where the page has not slid in yet
-bool BouncingScroller::contains(const QPointF &point) const
+bool PlatformScroller::contains(const QPointF &point) const
 {
     return QQuickItem::contains(point) || (m_edgeReference && inEdgeStrip(point) && point.x() < 0);
 }
 
-void BouncingScroller::cancelTouch()
+void PlatformScroller::cancelTouch()
 {
     if (m_touch.state == Touch::None)
         return;
@@ -148,7 +148,7 @@ void BouncingScroller::cancelTouch()
     ungrabMouse();
 }
 
-void BouncingScroller::setTarget(QQuickItem *target)
+void PlatformScroller::setTarget(QQuickItem *target)
 {
     if (target == m_target)
         return;
@@ -170,22 +170,22 @@ void BouncingScroller::setTarget(QQuickItem *target)
         m_bottomMargin = prop("bottomMargin");
         m_hasMargins = m_topMargin.isValid() && m_bottomMargin.isValid();
         if (!m_contentY.isValid() || !m_originY.isValid() || !m_contentHeight.isValid())
-            qWarning("BouncingScroller: target is not a Flickable");
+            qWarning("PlatformScroller: target is not a Flickable");
         m_content = target->property("contentItem").value<QQuickItem *>();
         target->setProperty("interactive", false);
         // a layer over the content, not inside it
         setParentItem(target);
         setPosition(QPointF(m_hitShift, 0));
         setZ(1);
-        connect(target, &QQuickItem::widthChanged, this, &BouncingScroller::syncSize);
-        connect(target, &QQuickItem::heightChanged, this, &BouncingScroller::syncSize);
+        connect(target, &QQuickItem::widthChanged, this, &PlatformScroller::syncSize);
+        connect(target, &QQuickItem::heightChanged, this, &PlatformScroller::syncSize);
         syncSize();
         const QMetaObject &me = staticMetaObject;
         const QMetaMethod dims = me.method(me.indexOfSlot("onDimensionsChanged()"));
         for (const QMetaProperty &p : { m_contentHeight, m_bottomMargin })
             if (p.hasNotifySignal())
                 connect(target, p.notifySignal(), this, dims);
-        connect(target, &QQuickItem::heightChanged, this, &BouncingScroller::onDimensionsChanged);
+        connect(target, &QQuickItem::heightChanged, this, &PlatformScroller::onDimensionsChanged);
         if (m_hasMargins && m_topMargin.hasNotifySignal() && m_contentY.hasNotifySignal()) {
             m_lastTopMargin = m_topMargin.read(target).toDouble();
             m_lastContentY = pixels();
@@ -196,7 +196,7 @@ void BouncingScroller::setTarget(QQuickItem *target)
     emit targetChanged();
 }
 
-void BouncingScroller::syncSize()
+void PlatformScroller::syncSize()
 {
     if (m_target)
         setSize(m_target->size());
@@ -205,14 +205,14 @@ void BouncingScroller::syncSize()
 // The top margin (bar insets) is part of the scrolled content in Flutter's terms (padding):
 // keep the position relative to the content start, e.g. the top stays the top when the
 // native bars report their insets after start.
-void BouncingScroller::onContentYChanged()
+void PlatformScroller::onContentYChanged()
 {
     // a move from Flickable's own clamp to the new margin does not count
     if (m_topMargin.read(m_target).toDouble() == m_lastTopMargin)
         m_lastContentY = pixels();
 }
 
-void BouncingScroller::onTopMarginChanged()
+void PlatformScroller::onTopMarginChanged()
 {
     const double top = m_topMargin.read(m_target).toDouble();
     const double shift = top - m_lastTopMargin;
@@ -224,7 +224,7 @@ void BouncingScroller::onTopMarginChanged()
 }
 
 // IdleScrollActivity.applyNewDimensions: goBallistic(0), which springs back if out of range
-void BouncingScroller::onDimensionsChanged()
+void PlatformScroller::onDimensionsChanged()
 {
     if (m_activity == Activity::Idle && !m_testMode && outOfRange(pixels(), minExtent(), maxExtent()))
         goBallistic(0.0);
@@ -232,26 +232,26 @@ void BouncingScroller::onDimensionsChanged()
 
 // ---------------------------------------------------------------- scroll position
 
-double BouncingScroller::pixels() const
+double PlatformScroller::pixels() const
 {
     return m_target ? m_contentY.read(m_target).toDouble() : 0.0;
 }
 
-void BouncingScroller::setPixels(double pixels)
+void PlatformScroller::setPixels(double pixels)
 {
     if (m_target && pixels != this->pixels())
         m_contentY.write(m_target, pixels);
 }
 
 // contentY at the top and at the bottom of the content, margins included
-double BouncingScroller::minExtent() const
+double PlatformScroller::minExtent() const
 {
     if (!m_target)
         return 0.0;
     return m_originY.read(m_target).toDouble() - (m_hasMargins ? m_topMargin.read(m_target).toDouble() : 0.0);
 }
 
-double BouncingScroller::maxExtent() const
+double PlatformScroller::maxExtent() const
 {
     if (!m_target)
         return 0.0;
@@ -260,12 +260,12 @@ double BouncingScroller::maxExtent() const
     return std::max(minExtent(), end); // short content: max = min, it still bounces
 }
 
-double BouncingScroller::viewport() const
+double PlatformScroller::viewport() const
 {
     return m_target ? m_target->height() : 0.0;
 }
 
-double BouncingScroller::devicePixelRatio() const
+double PlatformScroller::devicePixelRatio() const
 {
     if (m_testMode && m_testDpr > 0)
         return m_testDpr;
@@ -274,14 +274,14 @@ double BouncingScroller::devicePixelRatio() const
 
 // ---------------------------------------------------------------- physics
 
-bool BouncingScroller::clamping() const
+bool PlatformScroller::clamping() const
 {
     if (m_physics != Platform)
         return m_physics == Clamping;
     return QOperatingSystemVersion::currentType() == QOperatingSystemVersion::Android;
 }
 
-void BouncingScroller::setPhysics(Physics physics)
+void PlatformScroller::setPhysics(Physics physics)
 {
     if (physics == m_physics)
         return;
@@ -304,7 +304,7 @@ void BouncingScroller::setPhysics(Physics physics)
 // ScrollPosition.setPixels (scroll_position.dart:366-400) with the notifications the
 // StretchingOverscrollIndicator listens to, in Flutter's order: the update, then the
 // overscroll
-double BouncingScroller::clampedMove(double value, double velocity, bool drag)
+double PlatformScroller::clampedMove(double value, double velocity, bool drag)
 {
     const double p = pixels();
     if (value == p)
@@ -322,7 +322,7 @@ double BouncingScroller::clampedMove(double value, double velocity, bool drag)
     return overscroll;
 }
 
-void BouncingScroller::syncStretch()
+void PlatformScroller::syncStretch()
 {
     if (m_stretch.animationSerial() != m_stretchSerial) {
         m_stretchSerial = m_stretch.animationSerial();
@@ -339,7 +339,7 @@ void BouncingScroller::syncStretch()
     applyStretch();
 }
 
-void BouncingScroller::stretchTick(double frameTime)
+void PlatformScroller::stretchTick(double frameTime)
 {
     if (!m_stretch.animating()) {
         FrameClock::instance()->unsubscribe(&m_stretchClock);
@@ -356,7 +356,7 @@ void BouncingScroller::stretchTick(double frameTime)
         m_stretchLog(elapsedUs / 1000.0, m_stretch.overscroll());
 }
 
-void BouncingScroller::applyStretch()
+void PlatformScroller::applyStretch()
 {
     const StretchScale stretch = stretchScale(m_stretch.overscroll());
     if (!m_content || (!m_stretchTransform && stretch.scale == 1.0))
@@ -365,7 +365,7 @@ void BouncingScroller::applyStretch()
         m_stretchTransform = new StretchTransform(this);
         m_stretchTransform->appendToItem(m_content);
         // the viewport's edge moves through the content while the stretch recedes
-        connect(m_content, &QQuickItem::yChanged, this, &BouncingScroller::applyStretch,
+        connect(m_content, &QQuickItem::yChanged, this, &PlatformScroller::applyStretch,
                 Qt::UniqueConnection);
     }
     const double top = -m_content->y();
@@ -373,7 +373,7 @@ void BouncingScroller::applyStretch()
 }
 
 // no stretch and no transform on the content
-void BouncingScroller::resetStretch()
+void PlatformScroller::resetStretch()
 {
     m_stretch = StretchController();
     m_stretchSerial = 0;
@@ -386,7 +386,7 @@ void BouncingScroller::resetStretch()
 
 // ---------------------------------------------------------------- activities
 
-void BouncingScroller::setActivity(Activity activity, bool ignorePointer)
+void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
 {
     const bool wasScrolling = scrolling();
     const bool wasDrag = m_activity == Activity::Drag;
@@ -410,7 +410,7 @@ void BouncingScroller::setActivity(Activity activity, bool ignorePointer)
 }
 
 // ScrollPositionWithSingleContext.hold: stop where we are, remember the fling's velocity
-void BouncingScroller::hold()
+void PlatformScroller::hold()
 {
     const double velocity = m_activity == Activity::Ballistic && m_sim ? m_sim->dx(m_simLastT) : 0.0;
     setActivity(Activity::Hold, false);
@@ -418,7 +418,7 @@ void BouncingScroller::hold()
 }
 
 // the vertical drag recognizer won: ScrollPositionWithSingleContext.drag
-void BouncingScroller::startDrag(double timestamp)
+void PlatformScroller::startDrag(double timestamp)
 {
     // ClampingScrollPhysics carries no momentum and has no start threshold
     const bool clamp = clamping();
@@ -432,7 +432,7 @@ void BouncingScroller::startDrag(double timestamp)
     setKeepMouseGrab(true);
 }
 
-void BouncingScroller::endDrag(double timestamp)
+void PlatformScroller::endDrag(double timestamp)
 {
     // DragGestureRecognizer._checkEnd, then ScrollDragController.end
     const bool clamp = clamping();
@@ -448,7 +448,7 @@ void BouncingScroller::endDrag(double timestamp)
     goBallistic(velocity);
 }
 
-void BouncingScroller::goBallistic(double velocity, double startFrame)
+void PlatformScroller::goBallistic(double velocity, double startFrame)
 {
     const double p = pixels(), lo = minExtent(), hi = maxExtent();
     // ScrollPosition.shouldIgnorePointer at this moment becomes the fling's flag
@@ -476,7 +476,7 @@ void BouncingScroller::goBallistic(double velocity, double startFrame)
 
 // BallisticScrollActivity driven by AnimationController._tick: t is the time since the
 // first frame; when done, goBallistic(0) starts a spring if still out of range
-void BouncingScroller::frameTick(double frameTime)
+void PlatformScroller::frameTick(double frameTime)
 {
     if (m_activity != Activity::Ballistic || !m_sim) {
         stopClock();
@@ -515,14 +515,14 @@ void BouncingScroller::frameTick(double frameTime)
 
 // ---------------------------------------------------------------- gesture arena
 
-void BouncingScroller::addSample(QPointF scene, double timestamp)
+void PlatformScroller::addSample(QPointF scene, double timestamp)
 {
     if (m_touch.samples.size() >= 64)
         m_touch.samples.removeFirst();
     m_touch.samples.append(QVariantMap { { "t", timestamp }, { "x", scene.x() }, { "y", scene.y() } });
 }
 
-bool BouncingScroller::pointerDown(QPointF pos, double timestamp)
+bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
 {
     if (!m_target || m_touch.state != Touch::None)
         return false; // one finger at a time
@@ -568,7 +568,7 @@ bool BouncingScroller::pointerDown(QPointF pos, double timestamp)
     return true;
 }
 
-void BouncingScroller::startEdgeDrag(QPointF scene, double timestamp)
+void PlatformScroller::startEdgeDrag(QPointF scene, double timestamp)
 {
     m_touch.tap = false;
     m_touch.state = Touch::Edge;
@@ -581,7 +581,7 @@ void BouncingScroller::startEdgeDrag(QPointF scene, double timestamp)
         emit edgeDragStarted(scene.x(), scene.y(), timestamp);
 }
 
-void BouncingScroller::pointerMove(QPointF pos, double timestamp)
+void PlatformScroller::pointerMove(QPointF pos, double timestamp)
 {
     if (m_touch.state == Touch::None || m_touch.state == Touch::Done)
         return;
@@ -646,7 +646,7 @@ void BouncingScroller::pointerMove(QPointF pos, double timestamp)
         startDrag(timestamp); // DragStartBehavior.start: the travel so far is dropped
 }
 
-void BouncingScroller::pointerUp(QPointF pos, double timestamp)
+void PlatformScroller::pointerUp(QPointF pos, double timestamp)
 {
     switch (m_touch.state) {
     case Touch::None:
@@ -681,7 +681,7 @@ void BouncingScroller::pointerUp(QPointF pos, double timestamp)
     }
 }
 
-void BouncingScroller::pointerCancel(double timestamp)
+void PlatformScroller::pointerCancel(double timestamp)
 {
     switch (m_touch.state) {
     case Touch::None:
@@ -706,7 +706,7 @@ void BouncingScroller::pointerCancel(double timestamp)
 }
 
 // the scroll recognizer leaves the arena: cancel the hold (scrollable.dart _handleDragCancel)
-void BouncingScroller::rejectTouch()
+void PlatformScroller::rejectTouch()
 {
     if (m_activity == Activity::Hold)
         goBallistic(0.0);
@@ -714,7 +714,7 @@ void BouncingScroller::rejectTouch()
 
 // ---------------------------------------------------------------- Qt events
 
-void BouncingScroller::touchEvent(QTouchEvent *event)
+void PlatformScroller::touchEvent(QTouchEvent *event)
 {
     if (event->type() == QEvent::TouchCancel) {
         pointerCancel(m_touch.lastTimestamp);
@@ -744,13 +744,13 @@ void BouncingScroller::touchEvent(QTouchEvent *event)
     event->setAccepted(taken);
 }
 
-void BouncingScroller::touchUngrabEvent()
+void PlatformScroller::touchUngrabEvent()
 {
     pointerCancel(m_touch.lastTimestamp);
 }
 
 // the mouse drags like a finger (handy on macOS); trackpads send wheel events
-void BouncingScroller::mousePressEvent(QMouseEvent *event)
+void PlatformScroller::mousePressEvent(QMouseEvent *event)
 {
     if (m_touch.state != Touch::None || !pointerDown(event->position(), event->timestamp())) {
         event->ignore();
@@ -760,26 +760,26 @@ void BouncingScroller::mousePressEvent(QMouseEvent *event)
     event->accept();
 }
 
-void BouncingScroller::mouseMoveEvent(QMouseEvent *event)
+void PlatformScroller::mouseMoveEvent(QMouseEvent *event)
 {
     if (m_touch.id == m_mouseTouchId)
         pointerMove(event->position(), event->timestamp());
 }
 
-void BouncingScroller::mouseReleaseEvent(QMouseEvent *event)
+void PlatformScroller::mouseReleaseEvent(QMouseEvent *event)
 {
     if (m_touch.id == m_mouseTouchId)
         pointerUp(event->position(), event->timestamp());
 }
 
-void BouncingScroller::mouseUngrabEvent()
+void PlatformScroller::mouseUngrabEvent()
 {
     if (m_touch.id == m_mouseTouchId)
         pointerCancel(m_touch.lastTimestamp);
 }
 
 // wheel and trackpad: plain scrolling inside the range, no Flutter physics
-void BouncingScroller::wheelEvent(QWheelEvent *event)
+void PlatformScroller::wheelEvent(QWheelEvent *event)
 {
     if (m_touch.state != Touch::None || !m_target || m_contentIgnored) {
         event->ignore();

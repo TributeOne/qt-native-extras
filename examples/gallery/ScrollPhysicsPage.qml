@@ -7,7 +7,7 @@ import NativeExtras.Core
 import NativeExtras.Physics
 import NativeExtras.Shell
 
-// NativeExtras.Physics: a long list scrolled by BouncingScroller (drag, fling, and at both
+// NativeExtras.Physics: a long list scrolled by PlatformScroller (drag, fling, and at both
 // ends the bounce of iOS or the stretch of Android). The button in the bar switches between
 // the two behaviors, so both can be tried on one device; "Platform" is the default.
 // The ListView itself is not interactive; its margins are the shell's insets,
@@ -16,7 +16,7 @@ import NativeExtras.Shell
 ListView {
     id: list
 
-    readonly property BouncingScroller scroller: BouncingScroller {
+    readonly property PlatformScroller scroller: PlatformScroller {
         target: list
     }
 
@@ -38,7 +38,7 @@ ListView {
     ShellAction {
         id: physicsAction
 
-        // in the order of BouncingScroller.Physics
+        // in the order of PlatformScroller.Physics
         readonly property list<string> names: [qsTr("Platform"), qsTr("Bouncing"), qsTr("Clamping")]
 
         text: names[list.scroller.physics]

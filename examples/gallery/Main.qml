@@ -14,7 +14,7 @@ Window {
     readonly property list<PageEntry> pages: [
         PageEntry {
             title: qsTr("Scroll physics")
-            description: qsTr("BouncingScroller on a long list")
+            description: qsTr("PlatformScroller on a long list")
             page: Component {
                 ScrollPhysicsPage {}
             }
