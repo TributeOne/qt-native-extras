@@ -65,7 +65,7 @@ Early. The APIs are not stable and nothing is packaged.
 | App shell, native backend | iOS 26 or later; passed its hand test (`tests/manual/shell.md`) on iPhones with iOS 26.7 and iOS 27.2. The scroll edge effect is the system's on iOS 27 and drawn by Qt Quick on iOS 26 |
 | App shell, Qt Quick backend | Runs on macOS, iOS and Android |
 | Android | Edge to edge with the shell's insets, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
-| Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. Automated test of the platform-independent part. No other backends yet |
+| Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. macOS backend, run on macOS 15 under the control of a script; its hand test has not been done yet. Automated test of the platform-independent part. No Linux or Windows backend yet |
 | Android backends for the bars and the scroll physics; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
 The modules grow with what real apps need ([decision 0005](docs/decisions/0005-scope-driven-by-real-apps.md)).
@@ -85,7 +85,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute` |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
-| `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backend: iOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
+| `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
 
 Dependencies: Core ← Physics ← Navigation ← Shell. Media stands alone. Linking a module
 brings the ones it depends on. Shell's Qt Quick backend uses Qt Quick Controls.
@@ -213,7 +213,8 @@ The gallery shows every module on a page of its own, inside an `AppShell`:
 open build-macos/examples/gallery/NativeExtrasGallery.app
 ```
 
-On macOS it uses the Qt Quick backend of the shell.
+On macOS it uses the Qt Quick backend of the shell. Its Media page plays test tones and
+shows them in the system's Now Playing (`tests/manual/media.md` lists what to check).
 
 ### iOS (device build)
 

@@ -27,6 +27,9 @@ if(IOS)
     # highest directory that has targets using it, also through linking: a project that
     # adds this one with add_subdirectory() calls enable_language(OBJCXX Swift) itself.
     enable_language(OBJCXX Swift)
+elseif(APPLE)
+    # The macOS backends are Objective-C++; the same holds for a project that adds this one.
+    enable_language(OBJCXX)
 endif()
 
 # All modules end up below one directory laid out like their URIs (NativeExtras/Core, ...),

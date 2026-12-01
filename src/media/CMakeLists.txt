@@ -2,10 +2,13 @@
 # NativeExtras.Media: MediaSession, the app's entry in the system's media controls (lock
 # screen, Control Center, headphone buttons) with the audio session on iOS, and the media
 # notification with the audio focus on Android (Java classes that go into the app's package,
-# nativeextras_add_android_classes); no backend elsewhere yet. It never plays audio.
+# nativeextras_add_android_classes), and Now Playing with the media keys on macOS; no backend
+# elsewhere yet. It never plays audio.
 # Standalone: no dependency on the other modules.
 if(IOS)
     set(platform_sources mediasession_ios.mm ios/MediaSessionController.swift)
+elseif(APPLE)
+    set(platform_sources mediasession_macos.mm)
 elseif(ANDROID)
     set(platform_sources mediasession_android.cpp)
 else()
@@ -29,6 +32,13 @@ if(IOS)
     )
     target_link_libraries(NativeExtrasMedia PRIVATE
         "-framework UIKit" "-framework AVFoundation" "-framework MediaPlayer")
+endif()
+
+if(APPLE AND NOT IOS)
+    # ARC, which no generator turns on for CMake targets
+    set_source_files_properties(mediasession_macos.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(NativeExtrasMedia PRIVATE
+        "-framework AppKit" "-framework MediaPlayer")
 endif()
 
 if(ANDROID)

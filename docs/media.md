@@ -7,15 +7,18 @@ the audio session with its interruptions. It never plays audio
 a player or an audio engine of its own, mirrors what it plays into the session and
 follows the session's signals.
 
-Backends: iOS and Android. Everywhere else `available` is false and a session does nothing; its
-properties can still be set, so an app needs no platform checks.
+Backends: iOS, Android and macOS. Everywhere else `available` is false and a session does
+nothing; its properties can still be set, so an app needs no platform checks.
 
 Status: new. The platform-independent part is covered by an automated test
 (`tests/auto/mediasessiontest.cpp`). The iOS backend builds; it keeps the adapters and the
 interruption and route-change mapping that ran on a device in the experiment, but in
 this form it has not been run on a device yet. Its hand test is `tests/manual/media.md`. The
 Android backend was run in an emulator with Android 16, not yet on a device or on an older
-Android.
+Android. The macOS backend was run on macOS 15 with the gallery's Media page under the
+control of a script: the system's Now Playing took the item, its cover image, the state
+and the position, and commands sent through the system arrived. Its hand test (Control
+Center, the media keys, a headset) has not been done yet.
 
 ## Interface
 
@@ -66,9 +69,9 @@ MediaSession {
 | `playRequested()`, `pauseRequested()` | The system's play or pause button. A play/pause toggle (a headset's button) arrives as the one that fits `playbackState`: pause while `Playing`, play otherwise. |
 | `nextRequested()`, `previousRequested()` | The system's next or previous button. |
 | `seekRequested(position)` | The system's position slider; `position` in ms, within 0 and the duration. |
-| `interrupted()` | Something else took the audio (a phone call, another app). On iOS the system has silenced the app's audio; on Android the app has to pause. |
-| `interruptionEnded(shouldResume)` | The interruption is over; `shouldResume` says whether the system suggests to play on. |
-| `outputDisconnected()` | The output the audio played on is gone (headphones unplugged). Apps pause here. |
+| `interrupted()` | Something else took the audio (a phone call, another app). On iOS the system has silenced the app's audio; on Android the app has to pause. Never on macOS. |
+| `interruptionEnded(shouldResume)` | The interruption is over; `shouldResume` says whether the system suggests to play on. Never on macOS. |
+| `outputDisconnected()` | The output the audio played on is gone (headphones unplugged). Apps pause here. Never on macOS. |
 
 The session changes none of its properties by itself. A signal asks; the app acts on its
 player, and the properties follow from the player's state.
@@ -182,3 +185,22 @@ active before it is shown again.
   play or pause, next; no position slider). That part has not run anywhere yet.
 - An app that shrinks its code with R8 has to keep the classes in `nativeextras.media`
   and their native methods.
+
+## macOS
+
+- Shown through `MPNowPlayingInfoCenter` (Now Playing in Control Center and in the menu
+  bar), commands from `MPRemoteCommandCenter`: the buttons of Now Playing, the media keys
+  of the keyboard, headsets.
+- macOS has no audio session. The module sets up and activates nothing, and the app
+  declares nothing: no key in `Info.plist`, no entitlement.
+- In place of an audio session the system is told the state: `playbackState` goes to
+  `MPNowPlayingInfoCenter` as it is, `Stopped` included.
+- The system's controls show the app that started to play last. A session that is active
+  but has not played yet did not take them over from another app (seen on macOS 15).
+- `interrupted()`, `interruptionEnded()` and `outputDisconnected()` are never emitted.
+  macOS takes the audio from no app: apps play at the same time, also during a call. And
+  when an output goes away the system moves the audio to another one; the module does not
+  watch the outputs.
+- The system's stop command arrives as `pauseRequested()`.
+- With the environment variable `NATIVEEXTRAS_MEDIA_LOG` set, the module logs what Now
+  Playing holds after each change, and the commands that arrive.

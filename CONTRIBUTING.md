@@ -45,7 +45,7 @@ New top-level directories need a reason that none of the above covers.
 | CMake target to link | `NativeExtras::<Module>` | `NativeExtras::Physics` |
 | C++ file | lowercase class name, no separators | `bouncingscroller.h`, `bouncingscroller.cpp` |
 | Private header | suffix `_p.h` | `bouncingscroller_p.h` |
-| Platform backend | suffix per platform | `mediasession_ios.mm`, `_android.cpp`, `_linux.cpp`, `_stub.cpp` |
+| Platform backend | suffix per platform; `_darwin` for iOS and macOS together | `mediasession_ios.mm`, `_macos.mm`, `_darwin.mm`, `_android.cpp`, `_linux.cpp`, `_stub.cpp` |
 | Swift file | PascalCase, named after its main type | `MediaSessionController.swift` |
 | Java file | PascalCase, named after its class | `SystemBackCallback.java` |
 | QML file | PascalCase | `RouteFrame.qml` |

@@ -4,9 +4,9 @@
 qt_add_executable(NativeExtrasGallery main.cpp)
 
 # The Media page's player (it belongs to the gallery; NativeExtras.Media plays nothing):
-# AVAudioPlayer on iOS, MediaPlayer on Android, a silent stand-in elsewhere.
-if(IOS)
-    set(toneplayer_sources toneplayer_ios.mm)
+# AVAudioPlayer on iOS and macOS, MediaPlayer on Android, a silent stand-in elsewhere.
+if(APPLE)
+    set(toneplayer_sources toneplayer_darwin.mm)
 elseif(ANDROID)
     set(toneplayer_sources toneplayer_android.cpp)
 else()
@@ -49,7 +49,7 @@ set_target_properties(NativeExtrasGallery PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
-if(IOS OR ANDROID)
+if(APPLE OR ANDROID)
     # The test tones of the Media page's player. tools/make_tones.py generates them at
     # configure time instead of them being checked in.
     set(tone_dir ${CMAKE_CURRENT_BINARY_DIR}/audio)
@@ -66,6 +66,13 @@ if(IOS OR ANDROID)
     endif()
 endif()
 
+if(APPLE)
+    # as bundle files: AVAudioPlayer reads URLs, not qrc
+    target_sources(NativeExtrasGallery PRIVATE ${tones})
+    set_target_properties(NativeExtrasGallery PROPERTIES RESOURCE "${tones}")
+    target_link_libraries(NativeExtrasGallery PRIVATE "-framework AVFoundation")
+endif()
+
 if(IOS)
     # NATIVEEXTRAS_DEVELOPMENT_TEAM: see the top-level CMakeLists.txt
     if(NATIVEEXTRAS_DEVELOPMENT_TEAM)
@@ -80,12 +87,10 @@ if(IOS)
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
     )
 
-    # as bundle files: AVAudioPlayer reads URLs, not qrc
-    target_sources(NativeExtrasGallery PRIVATE ${tones})
-    set_target_properties(NativeExtrasGallery PROPERTIES RESOURCE "${tones}")
-
-    nativeextras_ios_backend(NativeExtrasGallery toneplayer_ios.mm)
-    target_link_libraries(NativeExtrasGallery PRIVATE "-framework AVFoundation")
+    nativeextras_ios_backend(NativeExtrasGallery toneplayer_darwin.mm)
+elseif(APPLE)
+    # ARC, which no generator turns on for CMake targets
+    set_source_files_properties(toneplayer_darwin.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 endif()
 
 if(ANDROID)

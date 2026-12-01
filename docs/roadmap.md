@@ -16,7 +16,7 @@ component wherever the platform has one users know
 | Physics (scroll) | iOS physics, verified | iOS physics | – | – | – |
 | Navigation (page transitions) | iOS transition, verified | iOS transition, system back with preview | – | – | – |
 | Shell (bars, search) | native on iOS 26 and 27 | Qt Quick backend | Qt Quick backend | Qt Quick backend | Qt Quick backend |
-| Media (media session) | native | native | – | – | – |
+| Media (media session) | native | native | native | – | – |
 
 "Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Linux or
 Windows. "–" means the module compiles nowhere else or does nothing there.
@@ -64,6 +64,10 @@ test in `tests/manual/media.md`) and Android versions before 16.
   comes before the work.
 
 ## 5. Desktop: media session
+
+The macOS backend is built and was run on macOS 15 under the control of a script
+([media.md](media.md#macos)). Open: its hand test in `tests/manual/media.md` (Control
+Center, the media keys, a headset), and Linux and Windows.
 
 - macOS backend (the system's Now Playing; works on current macOS, no Liquid Glass
   needed).

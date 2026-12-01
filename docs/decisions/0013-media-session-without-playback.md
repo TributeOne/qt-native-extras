@@ -31,7 +31,7 @@ the other.
 
 - The interface maps to MPNowPlayingInfoCenter and MPRemoteCommandCenter (iOS, macOS),
   MediaSession (Android), MPRIS (Linux) and the system media transport controls (Windows);
-  the iOS and Android backends exist so far.
+  the iOS, Android and macOS backends exist so far.
 - The gallery needs a small tone player of its own to demonstrate the session. It belongs
   to the example, not to the module.
 - A playback module would be a separate, much larger decision.

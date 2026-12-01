@@ -72,7 +72,8 @@ public:
     static QImage loadArtwork(const QUrl &url);
 };
 
-// the platform's backend (mediasession_ios.mm; none elsewhere, mediasession_stub.cpp)
+// the platform's backend (mediasession_<platform>; null where there is none,
+// mediasession_stub.cpp)
 std::unique_ptr<MediaSessionBackend> createPlatformMediaSessionBackend();
 
 } // namespace NativeExtras

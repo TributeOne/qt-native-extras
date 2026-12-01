@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Everywhere but iOS: a silent stand-in. Its position runs with the clock for the length
-// of a tone, so the Media page works without sound.
+// Where the gallery has no player (Linux, Windows): a silent stand-in. Its position runs
+// with the clock for the length of a tone, so the Media page works without sound.
 #include "toneplayer.h"
 
 #include <QElapsedTimer>

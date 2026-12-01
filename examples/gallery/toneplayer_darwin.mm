@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// iOS: the tones are bundle files (tone<n>.wav, see CMakeLists.txt), played with
-// AVAudioPlayer. Compiled with ARC. The audio session is not touched here: the Media page's
-// MediaSession sets its category and activates it.
+// iOS and macOS: the tones are bundle files (tone<n>.wav, see CMakeLists.txt), played with
+// AVAudioPlayer. Compiled with ARC. The audio session of iOS is not touched here: the Media
+// page's MediaSession sets its category and activates it. macOS has none.
 #include "toneplayer.h"
 
 #import <AVFoundation/AVFoundation.h>
