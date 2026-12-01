@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# NativeExtras.Navigation: a page stack with iOS-style page transitions and back swipe.
+# NativeExtras.Navigation: a page stack with the iOS page transition and back swipe or the
+# Android page transition and its predictive back transition.
 # pagenavigator.h uses the ported math of the physics module (flutterroute.h includes
 # flutterphysics.h), so that one is a public dependency.
 # The system's back (systemback_p.h): Android's callbacks through a Java class that goes

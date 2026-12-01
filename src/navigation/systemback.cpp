@@ -95,18 +95,18 @@ PageNavigator *SystemBack::target(const QQuickWindow *window) const
     return best;
 }
 
-void SystemBack::started()
+void SystemBack::started(qreal touchY, bool fromRightEdge)
 {
     m_started = true;
     m_current = target();
     if (m_current)
-        m_current->systemBackStarted();
+        m_current->systemBackStarted(touchY, fromRightEdge);
 }
 
-void SystemBack::progressed(qreal progress)
+void SystemBack::progressed(qreal progress, qreal touchY)
 {
     if (m_current)
-        m_current->systemBackProgressed(progress);
+        m_current->systemBackProgressed(progress, touchY);
 }
 
 void SystemBack::cancelled()

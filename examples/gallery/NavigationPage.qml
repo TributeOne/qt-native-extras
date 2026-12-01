@@ -8,14 +8,18 @@ import NativeExtras.Physics
 import NativeExtras.Shell
 
 // NativeExtras.Navigation: every row pushes another page like this one. Back: the bar's
-// back button or a swipe from the left edge, which follows the finger. Every page of a
-// PageNavigator can be swiped back, whatever it contains; this one is a list, so the swipe
-// competes with scrolling in its BouncingScroller.
+// back button, the system's back, or (with the slide transition) a swipe from the left
+// edge, which follows the finger. Every page of a PageNavigator can be swiped back,
+// whatever it contains; this one is a list, so the swipe competes with scrolling in its
+// BouncingScroller. The button in the bar switches the navigator's page transition, for
+// all pages of the gallery, so both can be tried on one device.
 ListView {
     id: list
 
     required property PageNavigator navigator
     property int level: 1
+    // in the order of PageNavigator.PageTransition
+    readonly property list<string> transitionNames: [qsTr("Platform"), qsTr("Slide"), qsTr("Fade")]
     readonly property BouncingScroller scroller: BouncingScroller {
         target: list
         tapEnabled: true
@@ -39,8 +43,11 @@ ListView {
         width: list.width
         padding: 16
         wrapMode: Text.Wrap
-        text: qsTr("Page %1 of the stack. Tap a row to push the next page. "
-                   + "Go back with the back button or by swiping from the left edge.").arg(list.level)
+        text: qsTr("Page %1 of the stack. Tap a row to push the next page. Go back with "
+                   + "the back button, the system's back or, with the slide transition, by "
+                   + "swiping from the left edge. Page transition: %2. The button in the bar "
+                   + "changes it.")
+            .arg(list.level).arg(list.transitionNames[list.navigator.pageTransition])
     }
     delegate: ItemDelegate {
         required property int index
@@ -51,4 +58,12 @@ ListView {
     }
 
     NavigationBar.title: qsTr("Page %1").arg(level)
+    NavigationBar.trailingActions: [transitionAction]
+
+    ShellAction {
+        id: transitionAction
+
+        text: list.transitionNames[list.navigator.pageTransition]
+        onTriggered: list.navigator.pageTransition = (list.navigator.pageTransition + 1) % 3
+    }
 }

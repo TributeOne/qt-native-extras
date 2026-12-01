@@ -34,14 +34,14 @@ void post(Function function)
         QMetaObject::invokeMethod(back, [back, function] { function(back); }, Qt::QueuedConnection);
 }
 
-void started(JNIEnv *, jclass)
+void started(JNIEnv *, jclass, jfloat touchY, jboolean fromRightEdge)
 {
-    post([](SystemBack *back) { back->started(); });
+    post([touchY, fromRightEdge](SystemBack *back) { back->started(touchY, fromRightEdge); });
 }
 
-void progressed(JNIEnv *, jclass, jfloat progress)
+void progressed(JNIEnv *, jclass, jfloat progress, jfloat touchY)
 {
-    post([progress](SystemBack *back) { back->progressed(progress); });
+    post([progress, touchY](SystemBack *back) { back->progressed(progress, touchY); });
 }
 
 void cancelled(JNIEnv *, jclass)
@@ -60,8 +60,8 @@ bool javaClassReady()
     static const bool ready = [] {
         QJniEnvironment env;
         const JNINativeMethod methods[] = {
-            { "started", "()V", reinterpret_cast<void *>(started) },
-            { "progressed", "(F)V", reinterpret_cast<void *>(progressed) },
+            { "started", "(FZ)V", reinterpret_cast<void *>(started) },
+            { "progressed", "(FF)V", reinterpret_cast<void *>(progressed) },
             { "cancelled", "()V", reinterpret_cast<void *>(cancelled) },
             { "invoked", "()V", reinterpret_cast<void *>(invoked) },
         };

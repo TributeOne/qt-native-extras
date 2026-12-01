@@ -25,6 +25,10 @@ states that the constants of that fling and of that stretch come from Android's
 `OverScroller.java` and `EdgeEffect.java` (Android Open Source Project); they were taken
 here from Flutter, not from Android.
 
+The navigation files above also hold a port of Flutter's page transition on Android: the
+transition of `MaterialPageRoute` (`FadeForwardsPageTransitionsBuilder`) and its predictive
+back transition (`PredictiveBackPageTransitionsBuilder`).
+
 Flutter is distributed under the following license:
 
 ```

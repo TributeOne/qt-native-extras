@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's Navigator with CupertinoPageRoute (push/pop transition,
-// parallax, barrier, edge shadow, back swipe).
+// parallax, barrier, edge shadow, back swipe) and with MaterialPageRoute on Android (the
+// FadeForwards transition and the predictive back transition).
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -16,7 +17,9 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QOperatingSystemVersion>
 #include <QQmlProperty>
+#include <QQuickWindow>
 #include <QTouchEvent>
 
 #include <algorithm>
@@ -31,6 +34,7 @@ PageNavigator::PageNavigator(QQuickItem *parent) : QQuickItem(parent)
     setFiltersChildMouseEvents(true);
     setAcceptTouchEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
+    applyPageTransition();
     if (SystemBack *back = SystemBack::instance())
         back->add(this);
 }
@@ -64,6 +68,48 @@ void PageNavigator::setPageColor(const QColor &color)
             r->frame->setProperty("pageColor", m_pageColor);
     }
     emit pageColorChanged();
+}
+
+void PageNavigator::setPageTransition(PageTransition transition)
+{
+    if (transition == m_pageTransition)
+        return;
+    m_pageTransition = transition;
+    emit pageTransitionChanged();
+    applyPageTransition();
+    if (m_completed)
+        finish();
+}
+
+// The transition in use follows the property, except while a user gesture runs: the gesture
+// keeps the transition it began with (page_transitions_theme.dart:914-921).
+void PageNavigator::applyPageTransition()
+{
+    if (linear())
+        return;
+    PageTransition transition = m_pageTransition;
+    if (transition == PlatformTransition) {
+        const bool android
+                = QOperatingSystemVersion::currentType() == QOperatingSystemVersion::Android;
+        transition = android ? FadeTransition : SlideTransition;
+    }
+    if (transition == m_activeTransition)
+        return;
+    m_activeTransition = transition;
+    relatch(); // the other transition's widgets are built anew, on the animations as they are
+}
+
+// PageTransitionsBuilder.transitionDuration, for a push and a pop alike
+double PageNavigator::transitionDurationUs() const
+{
+    return fade() ? kFadeForwardsDurationUs : kTransitionDurationUs;
+}
+
+// MediaQuery.sizeOf: the window, which the navigator need not fill
+QSizeF PageNavigator::screenSize() const
+{
+    const QQuickWindow *w = window();
+    return w ? w->contentItem()->size() : size();
 }
 
 void PageNavigator::componentComplete()
@@ -225,6 +271,8 @@ QQuickItem *PageNavigator::push(QQmlComponent *page, const QVariantMap &properti
     Route *r = createRoute(page, properties);
     if (!r)
         return nullptr;
+    // MaterialRouteTransitionMixin.didPush: the duration of the transition in use now
+    r->controller.durationUs = transitionDurationUs();
     if (immediate)
         r->controller.setValue(1.0); // TransitionRoute.didAdd
     else
@@ -251,7 +299,8 @@ bool PageNavigator::pop()
 void PageNavigator::popRoute(Route *r)
 {
     r->popping = true;
-    r->controller.reverse(); // 500 ms times the remaining fraction
+    r->controller.reverseDurationUs = transitionDurationUs(); // ...Mixin.didPop
+    r->controller.reverse(); // the duration times the remaining fraction
     if (Route *p = presentBelow(r)) {
         updateSecondary(p, r->id);
         p->lastAnnouncedPoppedNext = r->id;
@@ -300,6 +349,7 @@ void PageNavigator::finalize(Route *r)
         didStopUserGesture();
     }
     r->grab.reset();
+    r->preview.reset();
     if (r->scroller)
         disconnect(r->scroller, nullptr, this, nullptr);
     r->frame->setVisible(false);
@@ -399,6 +449,7 @@ void PageNavigator::onStatus(int id, Status status)
     if (r->stopGestureOnStatus) {
         r->stopGestureOnStatus = false;
         r->grab.reset(); // at either end the mapping is the identity
+        r->preview.reset();
         didStopUserGesture();
     }
     if (status == Status::Dismissed && r->popping)
@@ -413,12 +464,16 @@ void PageNavigator::didStartUserGesture()
 
 void PageNavigator::didStopUserGesture()
 {
-    if (m_userGestures > 0 && --m_userGestures == 0)
+    if (m_userGestures > 0 && --m_userGestures == 0) {
+        applyPageTransition(); // a change that waited for the gesture's end
         relatch();
+    }
 }
 
 // linearTransition flipped: CupertinoPageTransition drops or builds its CurvedAnimations;
-// a new one takes the direction of a running parent
+// a new one takes the direction of a running parent. The same for FadeTransition, whose
+// DualTransitionBuilders exist only without a user gesture and start with the animations'
+// statuses as they are (dual_transition_builder.dart:95-100).
 void PageNavigator::relatch()
 {
     for (const auto &r : m_routes) {
@@ -537,16 +592,22 @@ void PageNavigator::updateSystemBack()
         back->update();
 }
 
-void PageNavigator::systemBackStarted()
+void PageNavigator::systemBackStarted(double touchY, bool fromRightEdge)
 {
     systemBackCancelled(); // one that never ended
     m_systemBack.started = true;
+    m_systemBack.startTouchY = touchY;
+    m_systemBack.fromRightEdge = fromRightEdge;
 }
 
-// The top page follows the progress like a finger that went down in the edge strip and
-// has travelled `progress` widths: the same linear positions, also for a page that is
-// still being pushed (onEdgeStart).
-void PageNavigator::systemBackProgressed(double progress)
+// SlideTransition: the top page follows the progress like a finger that went down in the
+// edge strip and has travelled `progress` widths: the same linear positions, also for a
+// page that is still being pushed (onEdgeStart).
+// FadeTransition: Flutter's predictive back (_PredictiveBackGestureDetector and
+// TransitionRoute.handleStartBackGesture/handleUpdateBackGestureProgress,
+// widgets/routes.dart:566-580): the route's controller is 1 - progress, and the transition
+// draws the page from that and from the touch's y (fadePlacement).
+void PageNavigator::systemBackProgressed(double progress, double touchY)
 {
     if (!m_systemBack.started)
         return;
@@ -555,16 +616,36 @@ void PageNavigator::systemBackProgressed(double progress)
         if (m_systemBack.route >= 0)
             return; // its page was removed under it
         // as for a finger: not a page a finger holds, and not during a transition the
-        // swipe cannot take over. Such a back has no preview; it still pops when invoked.
+        // swipe cannot take over (FadeTransition: any transition, as Flutter's
+        // popGestureEnabled). Such a back has no preview; it still pops when invoked.
         r = topPresent();
-        if (!r || r->gesture || !edgeGestureEnabled(r))
+        if (!r || r->gesture)
             return;
-        onEdgeStart(r->id, 0);
+        if (fade()) {
+            if (!popGestureEnabled(r))
+                return;
+            r->gesture = true;
+            r->preview = Route::Preview { m_systemBack.fromRightEdge };
+            didStartUserGesture();
+        } else {
+            if (!edgeGestureEnabled(r))
+                return;
+            onEdgeStart(r->id, 0);
+        }
         m_systemBack.route = r->id;
         m_systemBack.startValue = r->controller.value();
     }
     FrameLog::note(FrameLog::BackSwipe);
-    r->controller.setValue(m_systemBack.startValue - std::clamp(progress, 0.0, 1.0));
+    const double travelled = std::clamp(progress, 0.0, 1.0);
+    if (r->preview) {
+        r->preview->yShift = predictiveBackYShift(touchY - m_systemBack.startTouchY,
+                                                  screenSize().height());
+        // not for a route that is no longer the current one (routes.dart:574-579)
+        if (r == topPresent())
+            r->controller.setValue(1.0 - travelled);
+    } else {
+        r->controller.setValue(m_systemBack.startValue - travelled);
+    }
     checkHops();
     finish();
 }
@@ -575,9 +656,51 @@ void PageNavigator::systemBackCancelled()
     const int id = m_systemBack.route;
     m_systemBack = SystemBackGesture();
     if (Route *r = find(id); r && r->gesture) {
-        settleGesture(r, true);
+        if (r->preview)
+            settlePreview(r, false);
+        else
+            settleGesture(r, true);
         finish();
     }
+}
+
+// The end of a back gesture with FadeTransition: TransitionRoute._handleDragEnd
+// (widgets/routes.dart:592-620), and what the predictive back transition does with its
+// phase (predictive_back_page_transitions_builder.dart:268-282, 422-457).
+void PageNavigator::settlePreview(Route *r, bool commit)
+{
+    r->gesture = false;
+    const bool isCurrent = r == topPresent();
+    if (commit) {
+        // The transition goes on from what the gesture showed last. Flutter takes that from
+        // its last built frame, this from the last progress; the same unless the system
+        // reports a progress and the commit within one frame.
+        const PagePlacement shown = fadePlacement(r);
+        r->preview->committed = true;
+        r->preview->bounce = 1.0 - r->controller.value();
+        r->preview->dx = shown.dx;
+        r->preview->dy = shown.dy;
+        if (isCurrent) {
+            popRoute(r); // navigator.pop()
+            emit gesturePopped();
+            // The pop may have finished inline (the gesture was at its end). Else the
+            // whole transition runs, from 1, whatever the progress was.
+            if (!r->removed && r->controller.isAnimating())
+                r->controller.reverse(1.0);
+        }
+    } else {
+        r->preview->yShift = 0; // the touch is gone with the gesture's events (:273, :407)
+        if (isCurrent && r->controller.status() != Status::Completed)
+            r->controller.forward(); // linear, the duration times what is left
+    }
+    // userGestureInProgress stays on until the animation's next status change
+    if (!r->removed && r->controller.isAnimating()) {
+        r->stopGestureOnStatus = true;
+    } else {
+        r->preview.reset();
+        didStopUserGesture();
+    }
+    armTickers();
 }
 
 // The system decided for the back: the page the gesture moved goes on from where it is,
@@ -587,7 +710,10 @@ void PageNavigator::systemBackInvoked()
     const int id = m_systemBack.route;
     m_systemBack = SystemBackGesture();
     if (Route *r = find(id); r && r->gesture) {
-        settleGesture(r, false);
+        if (r->preview)
+            settlePreview(r, true);
+        else
+            settleGesture(r, false);
         finish();
         return;
     }
@@ -603,10 +729,21 @@ void PageNavigator::systemBackInvoked()
 
 // ---------------------------------------------------------------- the navigator's edge strip
 
-// popGestureEnabled, plus a running push (deliberate deviation, see the header)
+// ModalRoute.popGestureEnabled (widgets/routes.dart:1913-1936): not the first route, and
+// its own animation completed
+bool PageNavigator::popGestureEnabled(const Route *r) const
+{
+    return !isFirst(r) && r->controller.status() == Status::Completed;
+}
+
+// popGestureEnabled, plus a running push (deliberate deviation, see the header). Never with
+// FadeTransition: MaterialPageRoute has no back swipe detector on Android, where the
+// system's gesture owns the screen's edges.
 bool PageNavigator::edgeGestureEnabled(const Route *r) const
 {
-    return !isFirst(r) && (r->controller.status() == Status::Completed || pushGrabbable(r));
+    if (fade())
+        return false;
+    return popGestureEnabled(r) || (!isFirst(r) && pushGrabbable(r));
 }
 
 // The route whose strip a touch at `pos` (in this item) reaches and that has no scroller
@@ -986,6 +1123,37 @@ bool PageNavigator::pushGrabbable(const Route *r) const
     return below && below->secondary == r->id && below->hopNext < 0;
 }
 
+// What MaterialPageRoute draws on Android (material/page_transitions_theme.dart:808):
+// while a user gesture runs every route shows the predictive back transition on its own
+// animation, and nothing of the route above it (predictive_back_...dart:74-92); else
+// FadeForwards, the route's own transition and the one for the route above nested. dx and
+// dy in lp, inside the scale.
+PagePlacement PageNavigator::fadePlacement(const Route *r) const
+{
+    const double pv = r->controller.value();
+    if (linear()) {
+        const Route::Preview preview = r->preview.value_or(Route::Preview());
+        const QSizeF screen = screenSize();
+        if (preview.committed) {
+            return predictiveBackCommit(pv, preview.bounce, preview.dx, preview.dy,
+                                        screen.height());
+        }
+        return predictiveBackGesture(pv, preview.yShift, preview.fromRightEdge, screen.width());
+    }
+    // DualTransitionBuilder: a transition that is turned around midway keeps its builder
+    const Status primary = r->primaryLatch.value_or(r->controller.status());
+    const Status secondary = r->secondaryLatch.value_or(trainStatus(r->secondary));
+    const PagePlacement own = fadeForwardsPrimary(
+            pv, primary == Status::Reverse || primary == Status::Completed);
+    const PagePlacement next = fadeForwardsSecondary(
+            trainValue(r->secondary),
+            secondary == Status::Reverse || secondary == Status::Completed);
+    PagePlacement p;
+    p.dx = own.dx * width() + next.dx * width(); // SlideTransitions: of the page's width
+    p.opacity = own.opacity * next.opacity;
+    return p;
+}
+
 // the modal barrier (routes.dart:2281-2313), _ModalScope's IgnorePointer
 // (routes.dart:1157-1225) and the overlay's opaque entries
 void PageNavigator::layout()
@@ -998,21 +1166,47 @@ void PageNavigator::layout()
         if (r->removed)
             continue;
         const Status ps = r->controller.status();
-        const Visible v = visible(r);
-        // Offset tweens, FractionalTranslation by the page width
-        const double primaryX = (1.0 - v.primary) * w;
-        const double secondaryX = kParallax * v.secondary * w;
+        double pageX = 0;
+        double shadowAlpha = 0;
+        double barrierAlpha = 0; // MaterialPageRoute.barrierColor is null (material/page.dart:136)
+        double hitShift = 0;     // SlideTransition transforms hit tests
+        PagePlacement placement;
+        bool backdrop = false;
+        if (fade()) {
+            placement = fadePlacement(r);
+            // Flutter scales the translation with the page; an item's scale leaves its
+            // position alone
+            pageX = placement.scale * placement.dx;
+            // the surface color behind a page while the route above it moves
+            // (page_transitions_theme.dart:547-552)
+            backdrop = !lin && isAnimating(trainStatus(r->secondary));
+        } else {
+            const Visible v = visible(r);
+            // Offset tweens, FractionalTranslation by the page width
+            const double primaryX = (1.0 - v.primary) * w;
+            const double secondaryX = kParallax * v.secondary * w;
+            pageX = primaryX + secondaryX;
+            shadowAlpha = kShadowAlpha * v.shadow;
+            // the first route's barrier lies under its own opaque page
+            barrierAlpha = i == 0 ? 0.0
+                                  : kBarrierAlpha * flutter::transform(Curve::Ease, v.barrier);
+            hitShift = -secondaryX; // transformHitTests: false for the parallax
+        }
         r->frame->setVisible(!covered);
-        r->frame->setProperty("pageX", primaryX + secondaryX);
+        r->frame->setProperty("pageX", pageX);
+        r->frame->setProperty("pageY", placement.scale * placement.dy);
+        r->frame->setProperty("pageScale", placement.scale);
+        r->frame->setProperty("pageOpacity", placement.opacity);
+        r->frame->setProperty("pageRadius", placement.radius);
+        r->frame->setProperty("backdrop", backdrop);
         if (i == int(m_routes.size()) - 1)
-            FrameLog::navLayout(this, primaryX + secondaryX);
-        r->frame->setProperty("shadowAlpha", kShadowAlpha * v.shadow);
-        // the first route's barrier lies under its own opaque page
-        r->frame->setProperty("barrierAlpha", i == 0 ? 0.0 : kBarrierAlpha * flutter::transform(Curve::Ease, v.barrier));
+            FrameLog::navLayout(this, pageX);
+        r->frame->setProperty("shadowAlpha", shadowAlpha);
+        r->frame->setProperty("barrierAlpha", barrierAlpha);
         r->frame->setProperty("barrierAbsorbs", ps == Status::Forward || ps == Status::Completed);
         if (BouncingScroller *s = r->scroller) {
             s->setContentIgnored(ps == Status::Reverse || lin);
-            s->setHitShift(-secondaryX); // transformHitTests: false for the parallax
+            s->setHitShift(hitShift);
             // the strip at the navigator's left edge, which is the page's once it has arrived
             s->setEdgeGesture(edgeGestureEnabled(r), m_edgeWidth, this);
         }

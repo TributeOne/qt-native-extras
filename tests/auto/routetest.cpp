@@ -32,6 +32,15 @@
 // "# check name: OK|FAIL" lines, then "t_ms,controller,top_x,bottom_x,shadow_alpha,barrier_alpha".
 // A back swipe has two blocks: one row per touch move ("# drag", t = ms since touch down),
 // then one row per frame after the release ("# release", t = ms since the first frame).
+//
+// The scenarios named "fade-..." run with PageNavigator.FadeTransition (Flutter's Android
+// page transition), all others with SlideTransition, whatever the platform's own is. Their
+// rows are "t_ms,controller," and for the top and the bottom page each: x and y of its top
+// left corner in the navigator, its scale, its opacity and the radius of its round corners.
+// The system's back gesture is reported to SystemBack, as the platform does it: one row
+// per progress ("# drag", t = its number), then one per frame after the system's commit or
+// cancel ("# release"). tools/compare_route.py checks them against
+// tools/flutter_ref.py androidroute/predictiveback.
 #include "routetest.h"
 
 #include "appshell.h"
@@ -47,8 +56,10 @@
 #include <QFile>
 #include <QImage>
 #include <QKeyEvent>
+#include <QOperatingSystemVersion>
 #include <QPointingDevice>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickWindow>
 #include <QTextStream>
 #include <QTimer>
@@ -93,7 +104,9 @@ public:
         return { "push", "pop", "backswipe-complete", "backswipe-cancel", "decide-200-v500",
                  "decide-100-v0", "decide-300-v-500", "during-push-100-complete", "during-push-100-cancel",
                  "during-push-250-complete", "during-push-250-cancel", "backswipe-plain-complete",
-                 "backswipe-plain-cancel", "logic" };
+                 "backswipe-plain-cancel", "logic", "fade-push", "fade-pop", "fade-back-commit",
+                 "fade-back-cancel", "fade-back-right-commit", "fade-back-during-push",
+                 "fade-logic" };
     }
 
     bool setUp()
@@ -110,6 +123,7 @@ public:
             return false;
         // the test's backend instead of the host's bars, until tearDown
         backend = TestShellBackend::install(shell);
+        transitionBefore = n->pageTransition();
         for (PageNavigator *nav : navs) {
             nav->m_testMode = true; // frames come from here, not from the FrameClock
             nav->finish();
@@ -121,6 +135,7 @@ public:
     {
         for (PageNavigator *nav : navs) {
             nav->popToRoot();
+            nav->setPageTransition(transitionBefore);
             nav->m_testMode = false;
         }
         backend = nullptr;
@@ -130,8 +145,27 @@ public:
     bool run(const QString &name)
     {
         out.clear();
+        fade = name.startsWith("fade-");
+        for (PageNavigator *nav : navs) {
+            nav->setPageTransition(fade ? PageNavigator::FadeTransition
+                                        : PageNavigator::SlideTransition);
+        }
         reset();
         line(QStringLiteral("# scenario=%1 width=%2").arg(name, num(n->width())));
+        if (name == "fade-push")
+            return pushPop(true);
+        if (name == "fade-pop")
+            return pushPop(false);
+        if (name == "fade-back-commit")
+            return fadeBack(true, false);
+        if (name == "fade-back-cancel")
+            return fadeBack(false, false);
+        if (name == "fade-back-right-commit")
+            return fadeBack(true, true);
+        if (name == "fade-back-during-push")
+            return fadeBackDuringPush();
+        if (name == "fade-logic")
+            return fadeLogic();
         if (name == "push")
             return pushPop(true);
         if (name == "pop")
@@ -187,6 +221,8 @@ private:
     double touchBase = 100000;
     int pushes0 = 0, pops0 = 0;
     bool platformTouches = false; // see platformTouch()
+    bool fade = false;            // a "fade-..." scenario: its rows, see the top of this file
+    PageNavigator::PageTransition transitionBefore = PageNavigator::PlatformTransition;
 
     static QString num(double v) { return QString::number(v, 'g', 10); }
     void line(const QString &l) { out += l + '\n'; }
@@ -261,8 +297,47 @@ private:
         const QObject *o = frame->findChild<QObject *>(name);
         return o ? o->property("color").value<QColor>().alphaF() : qQNaN();
     }
+    // What a page shows, read from the items: its top left corner in the navigator and its
+    // scale (from where its corners are mapped to), the opacity of the item that holds it
+    // and the radius of the shape it is clipped to.
+    struct Shown {
+        double x, y, scale, opacity, radius;
+    };
+    Shown shown(const Route *r) const
+    {
+        const QPointF origin = n->mapToScene(QPointF());
+        const QPointF corner = r->page->mapToScene(QPointF()) - origin;
+        const double right = r->page->mapToScene(QPointF(r->page->width(), 0)).x() - origin.x();
+        const QObject *mask = r->frame->findChild<QObject *>("cornerMask");
+        return { corner.x(), corner.y(), (right - corner.x()) / r->page->width(),
+                 r->page->parentItem()->opacity(),
+                 mask ? mask->property("radius").toDouble() : qQNaN() };
+    }
+    // the scale is a quotient of mapped positions: the last bit is not its own
+    static bool unscaled(const Shown &s) { return std::abs(s.scale - 1) < 1e-12; }
+    static bool identity(const Shown &s)
+    {
+        return s.x == 0 && s.y == 0 && unscaled(s) && s.opacity == 1 && s.radius == 0;
+    }
+    static QString text(const Shown &s)
+    {
+        return QStringLiteral("%1,%2,%3,%4,%5")
+                .arg(num(s.x), num(s.y), num(s.scale), num(s.opacity), num(s.radius));
+    }
+    const char *header() const
+    {
+        return fade ? "t_ms,controller,top_x,top_y,top_scale,top_opacity,top_radius,"
+                      "bottom_x,bottom_y,bottom_scale,bottom_opacity,bottom_radius"
+                    : "t_ms,controller,top_x,bottom_x,shadow_alpha,barrier_alpha";
+    }
     void row(double t, const Route *topRoute, const Route *bottom)
     {
+        if (fade) {
+            line(QStringLiteral("%1,%2,%3,%4")
+                     .arg(num(t), num(topRoute->controller.value()), text(shown(topRoute)),
+                          text(shown(bottom))));
+            return;
+        }
         line(QStringLiteral("%1,%2,%3,%4,%5,%6")
                  .arg(num(t), num(topRoute->controller.value()), num(x(topRoute)), num(x(bottom)),
                       num(alphaOf(topRoute->frame, "shadowStop")), num(alphaOf(topRoute->frame, "barrier"))));
@@ -353,7 +428,7 @@ private:
         if (!push)
             goBack();
         line(QStringLiteral("# direction=%1").arg(push ? "forward" : "reverse"));
-        line("t_ms,controller,top_x,bottom_x,shadow_alpha,barrier_alpha");
+        line(header());
         int done = -1;
         for (int k = 0; k <= 2000; ++k) {
             for (PageNavigator *nav : navs)
@@ -556,6 +631,368 @@ private:
     void settle()
     {
         advance(700);
+    }
+
+    // ---------------------------------------------------------------- fade scenarios
+
+    // rows per frame until the route is gone or its animation ended; the number of frames
+    int framesUntilDone(const Route *t, const Route *b, int id)
+    {
+        line("# release");
+        line(header());
+        int done = -1;
+        for (int k = 0; k <= 2000; ++k) {
+            for (PageNavigator *nav : navs)
+                nav->frameTick(now + k);
+            if (!n->find(id)) {
+                done = k;
+                break;
+            }
+            row(k, t, b);
+            if (!t->controller.isAnimating()) {
+                done = k;
+                break;
+            }
+        }
+        now += done + 1;
+        line(QStringLiteral("# done_ms=%1").arg(done));
+        return done;
+    }
+
+    // The system's back gesture on a pushed page, reported to SystemBack as the platform
+    // does: the start, progress events with the touch's y (in the system's unit), then the
+    // system's commit or cancel.
+    bool fadeBack(bool commit, bool rightEdge)
+    {
+        SystemBack *back = SystemBack::instance();
+        if (!back)
+            return false;
+        openItem(5, true);
+        advance(1);
+        baseline();
+        Route *t = top();
+        Route *b = first();
+        const int id = t->id;
+        const double startY = 300;
+        // progress and touch y; the last one is where the system ends the gesture
+        QList<QPointF> events { { 0.1, 300 },   { 0.25, 340 }, { 0.5, 400 }, { 0.75, 1300 },
+                                { 1.0, 5000 }, { 0.6, 120 },  { 0.3, -900 } };
+        events << (commit ? QPointF(0.35, 520) : QPointF(0.6, 180));
+        back->started(startY, rightEdge);
+        const bool takenAtStart = n->userGestureInProgress();
+        QStringList reported;
+        line("# drag");
+        line(header());
+        for (int i = 0; i < events.size(); ++i) {
+            advance(8);
+            back->progressed(events[i].x(), events[i].y());
+            reported << QStringLiteral("%1:%2").arg(num(events[i].x()), num(events[i].y()));
+            row(i, t, b);
+        }
+        const bool previewed = n->userGestureInProgress() && t->preview.has_value()
+                && b->frame->isVisible() && !b->frame->property("backdrop").toBool();
+        const QSizeF screen = n->screenSize();
+        line(QStringLiteral("# events=%1 start_y=%2 edge=%3 end=%4 height=%5 screen_width=%6 "
+                            "screen_height=%7")
+                     .arg(reported.join(','), num(startY), rightEdge ? "right" : "left",
+                          commit ? "commit" : "cancel", num(n->height()), num(screen.width()),
+                          num(screen.height())));
+        advance(8);
+        if (commit)
+            back->invoked();
+        else
+            back->cancelled();
+        check("fade back: the page is taken with the first progress, the page below shows",
+              !takenAtStart && previewed);
+        check(commit ? "fade back commit: one pop reported at once, the gesture goes on"
+                     : "fade back cancel: no pop reported, the gesture goes on",
+              pops() == (commit ? 1 : 0) && pushes() == 0 && t->popping == commit
+                  && n->userGestureInProgress() && n->depth() == (commit ? 1 : 2),
+              barInfo());
+        const int done = framesUntilDone(t, b, id);
+        check(commit ? "fade back commit: gesture over, page removed, the page below in place"
+                     : "fade back cancel: gesture over, page in place, the page below offstage",
+              !n->userGestureInProgress() && n->depth() == (commit ? 1 : 2)
+                  && int(n->m_routes.size()) == n->depth() && barDepth(0) == (commit ? 0 : 1)
+                  && (commit ? identity(shown(b))
+                             : identity(shown(top())) && !top()->preview && !b->frame->isVisible()),
+              barInfo());
+        return done > 0;
+    }
+
+    // A back gesture that begins while the page is still pushed: no preview (Flutter's
+    // popGestureEnabled), the push goes on; the system's commit pops the page, and the
+    // push's transition runs backwards from where it is.
+    bool fadeBackDuringPush()
+    {
+        SystemBack *back = SystemBack::instance();
+        if (!back)
+            return false;
+        baseline();
+        openItem(5, false);
+        Route *t = top();
+        Route *b = first();
+        const int id = t->id;
+        advance(136); // frames at 0..135 ms: 0.3
+        const double value = t->controller.value();
+        back->started(300, false);
+        back->progressed(0.2, 320);
+        advance(8);
+        back->progressed(0.4, 340);
+        check("fade back during a push: no preview, the push goes on",
+              !n->userGestureInProgress() && !t->preview && t->controller.isAnimating()
+                  && t->controller.value() > value
+                  && t->controller.status() == AnimationStatus::Forward,
+              num(t->controller.value()));
+        // the reference starts where the pop does
+        for (int k = 0; k < 2000 && t->controller.value() < 0.5; ++k)
+            advance(1);
+        line(QStringLiteral("# start_value=%1").arg(num(t->controller.value())));
+        back->invoked();
+        check("fade back during a push: the commit is a plain pop",
+              pops() == 1 && t->popping && !n->userGestureInProgress()
+                  && t->controller.status() == AnimationStatus::Reverse, barInfo());
+        const int done = framesUntilDone(t, b, id);
+        check("fade back during a push: page removed", n->m_routes.size() == 1 && n->depth() == 1
+                  && identity(shown(first())), barInfo());
+        return done > 0;
+    }
+
+    bool fadeLogic()
+    {
+        PageNavigator *a = navs[0];
+        SystemBack *back = SystemBack::instance();
+        const double y = 400;
+        const double width = a->width();
+        QPointF p;
+        const auto routes = [](PageNavigator *nav) { return int(nav->m_routes.size()); };
+        const auto flag = [](const Route *r, const char *name) {
+            return r->frame->property(name).toBool();
+        };
+        const auto alpha = [](const Route *r, const char *name) {
+            return r->frame->property(name).toDouble();
+        };
+        const auto layered = [](const Route *r) {
+            return QQmlProperty::read(r->page->parentItem(), "layer.enabled").toBool();
+        };
+        bool ok = true;
+        const auto c = [&](const QString &name, bool cond, const QString &detail = {}) {
+            ok &= cond;
+            check(name, cond, detail);
+        };
+        if (!back) {
+            c("fade: system back available", false);
+            return true;
+        }
+
+        // the platform's own transition: the fade on Android, the slide everywhere else
+        const bool android
+                = QOperatingSystemVersion::currentType() == QOperatingSystemVersion::Android;
+        a->setPageTransition(PageNavigator::PlatformTransition);
+        const PageNavigator::PageTransition platform = a->m_activeTransition;
+        a->setPageTransition(PageNavigator::FadeTransition);
+        c("fade: PlatformTransition is FadeTransition on Android and SlideTransition elsewhere",
+          platform == (android ? PageNavigator::FadeTransition : PageNavigator::SlideTransition)
+              && a->m_activeTransition == PageNavigator::FadeTransition);
+
+        // a push: the page below fades on the page color, no barrier color, no shadow; the
+        // barrier still takes the touches
+        openItem(3, false);
+        advance(60);
+        const Shown below = shown(first());
+        const Shown above = shown(top());
+        c("fade push: both pages fade and slide a part of a quarter of the width",
+          above.x > 0 && above.x < 0.25 * width && above.opacity > 0 && above.opacity < 1
+              && below.x < 0 && below.x > -0.25 * width && below.opacity > 0 && below.opacity < 1
+              && unscaled(above) && unscaled(below) && above.radius == 0,
+          text(above) + " / " + text(below));
+        c("fade push: page color behind the page below, pages drawn as one, no barrier color, "
+          "no shadow",
+          flag(first(), "backdrop") && !flag(top(), "backdrop") && layered(first())
+              && layered(top())
+              && alpha(top(), "barrierAlpha") == 0 && alpha(top(), "shadowAlpha") == 0);
+        tap(QPointF(200, y));
+        c("fade push: barrier absorbs taps on the page below", pushes() == 1 && a->depth() == 2,
+          barInfo());
+        advance(60);
+        c("fade push: the page below is gone after a quarter of the time",
+          shown(first()).opacity == 0 && shown(top()).opacity < 1 && first()->frame->isVisible());
+        settle();
+        c("fade push done: 450 ms, pages plain again, the page below offstage",
+          top()->controller.status() == AnimationStatus::Completed && identity(shown(top()))
+              && !layered(top()) && !flag(first(), "backdrop") && !first()->frame->isVisible());
+
+        // no back swipe from the left edge: Android has the system's gesture
+        c("fade: no edge strip", !top()->scroller->m_edgeEnabled && !a->edgeGestureEnabled(top()));
+        p = QPointF(5, y);
+        press(p);
+        drag(p, 300, 4);
+        const bool swiped = a->userGestureInProgress() || top()->controller.value() != 1.0;
+        advance(60);
+        release(p);
+        settle();
+        c("fade: a drag from the left edge is no back swipe", !swiped && a->depth() == 2
+              && pops() == 0, barInfo());
+
+        // the system's back without a preview (a button, a key): a plain pop
+        back->started();
+        back->invoked();
+        c("fade back without progress: a plain pop, no gesture", top()->popping && !top()->preview
+              && !a->userGestureInProgress() && pops() == 1
+              && top()->controller.status() == AnimationStatus::Reverse, barInfo());
+        advance(60);
+        const Shown leaving = shown(top());
+        const Shown returning = shown(first());
+        c("fade pop: the popped page fades out to the right, the page below comes back on the "
+          "page color",
+          leaving.x > 0 && leaving.opacity > 0 && leaving.opacity < 1 && returning.x < 0
+              && returning.opacity > 0 && returning.opacity < 1 && flag(first(), "backdrop"),
+          text(leaving) + " / " + text(returning));
+        settle();
+        c("fade pop: page removed, the first page plain", routes(a) == 1 && identity(shown(first()))
+              && !flag(first(), "backdrop") && !layered(first()));
+
+        // the gesture's preview
+        openItem(4, true);
+        advance(1);
+        int popsBefore = pops();
+        back->started(300, false);
+        back->progressed(0.5, 300);
+        Shown held = shown(top());
+        c("fade back: progress 0.5: scale 0.95, radius 16, shifted by half of width / 20 - 8, "
+          "drawn as one",
+          a->userGestureInProgress() && std::abs(held.scale - 0.95) < 1e-12 && held.radius == 16
+              && std::abs(held.x - (0.025 * width + 0.95 * 0.5 * (width / 20 - 8))) < 1e-9
+              && held.opacity == 1 && layered(top()), text(held));
+        c("fade back: the page below shows unchanged, without the page color behind it; pages "
+          "ignore touches",
+          first()->frame->isVisible() && identity(shown(first())) && !flag(first(), "backdrop")
+              && top()->scroller->m_contentIgnored && first()->scroller->m_contentIgnored);
+        back->progressed(0.5, 5300);
+        c("fade back: the finger's way down moves the page by at most height / 20 - 8",
+          std::abs(shown(top()).y - (held.y + 0.95 * (a->screenSize().height() / 20 - 8))) < 1e-9,
+          text(shown(top())));
+        // the transition is changed during the gesture: the gesture keeps its own
+        a->setPageTransition(PageNavigator::SlideTransition);
+        const bool kept = a->m_activeTransition == PageNavigator::FadeTransition
+                && std::abs(shown(top()).scale - 0.95) < 1e-12;
+        back->progressed(0.0, 300);
+        c("fade back: progress back to 0: the page is in place, the gesture still runs",
+          identity(shown(top())) && a->userGestureInProgress() && !first()->frame->isVisible());
+        back->cancelled();
+        c("fade back canceled at 0: over at once, nothing to animate", !a->userGestureInProgress()
+              && !top()->controller.isAnimating() && !top()->preview && pops() == popsBefore
+              && a->depth() == 2, barInfo());
+        c("fade: a transition set during a gesture applies when the gesture ends",
+          kept && a->m_activeTransition == PageNavigator::SlideTransition
+              && top()->scroller->m_edgeEnabled);
+        a->setPageTransition(PageNavigator::FadeTransition);
+        c("fade: set again: no edge strip", a->m_activeTransition == PageNavigator::FadeTransition
+              && !top()->scroller->m_edgeEnabled);
+
+        // canceled midway: back in 450 ms times the progress, the finger's y dropped at once
+        back->started(300, false);
+        back->progressed(0.4, 800);
+        const bool shifted = shown(top()).y > 0.5 * a->height() * 0.04 + 1;
+        back->cancelled();
+        held = shown(top());
+        advance(179); // frames at 0..178 ms
+        const bool running = top()->controller.isAnimating() && a->userGestureInProgress();
+        advance(3);
+        c("fade back canceled at 0.4: y shift dropped, back after 180 ms",
+          shifted && std::abs(held.y - 0.5 * a->height() * 0.04) < 1e-9 && running
+              && !top()->controller.isAnimating() && !a->userGestureInProgress()
+              && identity(shown(top())) && pops() == popsBefore, text(held));
+
+        // committed at the gesture's end: the page is gone at once
+        back->started(300, false);
+        back->progressed(1.0, 300);
+        const bool dismissed = top()->controller.status() == AnimationStatus::Dismissed
+                && routes(a) == 2;
+        back->invoked();
+        c("fade back committed at progress 1: the page is removed at once", dismissed
+              && routes(a) == 1 && a->depth() == 1 && pops() == popsBefore + 1
+              && !a->userGestureInProgress() && identity(shown(first())), barInfo());
+
+        // committed: the whole 450 ms whatever the progress was, invisible from 400 ms on
+        openItem(4, true);
+        advance(1);
+        back->started(300, false);
+        back->progressed(0.1, 300);
+        back->invoked();
+        advance(400); // frames at 0..399 ms
+        const bool visibleBefore = shown(top()).opacity > 0;
+        advance(1);
+        const bool goneAt400 = shown(top()).opacity == 0 && routes(a) == 2;
+        advance(50);
+        const bool stillThere = routes(a) == 2 && a->userGestureInProgress();
+        advance(1);
+        c("fade back committed at 0.1: invisible after 400 ms, removed after 450 ms",
+          visibleBefore && goneAt400 && stillThere && routes(a) == 1
+              && !a->userGestureInProgress());
+
+        // The round corners as the window renders them: a page with a color of its own
+        // shows the page below in its corners and its own color between them, and has
+        // square corners again when the gesture is over.
+        openItem(4, true);
+        advance(1);
+        top()->frame->setProperty("pageColor", QColor(Qt::red));
+        back->started(300, false);
+        back->progressed(1.0, 300);
+        const Shown small = shown(top());
+        const QColor behind = first()->frame->property("pageColor").value<QColor>();
+        const auto rendered = [&](double x, double y) {
+            const QImage image = w->grabWindow();
+            const QPointF at = n->mapToScene(QPointF(x, y)) * w->effectiveDevicePixelRatio();
+            return image.pixelColor(qBound(0, int(at.x()), image.width() - 1),
+                                    qBound(0, int(at.y()), image.height() - 1));
+        };
+        const auto isRed = [](const QColor &color) {
+            return color.red() > 200 && color.green() < 60 && color.blue() < 60;
+        };
+        // 3 lp into the corner lies outside the arc of 0.9 * 32 lp
+        const QColor corner = rendered(small.x + 3, small.y + 3);
+        const QColor edge = rendered(small.x + 3, small.y + 0.25 * a->height());
+        back->cancelled();
+        settle();
+        const QColor square = rendered(3, 3);
+        c("fade back: rendered: round corners that show the page below, square ones afterwards",
+          std::abs(corner.red() - behind.red()) <= 8 && std::abs(corner.green() - behind.green()) <= 8
+              && std::abs(corner.blue() - behind.blue()) <= 8 && isRed(edge) && isRed(square),
+          QStringLiteral("corner %1, edge %2, afterwards %3, page below %4")
+                  .arg(corner.name(), edge.name(), square.name(), behind.name()));
+        goBack();
+        settle();
+
+        // the tab is switched during the gesture: canceled, the page returns
+        openItem(4, true);
+        advance(1);
+        popsBefore = pops();
+        back->started(300, false);
+        back->progressed(0.5, 300);
+        setTab(1);
+        const bool returns = !top()->gesture && !top()->popping && top()->controller.isAnimating();
+        back->invoked();
+        settle();
+        setTab(0);
+        c("fade back: tab switched during the gesture: canceled, the commit pops nothing",
+          returns && a->depth() == 2 && pops() == popsBefore && identity(shown(top()))
+              && !a->userGestureInProgress(), barInfo());
+
+        // the other transition takes over the pages as they are
+        a->setPageTransition(PageNavigator::SlideTransition);
+        goBack();
+        advance(100);
+        const Shown sliding = shown(top());
+        c("slide after fade: the pop slides, nothing left of the fade",
+          sliding.x > 0 && sliding.opacity == 1 && unscaled(sliding) && !layered(top())
+              && !flag(first(), "backdrop") && alpha(top(), "barrierAlpha") > 0, text(sliding));
+        settle();
+        a->setPageTransition(PageNavigator::FadeTransition);
+        c("fade logic: stack back at its first page", routes(a) == 1 && a->depth() == 1);
+
+        line(QStringLiteral("# logic=%1").arg(ok ? "OK" : "FAIL"));
+        return true;
     }
 
     using Check = std::function<void(const QString &, bool, const QString &)>;

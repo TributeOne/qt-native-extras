@@ -24,8 +24,9 @@ public final class SystemBackCallback
 {
     private SystemBackCallback() { }
 
-    private static native void started();
-    private static native void progressed(float progress);
+    // touchY: BackEvent.getTouchY(), in pixels (NaN for a back that is not a touch)
+    private static native void started(float touchY, boolean fromRightEdge);
+    private static native void progressed(float progress, float touchY);
     private static native void cancelled();
     private static native void invoked();
 
@@ -59,13 +60,19 @@ public final class SystemBackCallback
         @Override
         public void onBackStarted(BackEvent event)
         {
-            started();
+            started(touchY(event), event.getSwipeEdge() == BackEvent.EDGE_RIGHT);
         }
 
         @Override
         public void onBackProgressed(BackEvent event)
         {
-            progressed(event.getProgress());
+            progressed(event.getProgress(), touchY(event));
+        }
+
+        private static float touchY(BackEvent event)
+        {
+            final float y = event.getTouchY();
+            return Float.isNaN(y) ? 0 : y;
         }
 
         @Override

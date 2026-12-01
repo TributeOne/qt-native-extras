@@ -19,6 +19,14 @@ alpha of the edge shadow and the barrier, plus the controller value) with
   piecewise linear map (0,0)-(grab value, visible value)-(1,1); from the release on, decision and
   controller/top page as in `backswipe` (start = value at release), the remaining quantities
   via the same map from the reference controller.
+- fade-*: PageNavigator.FadeTransition, Flutter's page transition on Android. The rows are
+  the pages' top left corners, scales, opacities and corner radii.
+  fade-push/fade-pop: `androidroute --forward|--reverse --width`, row by row by t.
+  fade-back-*: the system's back gesture as the platform reports it. Per progress event
+  against `predictiveback --progress --touch-dy [--edge right]` for the screen's size; from
+  the system's commit or cancel on against the same with `--commit` or `--cancel`, from the
+  last event. fade-back-during-push: no preview while a page is pushed; the commit pops it,
+  against `androidroute --reverse --start <controller value>`.
 - All "# check" lines (logic, the host's bar model counts) must be OK.
 
 Usage:
@@ -259,6 +267,90 @@ def compare_during_push(name, meta, blocks):
     return res
 
 
+def fade_deviations(app, expected):
+    """app: rows of a fade scenario, expected: {t: the reference's row without t}
+    -> (max lp: x, y, radius; max controller, scale, opacity; compared rows; rows without a reference)"""
+    lp_columns = (1, 2, 5, 6, 7, 10)  # after the controller: x, y, scale, opacity, radius, twice
+    dlp = dval = 0.0
+    n = 0
+    extra = []
+    for row in app:
+        e = expected.get(round(row[0], 6))
+        if e is None:
+            extra.append(row)
+            continue
+        n += 1
+        for i, (a, b) in enumerate(zip(row[1:], e)):
+            if i in lp_columns:
+                dlp = max(dlp, abs(a - b))
+            else:
+                dval = max(dval, abs(a - b))
+    return dlp, dval, n, extra
+
+
+def fade_animation(part, rows, app, meta):
+    """The frames of an animation against the reference's rows; a frame after the
+    reference's end must show its final state: the controller and the top page (the page
+    below is covered then, which a check of the scenario looks at)."""
+    exp = {round(r[0], 6): r[1:] for r in rows}
+    dlp, dval, n, extra = fade_deviations(app, exp)
+    note = f"{n} frames compared (ref {len(rows)}), end app {meta.get('done_ms')} ms"
+    if extra:
+        last = exp[max(exp)]
+        d_end = max(abs(a - b) for r in extra for a, b in zip(r[1:7], last))
+        note += f"; {len(extra)} frame(s) after = final state (dev. {d_end:.1e})"
+        dlp = max(dlp, d_end)
+    if n != len(rows):
+        note += " ROW COUNT MISMATCH!"
+        dlp = math.inf
+    return part, dlp, dval, note
+
+
+def ref_rows(*args):
+    rows, _ = ref(*args)
+    return [tuple(r[c] for c in fr.ANDROID_ROUTE_HEADER) for r in rows]
+
+
+def compare_fade_route(name, meta, blocks):
+    w = float(meta["width"])
+    if name == "fade-back-during-push":
+        rows = ref_rows("androidroute", "--reverse", "--start", meta["start_value"], "--width", w, "--dt-ms", "1")
+        return [fade_animation(f"pop from {float(meta['start_value']):g}", rows, blocks["release"], meta)]
+    rows = ref_rows("androidroute", "--reverse" if name == "fade-pop" else "--forward", "--width", w, "--dt-ms", "1")
+    return [fade_animation("animation", rows, blocks["main"], meta)]
+
+
+def compare_fade_back(name, meta, blocks):
+    size = (float(meta["screen_width"]), float(meta["screen_height"]))
+    page = (float(meta["width"]), float(meta["height"]))
+    right = meta["edge"] == "right"
+    start_y = float(meta["start_y"])
+    events = [tuple(float(x) for x in e.split(":")) for e in meta["events"].split(",")]
+    res = []
+    # each progress event: a function of the progress and the touch's y alone
+    exp = {}
+    for i, (progress, y) in enumerate(events):
+        if page == size:
+            args = ["predictiveback", "--width", size[0], "--height", size[1], "--progress", progress,
+                    "--touch-dy", y - start_y] + (["--edge", "right"] if right else [])
+            exp[float(i)] = ref_rows(*args)[0][1:]
+        else:  # the navigator does not fill the window: the command has no option for that
+            exp[float(i)] = fr.predictive_back_rows(*size, progress, y - start_y, right, None, 0.001, page)[0][1:]
+    dlp, dval, n, extra = fade_deviations(blocks["drag"], exp)
+    res.append(("gesture", dlp if not extra and n == len(events) else math.inf, dval,
+                f"{n} progress events, edge {meta['edge']}, screen {size[0]:g} x {size[1]:g} lp"))
+    progress, y = events[-1]
+    end = meta["end"]
+    if page == size:
+        args = ["predictiveback", "--width", size[0], "--height", size[1], "--progress", progress,
+                "--touch-dy", y - start_y, "--" + end, "--dt-ms", "1"] + (["--edge", "right"] if right else [])
+        rows = ref_rows(*args)
+    else:
+        rows = fr.predictive_back_rows(*size, progress, y - start_y, right, end, 0.001, page)
+    res.append(fade_animation(f"{end} from {progress:g}", rows, blocks["release"], meta))
+    return res
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--app", default=DEFAULT_APP)
@@ -292,7 +384,11 @@ def main():
         name = fn[:-4]
         meta, blocks, checks = read_csv(os.path.join(d, fn))
         parts = []
-        if name in ("push", "pop"):
+        if name.startswith("fade-back") and name != "fade-back-during-push":
+            parts = compare_fade_back(name, meta, blocks)
+        elif name in ("fade-push", "fade-pop", "fade-back-during-push"):
+            parts = compare_fade_route(name, meta, blocks)
+        elif name in ("push", "pop"):
             parts = compare_route(name, meta, blocks)
         elif name.startswith("during-push"):
             parts = compare_during_push(name, meta, blocks)

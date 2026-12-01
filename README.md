@@ -47,14 +47,15 @@ the lists and controls beneath are Qt Quick.
 <p>
   <img src="docs/media/android-start.png" width="190" alt="The gallery's start page on Android, drawn under the status bar and the gesture bar">
   <img src="docs/media/android-start-dark.png" width="190" alt="The same page in the dark color scheme">
-  <img src="docs/media/android-back-preview.png" width="190" alt="The system's back gesture on Android moving the top page aside">
+  <img src="docs/media/android-back-preview.png" width="190" alt="The system's back gesture on Android: the top page shrinks and shows the page below">
 </p>
 
 The gallery in an Android 16 emulator. These bars are Qt Quick Controls in the Material
 style (the Qt Quick backend), not Android's own components; those are a later step of the
 [roadmap](docs/roadmap.md). What is there on Android: content edge to edge under the
-status bar and the gesture bar, and the system's back gesture with its preview. Until
-the Android page transition is ported, the preview moves the page like the iOS back swipe.
+status bar and the gesture bar, and the system's back gesture with its preview. The
+pages move with Android's own transition there, and the preview is its predictive back
+transition, both ported from Flutter.
 
 ## Status
 
@@ -66,7 +67,7 @@ Early. The APIs are not stable and nothing is packaged.
 | Scroll physics, Android behavior | Flutter's Android scrolling (`physics: Clamping`, the default on Android), compared with the reference in the same tests on macOS and in an Android emulator. Not yet tried under a finger on a real device. The stretch at the edges is drawn as a plain scale, which is Flutter's fallback and not what its shader shows on a device ([docs/android.md](docs/android.md#scrolling)) |
 | App shell, native backend | iOS 26 or later; passed its hand test (`tests/manual/shell.md`) on iPhones with iOS 26.7 and iOS 27.2. The scroll edge effect is the system's on iOS 27 and drawn by Qt Quick on iOS 26 |
 | App shell, Qt Quick backend | Runs on macOS, iOS and Android |
-| Android | Edge to edge with the shell's insets, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
+| Android | Edge to edge with the shell's insets, Android's page transition, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
 | Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. macOS backend, run on macOS 15 under the control of a script; its hand test has not been done yet. Automated test of the platform-independent part. No Linux or Windows backend yet |
 | Android backend for the bars; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
@@ -85,7 +86,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 |---|---|---|
 | `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames) and `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks). See [docs/core.md](docs/core.md) |
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `BouncingScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping` |
-| `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute` |
+| `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute`; on Android by default with Android's transition and its predictive back transition, a port of Flutter's `MaterialPageRoute` there (`pageTransition` selects either) |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
 | `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
 
@@ -167,6 +168,11 @@ Things to know:
 - Every page of a `PageNavigator` except the first can be swiped back from the left edge
   (`edgeWidth`), whatever it contains. A control inside the strip still gets taps; a
   horizontal drag that starts there becomes the back swipe once it passes the touch slop.
+- `PageNavigator.pageTransition` chooses how the pages move: `PlatformTransition` (the
+  default) is `FadeTransition` on Android and `SlideTransition` everywhere else.
+  `SlideTransition` is the iOS transition with the back swipe above; `FadeTransition` is
+  Android's, without a back swipe of its own, where the system's back gesture shrinks the
+  page as its preview.
 - With `AppShell`, the pages fill the whole window and the bars lie over them: give lists
   `topMargin: AppShell.topInset` and `bottomMargin: AppShell.bottomInset`, and on iOS
   and Android set the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint`

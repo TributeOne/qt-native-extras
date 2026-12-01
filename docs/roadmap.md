@@ -14,7 +14,7 @@ component wherever the platform has one users know
 | Module | iOS | Android | macOS | Linux | Windows |
 |---|---|---|---|---|---|
 | Physics (scroll) | iOS physics, verified | Android physics with the stretch, verified; iOS physics on request | – | – | – |
-| Navigation (page transitions) | iOS transition, verified | iOS transition, system back with preview | – | – | – |
+| Navigation (page transitions) | iOS transition, verified | Android transition with predictive back, verified; iOS transition selectable | – | – | – |
 | Shell (bars, search) | native on iOS 26 and 27 | Qt Quick backend | Qt Quick backend | Qt Quick backend | Qt Quick backend |
 | Media (media session) | native | native | native | – | – |
 
@@ -61,6 +61,13 @@ default: Android's on Android, the iOS one elsewhere), `Bouncing` or `Clamping`.
 real device, for feel and frame rate; the stretch is drawn as Flutter's plain scale, not
 as the shader Flutter uses on a device; the system's touch slop; and the name
 `BouncingScroller`, which no longer says what the type does.
+
+Page transitions: done in an emulator with Android 16. `PageNavigator.pageTransition`
+(`PlatformTransition`, `SlideTransition`, `FadeTransition`) chooses between the iOS
+transition and Flutter's Android transition with its predictive back transition; the
+default is the platform's. Checked against the reference like the iOS port
+([flutter-reference.md](flutter-reference.md), section 17). Open: a real device, and
+Android 14 and 15.
 
 ## 4. Android: native bars
 

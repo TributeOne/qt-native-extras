@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's CupertinoPageRoute: curves, AnimationController
-// and the back swipe's release decision.
+// and the back swipe's release decision; and of its MaterialPageRoute on Android: the
+// FadeForwards page transition and the predictive back transition.
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -87,6 +88,11 @@ double transform(Curve curve, double t)
         return fastEaseInToSlowEaseOut(t);
     case Curve::FastEaseInToSlowEaseOutFlipped:
         return 1.0 - fastEaseInToSlowEaseOut(1.0 - t);
+    case Curve::EaseOut:
+        return cubic(0.0, 0.0, 0.58, 1.0, t);
+    case Curve::EaseInOutCubicEmphasized:
+        return threePointCubic(0.05, 0.0, 0.133333, 0.06, 0.166666, 0.4, 0.208333, 0.82, 0.25,
+                               1.0, t);
     }
     return t;
 }
@@ -109,9 +115,11 @@ void AnimationController::forward()
     animateToInternal(1.0, std::nullopt, Curve::Linear);
 }
 
-void AnimationController::reverse()
+void AnimationController::reverse(std::optional<double> from)
 {
     m_forward = false;
+    if (from)
+        setValue(*from);
     animateToInternal(0.0, std::nullopt, Curve::Linear);
 }
 
@@ -332,6 +340,104 @@ bool backGestureAnimateForward(bool isCurrent, bool isActive, double velocity, d
     if (std::abs(velocity) >= kBackMinFlingVelocity)
         return velocity <= 0;
     return value > 0.5;
+}
+
+// ---------------------------------------------------------------- Android page transition
+
+double interval(double end, Curve curve, double t)
+{
+    if (t == 0.0 || t == 1.0)
+        return t;
+    t = std::clamp(t / end, 0.0, 1.0);
+    if (t == 0.0 || t == 1.0)
+        return t;
+    return transform(curve, t);
+}
+
+namespace {
+
+// Tween.transform (animation/tween.dart:362-370)
+double tween(double begin, double end, double t)
+{
+    if (t == 0.0)
+        return begin;
+    if (t == 1.0)
+        return end;
+    return begin + (end - begin) * t;
+}
+
+} // namespace
+
+PagePlacement fadeForwardsPrimary(double value, bool leaving)
+{
+    PagePlacement p;
+    if (!leaving) {
+        // forwardBuilder on the animation, reverseBuilder at 0
+        p.dx = tween(kFadeForwardsShift, 0.0, transform(Curve::EaseInOutCubicEmphasized, value));
+        p.opacity = tween(0.0, 1.0, interval(kFadeInEnd, Curve::Linear, value));
+    } else {
+        // reverseBuilder on ReverseAnimation(animation), forwardBuilder at 1
+        const double r = 1.0 - value;
+        p.dx = tween(0.0, kFadeForwardsShift, transform(Curve::EaseInOutCubicEmphasized, r));
+        p.opacity = tween(1.0, 0.0, interval(kFadeOutEnd, Curve::Linear, r));
+    }
+    return p;
+}
+
+PagePlacement fadeForwardsSecondary(double value, bool returning)
+{
+    PagePlacement p;
+    if (!returning) {
+        p.dx = tween(0.0, -kFadeForwardsShift, transform(Curve::EaseInOutCubicEmphasized, value));
+        p.opacity = tween(1.0, 0.0, interval(kFadeOutEnd, Curve::Linear, value));
+    } else {
+        const double q = 1.0 - value; // ReverseAnimation(secondaryAnimation)
+        p.dx = tween(-kFadeForwardsShift, 0.0, transform(Curve::EaseInOutCubicEmphasized, q));
+        p.opacity = tween(0.0, 1.0, interval(kFadeInEnd, Curve::Linear, q));
+    }
+    return p;
+}
+
+double predictiveBackYShift(double touchDy, double screenHeight)
+{
+    const double yShiftMax = screenHeight / kPredictiveDivisionFactor - kPredictiveMargin;
+    const double sign = touchDy > 0 ? 1.0 : touchDy < 0 ? -1.0 : 0.0;
+    const double eased
+            = transform(Curve::EaseOut, std::clamp(std::abs(touchDy) / screenHeight, 0.0, 1.0))
+            * sign * yShiftMax;
+    return std::clamp(eased, -yShiftMax, yShiftMax);
+}
+
+PagePlacement predictiveBackGesture(double value, double yShift, bool fromRightEdge,
+                                    double screenWidth)
+{
+    const double xShift = screenWidth / kPredictiveDivisionFactor - kPredictiveMargin;
+    const double bounce = 1.0 - value; // _bounceAnimation = ReverseAnimation(animation)
+    PagePlacement p;
+    p.dx = tween(fromRightEdge ? -xShift : xShift, 0.0, value);
+    p.dy = yShift; // from the touch, not from an animation
+    p.scale = tween(1.0, kPredictiveMinScale, bounce);
+    p.radius = tween(0.0, kPredictiveBorderRadius, bounce);
+    return p;
+}
+
+PagePlacement predictiveBackCommit(double value, double lastBounce, double lastDx, double lastDy,
+                                   double screenHeight)
+{
+    // _curvedAnimationReversed, and _curvedAnimation under the tween to the last bounce
+    const double commit = interval(kPredictiveCommitEnd, Curve::EaseInOutCubicEmphasized,
+                                   1.0 - value);
+    const double bounce = tween(0.0, lastBounce,
+                                interval(kPredictiveCommitEnd, Curve::EaseInOutCubicEmphasized,
+                                         value));
+    PagePlacement p;
+    // the x end is a part of the screen's height in Flutter (:445)
+    p.dx = tween(lastDx, screenHeight * kPredictiveYPositionFactor, commit);
+    p.dy = tween(lastDy, 0.0, commit);
+    p.scale = tween(1.0, kPredictiveMinScale, bounce);
+    p.opacity = tween(1.0, 0.0, commit);
+    p.radius = tween(0.0, kPredictiveBorderRadius, bounce);
+    return p;
 }
 
 } // namespace flutter

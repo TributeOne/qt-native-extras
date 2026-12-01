@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
+pragma ComponentBehavior: Bound
+
 import QtQuick
+import QtQuick.Effects
 
 // Derived from Flutter (https://github.com/flutter/flutter): barrier colour and edge shadow
-// of Flutter 3.41.7's CupertinoPageRoute. Copyright 2014 The Flutter Authors. All rights
+// of Flutter 3.41.7's CupertinoPageRoute, and what its MaterialPageRoute draws around a page
+// on Android. Copyright 2014 The Flutter Authors. All rights
 // reserved. Used under the BSD 3-Clause License, see THIRD_PARTY_NOTICES.md.
 
 // One route of a PageNavigator; pagenavigator.cpp sets the properties every frame
@@ -10,10 +14,19 @@ import QtQuick
 // pages below (Color(0x18000000) with Curves.ease; it takes touches while the route is
 // pushed or shown), then the page, moved by the transition, with an opaque background and
 // the edge shadow outside its left edge.
+// PageNavigator.FadeTransition also fades and scales the page and rounds its corners
+// (Flutter's FadeTransition, Transform.scale and ClipRRect around the page), and shows the
+// page color behind a page that fades while the route above it moves (the ColoredBox of
+// FadeForwardsPageTransitionsBuilder).
 Item {
     id: frame
 
     property real pageX: 0
+    property real pageY: 0
+    property real pageScale: 1
+    property real pageOpacity: 1
+    property real pageRadius: 0
+    property bool backdrop: false
     property real shadowAlpha: 0
     property real barrierAlpha: 0
     property bool barrierAbsorbs: false
@@ -36,11 +49,41 @@ Item {
         enabled: frame.barrierAbsorbs
     }
 
+    Rectangle {
+        objectName: "backdrop"
+        anchors.fill: parent
+        visible: frame.backdrop
+        color: frame.pageColor
+    }
+
+    // the shape the page is clipped to while its corners are round
+    Rectangle {
+        id: cornerMask
+
+        objectName: "cornerMask"
+        width: slot.width
+        height: slot.height
+        radius: frame.pageRadius
+        visible: false
+        layer.enabled: frame.pageRadius > 0
+    }
+
     Item {
         id: slot
         x: frame.pageX
+        y: frame.pageY
         width: frame.width
         height: frame.height
+        scale: frame.pageScale
+        opacity: frame.pageOpacity
+        // An item's opacity goes to each of its children, which shows the page's background
+        // through its content, and clip cuts rectangles only: for both the page is drawn
+        // into a texture first, only while it is translucent or has round corners.
+        layer.enabled: frame.pageOpacity < 1 || frame.pageRadius > 0
+        layer.effect: MultiEffect {
+            maskEnabled: frame.pageRadius > 0
+            maskSource: cornerMask
+        }
 
         // _CupertinoEdgeShadowDecoration: 0x04000000 at the page edge to transparent, over
         // 5 % of the width, outside the page (Flutter paints it in 1 lp bands)

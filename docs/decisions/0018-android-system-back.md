@@ -51,3 +51,8 @@ transition so far; the Android one is a later step of the roadmap.
   the system has no API to ask and warns in the log on every registration otherwise.
 - `Qt::Key_Back` pops a page on every platform, also from a keyboard with such a key.
 - Verified in an emulator with Android 16 only.
+- Later (2026-12-01): the Android transition is ported. `PageNavigator.pageTransition`
+  chooses it by default on Android, and the system's progress then drives Flutter's
+  predictive back transition instead of the stand-in above (the page shrinks and moves
+  aside; [flutter-reference.md](../flutter-reference.md), section 10). The stand-in
+  remains what the preview does when an app chooses the slide transition on Android.

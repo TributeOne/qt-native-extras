@@ -2,7 +2,7 @@
 
 What the modules do on Android today, what an app has to supply, and what is open. The
 bars are the Qt Quick backend's (Qt Quick Controls, Material style by default); native
-Android bars and Android's page transition are later steps of the [roadmap](roadmap.md).
+Android bars are a later step of the [roadmap](roadmap.md).
 
 Everything here was run in an emulator with Android 16 (API 36) and Qt 6.11.3. It has not
 run on a real device or on an older Android yet.
@@ -28,6 +28,16 @@ gallery does (`examples/gallery/Main.qml`):
 Material.theme: Application.styleHints.colorScheme === Qt.Dark ? Material.Dark : Material.Light
 ```
 
+## Page transition
+
+On Android a `PageNavigator` moves its pages like Flutter's `MaterialPageRoute` does there
+(`pageTransition: PageNavigator.PlatformTransition`, the default): a pushed page fades in
+while it moves a quarter of the width, the page below fades out on the page color, 450 ms;
+a pop is the same backwards. There is no back swipe from the left edge: going back is the
+system's. `pageTransition: PageNavigator.SlideTransition` selects the iOS transition with
+its back swipe instead, and `PageNavigator.FadeTransition` selects the Android one on any
+platform. The gallery's Navigation page has a button for it.
+
 ## System back
 
 The system's back (gesture, button or key) pops the top page of the `PageNavigator` that
@@ -43,8 +53,12 @@ There are two ways a back reaches the navigator
 - **The system's back callbacks**, from Android 13 on, with the gesture's preview from
   Android 14 on: the top page follows the gesture and the system decides whether the
   gesture goes through. On a first page the system shows its own preview of leaving the
-  app. Until the Android page transition is ported, the preview moves the page like the
-  iOS back swipe.
+  app. The preview is Flutter's predictive back transition: the page shrinks to nine
+  tenths with round corners, moves a little towards the middle and up or down with the
+  finger, and shows the page below behind it; committed, it fades out, canceled, it
+  returns. A gesture that begins while a page is still moving has no preview and pops
+  the page when the system commits it. With `PageNavigator.SlideTransition` the preview
+  moves the page like the iOS back swipe instead.
 
 For the callbacks the app supplies two things:
 
@@ -66,9 +80,12 @@ anyway.
 
 Things to know:
 
-- With gesture navigation the system takes swipes from the screen's edges itself, so the
-  navigator's own edge strip rarely sees them there. It still works with three-button
-  navigation.
+- With `PageNavigator.SlideTransition` and gesture navigation the system takes swipes
+  from the screen's edges itself, so the navigator's own edge strip rarely sees them
+  there. It still works with three-button navigation.
+- The finger's height reaches the preview in the system's unit, physical pixels, as it
+  reaches Flutter's transition: the page follows the finger up and down faster on a
+  denser screen ([flutter-reference.md](flutter-reference.md), section 17.4).
 - With the callbacks enabled, a back gesture does not reach a Qt Quick popup: the gesture
   never becomes a key. A back button or key closes a popup that has the focus, and pops a
   page as well if there is one to pop.
@@ -99,7 +116,7 @@ What `Clamping` is, in Flutter's terms `ClampingScrollPhysics` under a
 
 `physics: BouncingScroller.Bouncing` gives a list the iOS behavior on Android as well, and
 `Clamping` gives the Android one on iOS or the desktop; the gallery's Scroll physics page
-has a box to try all three on one device.
+has a button in the bar to try all three on one device.
 
 Things to know:
 
@@ -135,7 +152,8 @@ shows function and looks. It says nothing about feel or frame rate.
 
 ## Open
 
-- A real device: feel, frame rate, the gesture's preview under a real finger.
+- A real device: feel, frame rate, the gesture's preview under a real finger, and the
+  page transition's frame rate (a fading page is drawn into a texture first).
 - Scrolling on a real device: the fling and the stretch under a finger, next to a native
   list and to a Flutter app; whether the plain scale is good enough or the shader has to
   be ported; the system's touch slop.

@@ -1234,6 +1234,214 @@ def _selftest_clamping(check):
     check("Stretch spring is underdamped", s.damping ** 2 - 4 * s.mass * s.stiffness < 0, f"k={s.stiffness:.3f} c={s.damping:.4f}")
 
 
+# ---------------------------------------------------------------- Android page transition
+# MaterialPageRoute on TargetPlatform.android (docs/flutter-reference.md, section 17):
+# material/page_transitions_theme.dart (FadeForwardsPageTransitionsBuilder),
+# material/predictive_back_page_transitions_builder.dart (_PredictiveBackSharedElementPageTransition),
+# widgets/dual_transition_builder.dart, widgets/routes.dart:566-620 (the predictive back hooks).
+# Cross-check against the real SDK: see docs/flutter-reference.md, section 17.6.
+FADE_FORWARDS_MS = 450                     # page_transitions_theme.dart:470 (push and pop)
+FADE_FORWARDS_DURATION_S = FADE_FORWARDS_MS / 1000.0
+FADE_FORWARDS_SHIFT = 0.25                 # :382, :389, :491, :496  fraction of the width
+PREDICTIVE_MIN_SCALE = 0.90                # predictive_back_page_transitions_builder.dart:342
+PREDICTIVE_DIVISION_FACTOR = 20.0          # :343
+PREDICTIVE_MARGIN = 8.0                    # :344
+PREDICTIVE_Y_POSITION_FACTOR = 0.1         # :345
+PREDICTIVE_COMMIT_MS = 400                 # :353
+PREDICTIVE_BORDER_RADIUS = 32.0            # :365
+
+
+class Interval:
+    """animation/curves.dart:158-187."""
+
+    def __init__(self, begin, end, curve=None):
+        self.begin, self.end, self.curve = begin, end, curve
+
+    def transform(self, t):
+        if t == 0.0 or t == 1.0:
+            return t
+        t = min(1.0, max(0.0, (t - self.begin) / (self.end - self.begin)))
+        if t == 0.0 or t == 1.0 or self.curve is None:
+            return t
+        return self.curve.transform(t)
+
+
+EASE_OUT = Cubic(0.0, 0.0, 0.58, 1.0)                    # curves.dart:1623
+EASE_IN_OUT_CUBIC_EMPHASIZED = ThreePointCubic(          # curves.dart:1772-1778
+    (0.05, 0.0), (0.133333, 0.06), (0.166666, 0.4), (0.208333, 0.82), (0.25, 1.0))
+FADE_FORWARDS_FADE_IN = Interval(0.0, 0.75)              # page_transitions_theme.dart:504
+FADE_FORWARDS_FADE_OUT = Interval(0.0, 0.25)             # :510
+PREDICTIVE_COMMIT_INTERVAL = Interval(                   # predictive_back_...dart:355-359
+    0.0, PREDICTIVE_COMMIT_MS / FADE_FORWARDS_MS, EASE_IN_OUT_CUBIC_EMPHASIZED)  # 400 / 450 as in Dart
+
+
+def _tween(begin, end, t):
+    """Tween.transform, animation/tween.dart:362-370."""
+    if t == 0.0:
+        return begin
+    if t == 1.0:
+        return end
+    return begin + (end - begin) * t
+
+
+def fade_forwards_primary(v, reverse):
+    """_FadeForwardsPageTransition (page_transitions_theme.dart:392-424): the route's own
+    animation at value v. reverse: DualTransitionBuilder's effective status is reverse or
+    completed (the page leaves), else dismissed or forward (the page enters).
+    -> (dx as a fraction of the width, opacity)"""
+    if not reverse:
+        e = EASE_IN_OUT_CUBIC_EMPHASIZED.transform(v)
+        return _tween(FADE_FORWARDS_SHIFT, 0.0, e), _tween(0.0, 1.0, FADE_FORWARDS_FADE_IN.transform(v))
+    r = 1.0 - v  # ReverseAnimation
+    e = EASE_IN_OUT_CUBIC_EMPHASIZED.transform(r)
+    return _tween(0.0, FADE_FORWARDS_SHIFT, e), _tween(1.0, 0.0, FADE_FORWARDS_FADE_OUT.transform(r))
+
+
+def fade_forwards_secondary(s, reverse):
+    """FadeForwardsPageTransitionsBuilder._delegatedTransition (:512-553): the animation of
+    the route above at value s. reverse: that animation's effective status is reverse or
+    completed (this page comes back or is covered), else dismissed or forward (this page
+    is being covered). -> (dx as a fraction of the width, opacity)"""
+    if not reverse:
+        e = EASE_IN_OUT_CUBIC_EMPHASIZED.transform(s)
+        return _tween(0.0, -FADE_FORWARDS_SHIFT, e), _tween(1.0, 0.0, FADE_FORWARDS_FADE_OUT.transform(s))
+    q = 1.0 - s  # ReverseAnimation
+    e = EASE_IN_OUT_CUBIC_EMPHASIZED.transform(q)
+    return _tween(-FADE_FORWARDS_SHIFT, 0.0, e), _tween(0.0, 1.0, FADE_FORWARDS_FADE_IN.transform(q))
+
+
+def predictive_back_y_shift(touch_dy, height):
+    """_getYShiftPosition (predictive_back_...dart:406-420). touch_dy: current minus start
+    touch y as the platform reports them (Android: physical pixels); height: of the screen."""
+    y_max = height / PREDICTIVE_DIVISION_FACTOR - PREDICTIVE_MARGIN
+    sign = (touch_dy > 0) - (touch_dy < 0)
+    eased = EASE_OUT.transform(min(1.0, max(0.0, abs(touch_dy) / height))) * sign * y_max
+    return min(y_max, max(-y_max, eased))
+
+
+def predictive_back_gesture(v, y_shift, width, right_edge=False):
+    """_PredictiveBackSharedElementPageTransition before the commit (:422-457, :505-533):
+    controller value v = 1 - progress. -> (offset x, offset y, scale, opacity, radius);
+    the offset lies inside the scale (see placed())."""
+    x_shift = width / PREDICTIVE_DIVISION_FACTOR - PREDICTIVE_MARGIN
+    b = 1.0 - v  # _bounceAnimation = ReverseAnimation(animation)
+    return (_tween(-x_shift if right_edge else x_shift, 0.0, v), y_shift,
+            _tween(1.0, PREDICTIVE_MIN_SCALE, b), 1.0, _tween(0.0, PREDICTIVE_BORDER_RADIUS, b))
+
+
+def predictive_back_commit(v, last_bounce, last_drag, height):
+    """The same after the commit: the controller was set to 1 and runs back to 0
+    (routes.dart:600-606); last_bounce and last_drag are what the last frame of the gesture
+    showed (1 - its controller value, its offset)."""
+    a = PREDICTIVE_COMMIT_INTERVAL.transform(1.0 - v)  # _curvedAnimationReversed
+    b = _tween(0.0, last_bounce, PREDICTIVE_COMMIT_INTERVAL.transform(v))
+    return (_tween(last_drag[0], height * PREDICTIVE_Y_POSITION_FACTOR, a), _tween(last_drag[1], 0.0, a),
+            _tween(1.0, PREDICTIVE_MIN_SCALE, b), _tween(1.0, 0.0, a), _tween(0.0, PREDICTIVE_BORDER_RADIUS, b))
+
+
+def placed(state, width, height):
+    """Transform.scale about the centre around Transform.translate: where the page's top
+    left corner is on the screen. state as returned above -> (x, y, scale, opacity, radius)"""
+    ox, oy, scale, opacity, radius = state
+    return (width / 2 + scale * (ox - width / 2), height / 2 + scale * (oy - height / 2), scale, opacity, radius)
+
+
+def _controller_rows(begin, end, duration_s, dt):
+    """AnimationController.forward()/reverse(): linear, the duration times the remaining
+    fraction, rounded to microseconds (animation_controller.dart:640-684, 973-1000)."""
+    dur = math.floor(duration_s * abs(end - begin) * 1e6 + 0.5) / 1e6
+    if dur == 0.0:
+        return [(0.0, end)]
+    rows = []
+    for n in range(int(math.ceil(dur / dt - 1e-9)) + 1):
+        f = min(1.0, max(0.0, n * dt / dur))
+        rows.append((min(n * dt, dur), begin if f == 0.0 else end if f == 1.0 else begin + (end - begin) * f))
+    return rows
+
+
+ANDROID_ROUTE_HEADER = ["t_ms", "controller", "top_x", "top_y", "top_scale", "top_opacity", "top_radius",
+                        "bottom_x", "bottom_y", "bottom_scale", "bottom_opacity", "bottom_radius"]
+_IDENTITY = (0.0, 0.0, 1.0, 1.0, 0.0)
+
+
+def android_route_rows(forward, width, dt, start=None):
+    """Push (controller 0 -> 1) or pop (1 -> 0) of a MaterialPageRoute on Android, 450 ms.
+    start: the controller value a pop starts from (a pop during the push: the push's
+    transition runs backwards, dual_transition_builder.dart:121-151)."""
+    begin = (0.0 if forward else 1.0) if start is None else start
+    reverse = not forward and start is None
+    rows = []
+    for t, v in _controller_rows(begin, 1.0 if forward else 0.0, FADE_FORWARDS_DURATION_S, dt):
+        tx, to = fade_forwards_primary(v, reverse)
+        bx, bo = fade_forwards_secondary(v, reverse)
+        rows.append((t * 1000.0, v, tx * width, 0.0, 1.0, to, 0.0, bx * width, 0.0, 1.0, bo, 0.0))
+    return rows
+
+
+def predictive_back_rows(width, height, progress, touch_dy, right_edge, end, dt, page=None):
+    """The top page for a back gesture at `progress` with the finger touch_dy below its
+    start; end: None (that one state), "commit" or "cancel" (the animation that follows).
+    The page below is drawn unchanged throughout. width, height: of the screen
+    (MediaQuery); page: (width, height) of the page if it does not fill the screen."""
+    page = page or (width, height)
+    v0 = 1.0 - min(1.0, max(0.0, progress))
+    held = predictive_back_gesture(v0, predictive_back_y_shift(touch_dy, height), width, right_edge)
+    if end is None:
+        states = [(0.0, v0, held)]
+    elif end == "commit" and v0 == 0.0:  # already dismissed: the pop removes the route at once
+        states = [(0.0, v0, predictive_back_commit(v0, 1.0, held[:2], height))]
+    elif end == "commit":  # reverse(from: 1.0): the whole 450 ms whatever the progress was
+        states = [(t, v, predictive_back_commit(v, 1.0 - v0, held[:2], height))
+                  for t, v in _controller_rows(1.0, 0.0, FADE_FORWARDS_DURATION_S, dt)]
+    else:  # forward() from where it is; the touch offsets are gone, so the y shift is 0
+        states = [(t, v, predictive_back_gesture(v, 0.0, width, right_edge))
+                  for t, v in _controller_rows(v0, 1.0, FADE_FORWARDS_DURATION_S, dt)]
+    return [(t * 1000.0, v) + placed(state, page[0], page[1]) + _IDENTITY for t, v, state in states]
+
+
+def cmd_androidroute(a):
+    out(android_route_rows(not a.reverse, a.width, a.dt_ms / 1000.0, a.start), ANDROID_ROUTE_HEADER)
+    info("# top_*: the pushed or popped page, bottom_*: the page below. x, y: the page's top left corner (lp), "
+         "opacity of the whole page; scale and radius stay 1 and 0. Behind the bottom page: the surface color.")
+
+
+def cmd_predictiveback(a):
+    end = "commit" if a.commit else "cancel" if a.cancel else None
+    out(predictive_back_rows(a.width, a.height, a.progress, a.touch_dy, a.edge == "right", end, a.dt_ms / 1000.0),
+        ANDROID_ROUTE_HEADER)
+    info(f"# x shift {a.width / PREDICTIVE_DIVISION_FACTOR - PREDICTIVE_MARGIN:g} lp, y shift "
+         f"{predictive_back_y_shift(a.touch_dy, a.height):.4f} lp (max. "
+         f"{a.height / PREDICTIVE_DIVISION_FACTOR - PREDICTIVE_MARGIN:g}); x, y: the page's top left corner on the "
+         "screen, radius in the page's own (unscaled) lp. The system decides between commit and cancel.")
+
+
+def _selftest_android_route(check):
+    e = EASE_IN_OUT_CUBIC_EMPHASIZED
+    check("easeInOutCubicEmphasized(0.166666) ~ 0.4", abs(e.transform(0.166666) - 0.4) < 2e-3)
+    rr = android_route_rows(True, 430.0, 0.001)
+    check("Android push: 450 ms, top from +25 % and transparent to 0 and opaque",
+          len(rr) == 451 and rr[0][2] == 107.5 and rr[0][5] == 0.0 and rr[-1][2] == 0.0 and rr[-1][5] == 1.0)
+    check("Android push: bottom page gone after a quarter, ends at -25 %", rr[113][10] == 0.0 and rr[-1][7] == -107.5)
+    rr = android_route_rows(False, 430.0, 0.001)
+    check("Android pop: top fades within a quarter and ends at +25 %, bottom back in place",
+          rr[113][5] == 0.0 and rr[-1][2] == 107.5 and rr[-1][7] == 0.0 and rr[-1][10] == 1.0)
+    row = predictive_back_rows(430.0, 932.0, 1.0, 0.0, False, None, 0.001)[0]
+    check("Predictive back at progress 1: scale 0.9, radius 32, x shift 13.5 inside the scale",
+          abs(row[4] - 0.9) < 1e-12 and row[6] == 32.0 and abs(row[2] - (215 + 0.9 * (13.5 - 215))) < 1e-9)
+    check("Predictive back: y shift limited to height/20 - 8",
+          abs(predictive_back_y_shift(5000.0, 932.0) - 38.6) < 1e-12
+          and abs(predictive_back_y_shift(-5000.0, 932.0) + 38.6) < 1e-12)
+    rr = predictive_back_rows(430.0, 932.0, 0.5, 100.0, False, "commit", 0.001)
+    held = predictive_back_rows(430.0, 932.0, 0.5, 100.0, False, None, 0.001)[0]
+    check("Predictive back commit: starts where the gesture held the page", rr[0][2:7] == held[2:7])
+    check("Predictive back commit: invisible after 400 ms, full size at x = height/10 after 450 ms",
+          len(rr) == 451 and rr[400][5] == 0.0 and rr[399][5] > 0.0 and rr[-1][4] == 1.0 and abs(rr[-1][2] - 93.2) < 1e-9)
+    rr = predictive_back_rows(430.0, 932.0, 0.5, 100.0, False, "cancel", 0.001)
+    check("Predictive back cancel: 225 ms from progress 0.5, back in place, y shift dropped at once",
+          len(rr) == 226 and abs(rr[0][3] - 932 / 2 * (1 - rr[0][4])) < 1e-9
+          and rr[-1][2:7] == (0.0, 0.0, 1.0, 1.0, 0.0))
+
+
 def cmd_selftest(_a):
     ok = True
 
@@ -1282,6 +1490,7 @@ def cmd_selftest(_a):
     check("LSQ tracker, constant motion 1250 lp/s", abs(lsq_velocity_estimate(smp)[0] - 1250) < 1e-6)
     check("Fling v is clamped", gesture_fling_velocity(-20000, -100) == 8000.0)
     _selftest_clamping(check)
+    _selftest_android_route(check)
     info("SELFTEST " + ("PASSED" if ok else "FAILED"))
     sys.exit(0 if ok else 1)
 
@@ -1375,6 +1584,29 @@ def main():
     sp = sub.add_parser("velocity", help="Fling velocity from touch samples (iOS tracker and LSQ)")
     sp.add_argument("--samples", required=True, help="t_ms:pos,t_ms:pos,...")
     sp.set_defaults(fn=cmd_velocity)
+
+    sp = sub.add_parser("androidroute", help="MaterialPageRoute on Android: push/pop (FadeForwards)")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--forward", action="store_true", default=True)
+    g.add_argument("--reverse", action="store_true")
+    sp.add_argument("--width", type=float, default=430.0)
+    sp.add_argument("--start", type=float, default=None,
+                    help="with --reverse: a pop during the push, from this controller value")
+    sp.add_argument("--dt-ms", type=float, default=1.0)
+    sp.set_defaults(fn=cmd_androidroute)
+
+    sp = sub.add_parser("predictiveback", help="Android's back gesture on a MaterialPageRoute: state, commit, cancel")
+    sp.add_argument("--width", type=float, default=430.0, help="of the screen (lp)")
+    sp.add_argument("--height", type=float, default=932.0, help="of the screen (lp)")
+    sp.add_argument("--progress", type=float, default=0.5, help="the system's progress, 0..1")
+    sp.add_argument("--touch-dy", type=float, default=0.0,
+                    help="touch y minus touch y at the start, as the platform reports them")
+    sp.add_argument("--edge", choices=["left", "right"], default="left")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--commit", action="store_true", help="the animation after the system committed the back")
+    g.add_argument("--cancel", action="store_true", help="the animation after the system canceled it")
+    sp.add_argument("--dt-ms", type=float, default=1.0)
+    sp.set_defaults(fn=cmd_predictiveback)
 
     sp = sub.add_parser("selftest", help="Sanity tests")
     sp.set_defaults(fn=cmd_selftest)

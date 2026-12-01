@@ -1,8 +1,8 @@
-# Flutter Reference: iOS Scrolling and Cupertino Page Transitions
+# Flutter Reference: Scrolling and Page Transitions on iOS and Android
 
 > **Note.** This document summarizes behavior of the Flutter framework ([flutter/flutter](https://github.com/flutter/flutter), BSD-3-Clause, Copyright 2014 The Flutter Authors; see `THIRD_PARTY_NOTICES.md`). It is the reference that `flutterphysics.*`, `bouncingscroller.*`, `flutterroute.*`, `pagenavigator.*` and `tools/flutter_ref.py` were ported from.
 
-Authoritative template for the Qt port. Only default behavior on `TargetPlatform.iOS` applies, without customization.
+Authoritative template for the Qt port. Sections 1 to 9 hold the default behavior on `TargetPlatform.iOS`, sections 10 to 16 Android scrolling and section 17 the Android page transition, each without customization.
 
 ## Version and source
 
@@ -344,7 +344,7 @@ if (animateForward) {
 - **Whether iOS devices report their own `physicalTouchSlop`:** In the SDK's engine sources (`engine/src/flutter/shell/platform`), only Android and Fuchsia set this value. On iOS, kTouchSlop = 18 therefore applies. Not verified on a device.
 - **Event rate and timestamps of real iOS touches** (60/120 Hz, coalescing) are engine runtime behavior and cannot be established from framework sources.
 - **Comparison with native UIKit:** The goal was to replicate Flutter. Differences between Flutter and UIKit were not investigated.
-- **Not covered:** scrollbar (CupertinoScrollbar), large-title navigation bar, hero flights, `CupertinoPageRoute` with `fullscreenDialog`, rubber-banding with nested scrollables, the predictive back API (`handleStartBackGesture`), and keyboard or trackpad scrolling.
+- **Not covered:** scrollbar (CupertinoScrollbar), large-title navigation bar, hero flights, `CupertinoPageRoute` with `fullscreenDialog`, rubber-banding with nested scrollables, the predictive back API (`handleStartBackGesture`) on iOS (section 17 covers it for Android), and keyboard or trackpad scrolling.
 
 ---
 
@@ -645,3 +645,161 @@ In Python, `ClampingScrollable` is the model of the whole (position, physics, in
 - **What an Android device shows** was not measured: neither the shader's picture nor native Android's own stretch and fling. The goal was to replicate Flutter; `ClampingScrollSimulation` deliberately differs from Android's curve (section 14), and Flutter's stretch timing is its own estimate (`kTimeCorrectionFactor`).
 - **Event rate and time stamps of real Android touches** (and Flutter's optional resampling) are engine runtime behavior.
 - **Not covered:** `GlowingOverscrollIndicator` (Material 2), the shader drawing, horizontal scrolling and reversed axes, `OverscrollIndicatorNotification.disallowIndicator`, nested scrollables, multitouch (`latestPointer`), `ScrollBehavior.dragDevices`, trackpad and mouse wheel (`pointerScroll`), `animateTo`/`jumpTo`, scrollbars, and Android's haptics.
+
+---
+
+## 17. Page transition on Android: MaterialPageRoute
+
+Default behavior of `MaterialPageRoute` on `TargetPlatform.android` in the same Flutter version, without customization. Ported in `flutterroute.*`, `pagenavigator.*` (`PageNavigator.FadeTransition`) and `RouteFrame.qml`. Section 9 lists the predictive back API as not covered; that holds for `CupertinoPageRoute`, this section covers it for `MaterialPageRoute`.
+
+### 17.1 Which classes apply
+```
+// material/page_transitions_theme.dart:806-813
+TargetPlatform.android: PredictiveBackPageTransitionsBuilder()
+// material/predictive_back_page_transitions_builder.dart:50-51, 61-94
+transitionDuration = FadeForwardsPageTransitionsBuilder.kTransitionMilliseconds        // 450 ms
+buildTransitions:  _PredictiveBackGestureDetector(builder:
+    route.popGestureInProgress ? _PredictiveBackSharedElementPageTransition(...)       // a back gesture runs
+                               : FadeForwardsPageTransitionsBuilder().buildTransitions(...))   // push, pop, back button
+```
+- `popGestureInProgress` is `navigator.userGestureInProgress` (widgets/routes.dart:1905). It is true for **every** route of the navigator while a gesture runs, so the page below is drawn by the predictive back transition too, which does not use its `secondaryAnimation` (the TODO at predictive_back_...dart:470-472): it stays in place, unchanged.
+- The route's transitions are rebuilt whenever its animation or secondary animation changes (routes.dart:1105, 1207-1209), so the switch between the two happens with the gesture's first and last change of a value.
+- Two `MaterialPageRoute`s have the same `delegatedTransition` (material/page.dart:142-159), so `receivedTransition` stays null (routes.dart:2196-2204) and each route draws its own secondary transition.
+- `MaterialPageRoute.barrierColor` is null (page.dart:136): no dimming. There is no edge shadow and **no back swipe detector**: on Android the only back gesture is the system's. (The Cupertino builder adds its own detector; this one adds none.)
+- The doc comment of the builder says it falls back to FadeForwards on other platforms. The code has no platform check: the fallback is by `popGestureInProgress` alone, and only Android's engine sends the gesture.
+
+### 17.2 Constants (all sourced)
+
+| Name | Value | Source |
+|---|---|---|
+| kTransitionMilliseconds (push and pop) | **450 ms** | material/page_transitions_theme.dart:470; reverse = forward, widgets/routes.dart:148 |
+| _transitionCurve | Curves.easeInOutCubicEmphasized | page_transitions_theme.dart:486 |
+| Top page slide | Offset(0.25, 0) ↔ zero, fraction of the page width | :381-390 |
+| Bottom page slide | zero ↔ Offset(-0.25, 0) | :489-498 |
+| _fadeInTransition | 0 → 1 over Interval(0.0, 0.75), linear | :501-504 |
+| _fadeOutTransition | 1 → 0 over Interval(0.0, 0.25), linear | :507-510 |
+| Background while the secondary animation runs | ColorScheme.surface | :547-552 |
+| Curves.easeInOutCubicEmphasized | ThreePointCubic((0.05,0),(0.133333,0.06),(0.166666,0.4),(0.208333,0.82),(0.25,1)) | animation/curves.dart:1772-1778 |
+| Curves.easeOut | Cubic(0.0, 0.0, 0.58, 1.0) | curves.dart:1623 |
+| _kMinScale | **0.90** | material/predictive_back_page_transitions_builder.dart:342 |
+| _kDivisionFactor, _kMargin | 20.0, 8.0 lp (shift = extent/20 − 8) | :343-344 |
+| _kYPositionFactor | 0.1 | :345 |
+| _kCommitMilliseconds | **400 ms**, as Interval(0.0, 400/450, curve: easeInOutCubicEmphasized) | :353-359 |
+| _kDeviceBorderRadius | 32.0 lp | :365 |
+
+The comments in the source say that 450 ms, 400 ms, the y curve and the radius were set by eye on a Pixel 9 with Android 16, and that native Android uses 800 ms with springs Flutter does not have (page_transitions_theme.dart:466-469).
+
+### 17.3 Push and pop (page_transitions_theme.dart:364-425, 512-553)
+One AnimationController per route, linear: push `forward()` 0→1, pop `reverse()` 1→0, 450 ms each (times the remaining fraction when it starts midway). The page below gets the same controller as its `secondaryAnimation`. With E = easeInOutCubicEmphasized, v the controller value and W the page width:
+```
+Push (status forward):
+  top:     dx = 0.25·(1 − E(v))·W          opacity = min(v / 0.75, 1)
+  bottom:  dx = −0.25·E(v)·W               opacity = max(1 − v / 0.25, 0)
+Pop (status reverse), r = 1 − v:
+  top:     dx = 0.25·E(r)·W                opacity = max(1 − r / 0.25, 0)
+  bottom:  dx = −0.25·(1 − E(r))·W         opacity = min(r / 0.75, 1)
+At rest: top (0, 1); a covered page is at −0.25·W with opacity 0 (and offstage).
+Behind the bottom page, while its secondary animation is animating: a box in ColorScheme.surface that does not move.
+```
+How this comes about:
+```dart
+// page_transitions_theme.dart:394-423   (animation: the route's own)
+DualTransitionBuilder(animation: animation,
+  forwardBuilder: FadeTransition(_fadeInTransition) > SlideTransition(_forwardTranslationTween),
+  reverseBuilder: FadeTransition(_fadeOutTransition) > SlideTransition(_backwardTranslationTween),
+  child: _delegatedTransition(context, secondaryAnimation, backgroundColor, child))
+// :518-539   (animation: ReverseAnimation(secondaryAnimation))
+DualTransitionBuilder(animation: ReverseAnimation(secondaryAnimation),
+  forwardBuilder: FadeTransition(_fadeInTransition) > SlideTransition(_secondaryForwardTranslationTween),
+  reverseBuilder: FadeTransition(_fadeOutTransition) > SlideTransition(_secondaryBackwardTranslationTween))
+```
+`DualTransitionBuilder` (widgets/dual_transition_builder.dart:95-171) gives its forward builder the animation while the effective status is dismissed or forward (the reverse builder then sits at 0), and gives its reverse builder `ReverseAnimation(animation)` while it is reverse or completed (the forward builder then sits at 1). The opacities multiply and the translations add.
+
+**Details**
+- **A transition that is turned around runs backwards as it is** (dual_transition_builder.dart:121-151): the effective status changes only at an end. A pop during the push therefore plays the push formulas with v falling, not the pop formulas. `androidroute --reverse --start 0.5` is this case.
+- The fades are linear in v, not curved; only the slides use the curve. The bottom page is invisible after the first quarter (112.5 ms of a push), the top page opaque after three quarters.
+- The fades apply to the page as a whole (`FadeTransition`, a layer), not to each widget in it.
+- `SlideTransition` moves hit testing with the page (`transformHitTests` true), unlike the Cupertino parallax.
+- `Tween.transform` returns `begin` and `end` exactly at 0 and 1 (animation/tween.dart:362-370), `Interval` clamps before it applies its curve (curves.dart:176-183), and `ThreePointCubic` uses the same bisection as in section 6.
+- The durations are set on the controller at `didPush` and `didPop` (page.dart:118-133).
+
+### 17.4 The back gesture (predictive back)
+
+Android 14 or later reports a back gesture as a start, progress events, and a commit or a cancel. **The system decides** between the last two; the framework has no velocity or position rule.
+```
+// widgets/binding.dart:996-1037: every observer whose handleStartBackGesture returns true gets the rest;
+//   if none does, the commit is an ordinary pop (handlePopRoute)
+// predictive_back_page_transitions_builder.dart:215-217, 248-282   (_PredictiveBackGestureDetector)
+enabled  = route.isCurrent && route.popGestureEnabled      // not the first route, own animation completed (routes.dart:1913-1936)
+start:   if !event.isButtonEvent && enabled: route.handleStartBackGesture(progress: 1 − event.progress)
+update:  route.handleUpdateBackGestureProgress(progress: 1 − event.progress)
+cancel:  route.handleCancelBackGesture();  start and current event = null
+commit:  route.handleCommitBackGesture();  start and current event = null
+// widgets/routes.dart:566-620   (TransitionRoute)
+handleStartBackGesture:           controller.value = progress;  navigator.didStartUserGesture()
+handleUpdateBackGestureProgress:  if isCurrent: controller.value = progress
+cancel -> _handleDragEnd(animateForward: true):   if isCurrent && !controller.isCompleted: controller.forward()
+commit -> _handleDragEnd(animateForward: false):  if isCurrent: navigator.pop();
+                                                  if controller.isAnimating: controller.reverse(from: 1.0)
+then: if controller.isAnimating: didStopUserGesture() at the controller's next status change, else at once
+```
+So during the gesture the controller value is v = 1 − progress. On a cancel it runs linearly back to 1 in 450 ms · progress. **On a commit it jumps to 1 and runs to 0 in the full 450 ms**, whatever the progress was; the transition hides the jump (below). If the gesture was at progress 1 (v = 0), the pop removes the route at once.
+
+What is drawn (`_PredictiveBackSharedElementPageTransition`, :337-534), with W×H the screen (`MediaQuery.sizeOf`), b the "bounce" and I(t) = E(clamp(t / (400/450), 0, 1)):
+```
+Transform.scale(scale, about the page's centre) > Transform.translate(offset) > Opacity > ClipRRect(radius) > page
+
+Before the commit (phases start, update, cancel; :423-457, :510-527):
+  b       = 1 − v                                   (= progress)
+  scale   = 1 − 0.1·b
+  offset  = (±(W/20 − 8)·(1 − v),  yShift)          + for a gesture from the left edge, − from the right
+  opacity = 1
+  radius  = 32·b
+  yShift  = clamp(easeOut(clamp(|dy| / H, 0, 1))·sign(dy)·(H/20 − 8),  ±(H/20 − 8))      (:406-420)
+            dy = touch y of the current event − touch y of the start event; 0 once they are null (after a cancel)
+
+After the commit (:428-446), v running from 1 to 0; b0 and offset0 are what the last built frame showed:
+  a       = I(1 − v)                                (0 → 1 within the first 400 ms)
+  b       = b0·I(v)                                 (stays for 50 ms, then b0 → 0)
+  scale   = 1 − 0.1·b
+  offset  = offset0 + ((H·0.1, 0) − offset0)·a      (the x end is a tenth of the HEIGHT, :445)
+  opacity = 1 − a
+  radius  = 32·b
+```
+On the screen the page's top left corner is at `centre + scale·(offset − centre)`: the translation lies inside the scale.
+
+**Details**
+- The page below is drawn in place, at full size and opacity, during the gesture and both animations after it; there is no surface-colored box then. It becomes visible because the top route's status leaves `completed` when its value is set (the overlay entry is no longer opaque, routes.dart:293-308).
+- **The y shift jumps to 0 on a cancel**: the events are set to null (:273), `_getYShiftPosition` then reads 0 (:407-408), and only x, scale and radius animate back. On a commit the y runs to 0 with the curve, from `_lastDrag`.
+- **Unit of the touch offset:** the engine passes `BackEvent.getTouchX()/getTouchY()` on unchanged (`engine/src/flutter/shell/platform/android/io/flutter/embedding/engine/systemchannels/BackGestureChannel.java:114-124`), which are physical pixels, while H is in logical pixels. On a screen with 2.6 pixels per lp the y shift therefore grows 2.6 times as fast as the formula suggests and reaches its maximum sooner. The values "set by eye" include this. The port passes the system's value on as it is, like the engine.
+- A start event counts as a button, not a gesture, if it has no touch offset, or progress 0 and the offset (0, 0) (services/predictive_back_event.dart:82-89). Then, and while the route's own animation runs (a push, a pop), there is no preview; the commit pops the route with the ordinary transition (binding.dart:1018-1027).
+- `_lastBounceAnimationValue` and `_lastDrag` are taken in `build` (:510, :516-519). A progress event and the commit that arrive within one frame leave them at the previous frame's values.
+- The commit's end position (H/10, 0) and the last 50 ms do not show: the page is transparent from 400 ms on.
+- The swipe edge is read when the transition's state is created, at the start (:450-454); the commit ends at +H/10 for both edges.
+- If the theme's platform changes during a gesture, the gesture keeps its transition (page_transitions_theme.dart:914-921).
+- `PredictiveBackFullscreenPageTransitionsBuilder` (:125-170, :542-709) is another transition, not the default; not covered.
+
+### 17.5 Porting to Qt
+1. One controller per route as in section 6; only the duration (450 ms) and what is drawn differ. The effective status of the two `DualTransitionBuilder`s is latched like `CurvedAnimation`'s direction: from the start of a run until an end is reached.
+2. Qt Quick's `opacity` goes to each child of an item, which shows a page's background through its content. The page has to be drawn into a layer while it is translucent (`layer.enabled`), and the round corners need a mask on that layer (`MultiEffect`), since `clip` cuts rectangles only.
+3. An item's `scale` leaves its position alone, Flutter scales the translation too: set the item's position to scale·offset.
+4. The surface-colored box behind the bottom page is needed: without it the window shows through while both pages are translucent.
+5. Use the system's decision for commit and cancel; do not apply the back swipe's velocity rule.
+6. No edge strip. With gesture navigation the system owns the screen's edges anyway.
+
+### 17.6 Reference commands and cross-check
+
+| Command | Purpose |
+|---|---|
+| `androidroute --forward` / `androidroute --reverse [--start V] [--width 430]` | push or pop: controller, then x, y, scale, opacity, radius of the top and of the bottom page (`--start`: a pop during the push, from that controller value) |
+| `predictiveback --width 430 --height 932 --progress 0.5 --touch-dy 100 [--edge right]` | what the gesture shows at that progress, one row |
+| `predictiveback ... --commit` / `predictiveback ... --cancel` | the animation after the system's decision, from that state |
+
+x and y are the page's top left corner on the screen in lp, the radius is in the page's own (unscaled) lp.
+
+**Cross-check against real Flutter.** `flutter test` ran on 2026-12-01 in a scratch project with SDK 3.41.7: widget tests with a `MaterialApp` whose theme platform is Android, two `MaterialPageRoute`s at 430×932 lp and dpr 3, frames every 1 ms. The back gesture was sent as the engine sends it, as method calls on the `flutter/backgesture` channel. Read back per frame: the pages' corners through `localToGlobal`, the product of the `FadeTransition` and `Opacity` widgets above each page, and the `ClipRRect`'s radius. Compared with this script: push, pop, a pop during the push, nine gesture states from each edge (progress 0 to 1, touch up to 5000 above and below its start), commit and cancel from progress 0.5, 0.2 and 1.0. Row counts match; values deviate by at most 5e-8, which is the rounding of the test's output (10 significant digits). As in section 6, the new page is offstage in the first push frame, and the frame in which the controller reports its end shows the final state.
+
+### 17.7 Not sourced or not covered
+- **What the system sends:** event rate, the progress as a function of the finger's travel, and when it commits are Android's, not the framework's.
+- **Comparison with native Android:** the goal was to replicate Flutter, which by its own comments approximates Android 16 by eye.
+- **Not covered:** `PredictiveBackFullscreenPageTransitionsBuilder`, the older builders (Zoom, OpenUpwards, FadeUpwards), `fullscreenDialog` routes, routes that are not opaque, hero flights, a custom `backgroundColor`, right-to-left layouts, and a route that is not the current one when the gesture ends beyond what 10.4 states.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's Navigator with CupertinoPageRoute (push/pop transition,
-// parallax, barrier, edge shadow, back swipe).
+// parallax, barrier, edge shadow, back swipe) and with MaterialPageRoute on Android (the
+// FadeForwards transition and the predictive back transition).
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -25,11 +26,14 @@ namespace NativeExtras {
 
 class BouncingScroller;
 
-// A page stack that moves like Flutter 3.41.7's Navigator with CupertinoPageRoutes on iOS
+// A page stack that moves like Flutter 3.41.7's Navigator: with CupertinoPageRoutes on iOS
 // (docs/flutter-reference.md section 6; replaces StackView, whose transitions cannot follow a
-// finger). Each page sits in a RouteFrame (RouteFrame.qml: modal barrier, opaque page
+// finger) or with MaterialPageRoutes on Android (section 17); `pageTransition` chooses.
+// Each page sits in a RouteFrame (RouteFrame.qml: modal barrier, opaque page
 // background, edge shadow); this class runs one AnimationController per route on the shared
-// FrameClock and writes the positions every frame:
+// FrameClock and writes the positions every frame.
+//
+// SlideTransition (CupertinoPageRoute):
 //
 // - push: the new page comes in with fastEaseInToSlowEaseOut, the page below moves to -1/3
 //   of the width with linearToEaseOut, 500 ms; pop runs the controller back with the flipped
@@ -75,11 +79,29 @@ class BouncingScroller;
 //   page. The page needs nothing for this.
 // Popped routes stay visible until their animation ends.
 //
+// FadeTransition (MaterialPageRoute on Android: PredictiveBackPageTransitionsBuilder, which
+// draws FadeForwardsPageTransitionsBuilder's transition unless a back gesture runs):
+//
+// - push: the new page comes in from a quarter of the width to the right with
+//   easeInOutCubicEmphasized and fades in over the first three quarters of the 450 ms; the
+//   page below moves a quarter to the left and fades out over the first quarter, on the
+//   page color. pop: the same backwards, the popped page fading out over the first quarter.
+//   A transition that is turned around runs backwards as it is (DualTransitionBuilder).
+//   No barrier color and no shadow; the routes take pointers as above.
+// - no back swipe from an edge strip: Android has the system's gesture, and Flutter's
+//   MaterialPageRoute has no detector of its own there.
+// - the system's back gesture (below) with a preview is Flutter's predictive back
+//   transition: the top page shrinks to 0.9, moves by width / 20 - 8 towards the middle and
+//   up or down with the finger, and gets round corners, all linear in the progress, over
+//   the unchanged page below. Committed, it fades out, grows back and moves to the right in
+//   400 ms; canceled, it returns in 450 ms times the progress. Not during a transition:
+//   then there is no preview and the back is a plain pop.
+//
 // The system's own back (Android's back gesture, button and key; systemback_p.h) pops the
-// top page too. Where the system previews a back gesture, its progress moves the top page
-// like a finger in the edge strip that has travelled that fraction of the width, and the
-// system decides between pop and cancel, not the velocity rule above. This is a stand-in
-// until the platform's own page transition is ported.
+// top page with either transition. Where the system previews a back gesture and the
+// transition is SlideTransition, its progress moves the top page like a finger in the edge
+// strip that has travelled that fraction of the width. In both cases the system decides
+// between pop and cancel, not the velocity rule above.
 class PageNavigator : public QQuickItem
 {
     Q_OBJECT
@@ -95,8 +117,18 @@ class PageNavigator : public QQuickItem
     Q_PROPERTY(QQuickItem *currentItem READ currentItem NOTIFY currentItemChanged)
     // Navigator.userGestureInProgress: a back swipe or its release animation runs
     Q_PROPERTY(bool userGestureInProgress READ userGestureInProgress NOTIFY userGestureInProgressChanged)
+    // how the pages move (see above); a change during a user gesture applies when it ends
+    Q_PROPERTY(PageTransition pageTransition READ pageTransition WRITE setPageTransition
+               NOTIFY pageTransitionChanged FINAL)
 
 public:
+    enum PageTransition {
+        PlatformTransition, // FadeTransition on Android, SlideTransition everywhere else
+        SlideTransition,    // pages slide in from the right; back swipe from the left edge
+        FadeTransition,     // pages fade in over a short slide; the system's back shrinks them
+    };
+    Q_ENUM(PageTransition)
+
     explicit PageNavigator(QQuickItem *parent = nullptr);
     ~PageNavigator() override;
 
@@ -110,6 +142,8 @@ public:
     // bar outside the navigator mirrors (NativeExtras.Shell)
     QList<QQuickItem *> pages() const;
     bool userGestureInProgress() const { return m_userGestures > 0; }
+    PageTransition pageTransition() const { return m_pageTransition; }
+    void setPageTransition(PageTransition transition);
 
     // Navigator.push; immediate = like an initial route (didAdd, no animation)
     Q_INVOKABLE QQuickItem *push(QQmlComponent *page, const QVariantMap &properties = {}, bool immediate = false);
@@ -125,6 +159,7 @@ signals:
     void depthChanged();
     void currentItemChanged();
     void userGestureInProgressChanged();
+    void pageTransitionChanged();
     // the back swipe decided to pop the route (navigator.pop in dragEnd); an app
     // with a native navigation bar pops that here. Not emitted for pop().
     void gesturePopped();
@@ -181,6 +216,16 @@ private:
             double value, secondary, shadow, barrier;
         };
         std::optional<Grab> grab;
+        // The system's back gesture on this route with FadeTransition: what Flutter's
+        // predictive back transition knows of it, until the gesture and the animation
+        // after it end.
+        struct Preview {
+            bool fromRightEdge = false;
+            double yShift = 0;      // from the touch; 0 once the gesture is canceled
+            bool committed = false; // the system committed the back: the page leaves
+            double bounce = 0, dx = 0, dy = 0; // what the gesture showed last
+        };
+        std::optional<Preview> preview;
     };
     // what a route shows: primary/secondary position and shadow fractions, barrier argument
     struct Visible {
@@ -216,11 +261,20 @@ private:
 
     // the system's back, called by SystemBack for the navigator it chose
     bool canHandleSystemBack() const;
-    void systemBackStarted();
-    void systemBackProgressed(double progress);
+    void systemBackStarted(double touchY, bool fromRightEdge);
+    void systemBackProgressed(double progress, double touchY);
     void systemBackCancelled();
     void systemBackInvoked();
     void updateSystemBack();
+    void settlePreview(Route *r, bool commit);
+
+    // the transition in use
+    bool fade() const { return m_activeTransition == FadeTransition; }
+    void applyPageTransition();
+    double transitionDurationUs() const;
+    bool popGestureEnabled(const Route *r) const;
+    flutter::PagePlacement fadePlacement(const Route *r) const;
+    QSizeF screenSize() const;
 
     // the navigator's own edge strip, for pages without a scroller
     bool edgeGestureEnabled(const Route *r) const;
@@ -257,6 +311,8 @@ private:
     QQuickItem *m_lastCurrent = nullptr;
     bool m_lastGesture = false;
     bool m_completed = false;
+    PageTransition m_pageTransition = PlatformTransition;
+    PageTransition m_activeTransition = SlideTransition; // never PlatformTransition
 
     // the touch (or mouse press) the navigator's own edge strip follows
     struct EdgeTouch {
@@ -277,6 +333,8 @@ private:
         bool started = false;
         int route = -1;        // the route it moves
         double startValue = 1; // that route's controller value when it was taken
+        double startTouchY = 0; // the touch at the start, as the system reports it
+        bool fromRightEdge = false;
     } m_systemBack;
     bool m_lastSystemBack = false; // canHandleSystemBack() as SystemBack knows it
 

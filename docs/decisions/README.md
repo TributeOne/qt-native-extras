@@ -25,6 +25,7 @@ before changing it.
 | [0017](0017-java-for-android-backends.md) | Android backends are written in Java |
 | [0018](0018-android-system-back.md) | System back on Android: the back key by default, the system's callbacks on request |
 | [0019](0019-android-media-session.md) | The Android media session uses the platform's classes and brings its own service |
+| [0020](0020-page-transition-per-platform.md) | The page transition follows the platform, and either one can be chosen |
 
 ## Adding a record
 

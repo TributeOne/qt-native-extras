@@ -59,9 +59,11 @@ public:
     // The system's back, on Qt's thread. A gesture with a preview is started(), any number
     // of progressed() with the progress from 0 to 1, then cancelled() or invoked(); the
     // system decides which. A back without a preview is invoked() alone, or started() and
-    // invoked() without progress.
-    void started();
-    void progressed(qreal progress);
+    // invoked() without progress. touchY: where the finger is, in the system's own unit
+    // (Android: physical pixels, which is what Flutter's predictive back transition gets
+    // too); fromRightEdge: the gesture began at the screen's right edge.
+    void started(qreal touchY = 0, bool fromRightEdge = false);
+    void progressed(qreal progress, qreal touchY = 0);
     void cancelled();
     void invoked();
 
