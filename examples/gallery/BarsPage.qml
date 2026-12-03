@@ -18,6 +18,8 @@ Item {
     property int level: 1
     property int triggered: 0
 
+    // for the scenarios (tests/scenarios), which find items by name
+    objectName: "barsPage"
     NavigationBar.title: titleField.text
     NavigationBar.trailingActions: actionSwitch.checked ? [addAction, infoAction] : []
 

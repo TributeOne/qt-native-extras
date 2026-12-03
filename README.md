@@ -222,6 +222,17 @@ platform, so both behaviors are compared on macOS and on a device. The media ses
 is a Qt Test program of its own (`NativeExtrasMediaTest`). The test code lives in
 `tests/auto` and is not part of the libraries.
 
+The gallery's scenarios open every page, scroll and swipe back, and leave a step log and a
+picture per step:
+
+```sh
+tools/run-scenarios.sh              # offscreen; --visible shows the window
+```
+
+They run on [qt-quick-uitest](https://github.com/TributeOne/qt-quick-uitest), which CMake
+fetches when it configures (`-DNATIVEEXTRAS_BUILD_SCENARIOS=OFF` leaves it out). The run
+folder is `build-macos/scenario-runs/<run id>/`. The scenarios are in `tests/scenarios`.
+
 The gallery shows every module on a page of its own, inside an `AppShell`:
 
 ```sh

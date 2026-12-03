@@ -17,6 +17,19 @@ else()
 endif()
 option(NATIVEEXTRAS_BUILD_TESTS "Build the automated tests (tests/auto)" ${nativeextras_default_dev})
 option(NATIVEEXTRAS_BUILD_EXAMPLES "Build the gallery app (examples/gallery)" ${nativeextras_default_dev})
+# Fetches qt-quick-uitest from GitHub when configuring (docs/decisions/0023). On by default
+# only where that harness was run: macOS and iOS.
+if(APPLE)
+    set(nativeextras_default_scenarios ${nativeextras_default_dev})
+else()
+    set(nativeextras_default_scenarios OFF)
+endif()
+option(NATIVEEXTRAS_BUILD_SCENARIOS "Build the gallery's scenario program (tests/scenarios)"
+    ${nativeextras_default_scenarios})
+if(NATIVEEXTRAS_BUILD_SCENARIOS AND NOT NATIVEEXTRAS_BUILD_EXAMPLES)
+    message(FATAL_ERROR "NATIVEEXTRAS_BUILD_SCENARIOS needs NATIVEEXTRAS_BUILD_EXAMPLES: "
+        "the scenarios drive the gallery's pages.")
+endif()
 
 # ShaderTools: a build tool only (qt_add_shaders in src/shell), nothing an app links
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick ShaderTools)
@@ -172,4 +185,7 @@ if(NATIVEEXTRAS_BUILD_TESTS)
 endif()
 if(NATIVEEXTRAS_BUILD_EXAMPLES)
     add_subdirectory(examples/gallery)
+endif()
+if(NATIVEEXTRAS_BUILD_SCENARIOS)
+    add_subdirectory(tests/scenarios)
 endif()

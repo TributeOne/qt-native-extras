@@ -34,6 +34,8 @@ ListView {
         navigator.push(page, { navigator: navigator, level: level + 1 });
     }
 
+    // for the scenarios (tests/scenarios), which find items by name
+    objectName: "navigationPage"
     interactive: false
     currentIndex: -1
     topMargin: AppShell.topInset
@@ -52,6 +54,7 @@ ListView {
     delegate: ItemDelegate {
         required property int index
 
+        objectName: "navigationRow"
         width: ListView.view ? ListView.view.width : 0
         text: qsTr("Item %1").arg(index + 1)
         Accessible.onPressAction: list.pushNext()

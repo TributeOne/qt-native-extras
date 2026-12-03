@@ -29,11 +29,14 @@ ListView {
     component PageRow: ItemDelegate {
         required property PageEntry modelData
 
+        objectName: "pageRow"
         width: ListView.view ? ListView.view.width : 0
         text: modelData.title + "\n" + modelData.description
         Accessible.onPressAction: list.pageRequested(modelData.page)
     }
 
+    // for the scenarios (tests/scenarios), which find items by name
+    objectName: "startPage"
     interactive: false
     // no current item: a ListView keeps it alive however far it scrolled away
     currentIndex: -1

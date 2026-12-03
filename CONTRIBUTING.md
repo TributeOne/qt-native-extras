@@ -29,7 +29,8 @@ src/<module>/android/  Java sources of the Android backend
 examples/gallery/      the gallery app: one page per feature
 tests/auto/            automated tests and their host app
 tests/manual/          hand tests that need a device
-tools/                 reference implementations and comparison scripts
+tests/scenarios/       the gallery's scenarios and their program
+tools/                 reference implementations, comparison scripts and start scripts
 docs/                  documentation
 docs/decisions/        decision records: what was decided and why
 ```
@@ -50,6 +51,7 @@ New top-level directories need a reason that none of the above covers.
 | Java file | PascalCase, named after its class | `SystemBackCallback.java` |
 | QML file | PascalCase | `RouteFrame.qml` |
 | Python tool | `snake_case.py` | `compare_physics.py` |
+| Shell script | lowercase with hyphens | `run-scenarios.sh` |
 | Documentation | lowercase with hyphens | `flutter-reference.md` |
 
 - Public C++ classes live in the namespace `NativeExtras`. The prefix `Q` is reserved for
@@ -116,6 +118,9 @@ New top-level directories need a reason that none of the above covers.
 
 - Behavior ported from a reference is tested by comparison against that reference, with
   numbers, not by eye.
+- The gallery is driven through scenarios in `tests/scenarios`, on a harness fetched at a
+  pinned commit ([decision 0023](docs/decisions/0023-gallery-scenarios-through-qt-quick-uitest.md)).
+  A scenario finds items by `objectName` and uses touch input.
 - Test code is not part of the shipped libraries.
 - A change is done when the automated tests pass on the desktop and the iOS build links.
   Changes to native parts are also tested by hand on a device before a release.

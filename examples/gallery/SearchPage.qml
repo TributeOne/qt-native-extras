@@ -27,6 +27,8 @@ ListView {
         target: list
     }
 
+    // for the scenarios (tests/scenarios), which find items by name
+    objectName: "searchPage"
     interactive: false
     currentIndex: -1
     topMargin: AppShell.topInset

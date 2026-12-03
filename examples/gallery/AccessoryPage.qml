@@ -15,6 +15,8 @@ Item {
     required property int taps
     required property int actionsTriggered
 
+    // for the scenarios (tests/scenarios), which find items by name
+    objectName: "accessoryPage"
     NavigationBar.title: qsTr("Accessory bar")
 
     ColumnLayout {

@@ -122,6 +122,8 @@ Window {
             PageNavigator {
                 id: navigator
 
+                // for the scenarios (tests/scenarios), which find items by name
+                objectName: "navigator"
                 pageColor: systemPalette.window
                 initialPage: StartPage {
                     pages: window.pages

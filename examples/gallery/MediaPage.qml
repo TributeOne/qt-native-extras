@@ -39,6 +39,8 @@ Item {
             systemLog.remove(50, systemLog.count - 50);
     }
 
+    // for the scenarios (tests/scenarios), which find items by name
+    objectName: "mediaPage"
     NavigationBar.title: qsTr("Media")
 
     TonePlayer {
