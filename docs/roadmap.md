@@ -72,10 +72,12 @@ Android 14 and 15.
 
 - A native backend for `AppShell` on Android with the platform's own Material
   components (navigation bar, top app bar, search), over the Qt content, as on iOS.
-- Open question to decide first: these components come from a library built into the app,
-  not from the system, so the case for them rests on dynamic color, exact motion,
-  TalkBack and predictive back rather than on something Qt cannot draw. A decision record
-  comes before the work.
+- These components come from a library built into the app, not from the system.
+  [Decision 0022](decisions/0022-android-native-bars.md) settles it: the backend is made
+  of the Material library's views, for apps that add the library. A spike outside the
+  repo showed that it works.
+
+Decided, not built. The backend is put off until an app needs it.
 
 ## 5. Desktop: media session
 
