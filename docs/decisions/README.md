@@ -27,6 +27,7 @@ before changing it.
 | [0019](0019-android-media-session.md) | The Android media session uses the platform's classes and brings its own service |
 | [0020](0020-page-transition-per-platform.md) | The page transition follows the platform, and either one can be chosen |
 | [0021](0021-rename-the-scroller.md) | The scroller is called `PlatformScroller` |
+| [0022](0022-android-native-bars.md) | Native bars on Android are Material's views, for apps that add the library |
 
 ## Adding a record
 
