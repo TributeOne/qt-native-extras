@@ -79,16 +79,19 @@ Item {
                     model: [...bars.trailingActions].reverse()
 
                     ToolButton {
+                        // null for a moment when the page that owns the action goes away:
+                        // the action is deleted with its page, before the model above
+                        // has the next page's actions
                         required property ShellAction modelData
 
-                        text: modelData.text
-                        icon.name: modelData.icon.name
-                        icon.source: modelData.icon.source
-                        display: modelData.icon.name !== "" || modelData.icon.source.toString() !== ""
+                        text: modelData?.text ?? ""
+                        icon.name: modelData?.icon.name ?? ""
+                        icon.source: modelData?.icon.source ?? ""
+                        display: icon.name !== "" || icon.source.toString() !== ""
                                  ? AbstractButton.IconOnly : AbstractButton.TextOnly
-                        enabled: modelData.enabled
-                        Accessible.name: modelData.text
-                        onClicked: modelData.trigger()
+                        enabled: modelData?.enabled ?? false
+                        Accessible.name: text
+                        onClicked: modelData?.trigger()
                     }
                 }
             }
@@ -160,16 +163,19 @@ Item {
                     model: bars.accessory !== null ? bars.accessory.actions : []
 
                     ToolButton {
+                        // null for a moment when the page that owns the action goes away:
+                        // the action is deleted with its page, before the model above
+                        // has the next page's actions
                         required property ShellAction modelData
 
-                        text: modelData.text
-                        icon.name: modelData.icon.name
-                        icon.source: modelData.icon.source
-                        display: modelData.icon.name !== "" || modelData.icon.source.toString() !== ""
+                        text: modelData?.text ?? ""
+                        icon.name: modelData?.icon.name ?? ""
+                        icon.source: modelData?.icon.source ?? ""
+                        display: icon.name !== "" || icon.source.toString() !== ""
                                  ? AbstractButton.IconOnly : AbstractButton.TextOnly
-                        enabled: modelData.enabled
-                        Accessible.name: modelData.text
-                        onClicked: modelData.trigger()
+                        enabled: modelData?.enabled ?? false
+                        Accessible.name: text
+                        onClicked: modelData?.trigger()
                     }
                 }
             }
