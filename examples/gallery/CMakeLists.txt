@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The gallery: one page per feature of the modules, hosted in an AppShell. Plain on purpose
 # (docs/decisions/0011): system colors, the default Qt Quick Controls style, no switches.
-qt_add_executable(NativeExtrasGallery main.cpp)
+#
+#   NativeExtrasGalleryQml   the gallery's pages as the QML module NativeExtrasGallery, a
+#                            static library: the app links it, and so does the scenario
+#                            program of tests/scenarios, which drives the same pages
+#   NativeExtrasGallery      the app as a person starts it
 
 # The Media page's player (it belongs to the gallery; NativeExtras.Media plays nothing):
 # AVAudioPlayer on iOS and macOS, MediaPlayer on Android, a silent stand-in elsewhere.
@@ -13,7 +17,8 @@ else()
     set(toneplayer_sources toneplayer_stub.cpp)
 endif()
 
-qt_add_qml_module(NativeExtrasGallery
+qt_add_library(NativeExtrasGalleryQml STATIC)
+qt_add_qml_module(NativeExtrasGalleryQml
     URI NativeExtrasGallery
     QML_FILES
         Main.qml
@@ -28,8 +33,10 @@ qt_add_qml_module(NativeExtrasGallery
     SOURCES toneplayer.h toneplayer.cpp ${toneplayer_sources}
     IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH}"
 )
+# the generated type registration includes toneplayer.h by its name
+target_include_directories(NativeExtrasGalleryQml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-target_link_libraries(NativeExtrasGallery PRIVATE
+target_link_libraries(NativeExtrasGalleryQml PUBLIC
     Qt6::Quick
     Qt6::QuickControls2
     NativeExtras::Core
@@ -38,6 +45,15 @@ target_link_libraries(NativeExtrasGallery PRIVATE
     NativeExtras::Media
     NativeExtras::Shell
 )
+
+qt_add_executable(NativeExtrasGallery main.cpp)
+# the plugin target registers the module's types in the app
+target_link_libraries(NativeExtrasGallery PRIVATE
+    NativeExtrasGalleryQml NativeExtrasGalleryQmlplugin)
+# Where the app's deployment tools find the QML modules it imports (Android's package tool
+# reads this from the app's target, not from the library that has the QML files).
+set_target_properties(NativeExtrasGallery PROPERTIES
+    QT_QML_IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH};${CMAKE_CURRENT_BINARY_DIR}")
 
 # Pass your own on the command line: -DNATIVEEXTRAS_GALLERY_BUNDLE_ID=com.yourdomain.gallery
 set(NATIVEEXTRAS_GALLERY_BUNDLE_ID "com.example.nativeextras.gallery" CACHE STRING
@@ -70,7 +86,7 @@ if(APPLE)
     # as bundle files: AVAudioPlayer reads URLs, not qrc
     target_sources(NativeExtrasGallery PRIVATE ${tones})
     set_target_properties(NativeExtrasGallery PROPERTIES RESOURCE "${tones}")
-    target_link_libraries(NativeExtrasGallery PRIVATE "-framework AVFoundation")
+    target_link_libraries(NativeExtrasGalleryQml PRIVATE "-framework AVFoundation")
 endif()
 
 if(IOS)
@@ -87,7 +103,7 @@ if(IOS)
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
     )
 
-    nativeextras_ios_backend(NativeExtrasGallery toneplayer_darwin.mm)
+    nativeextras_ios_backend(NativeExtrasGalleryQml toneplayer_darwin.mm)
 elseif(APPLE)
     # ARC, which no generator turns on for CMake targets
     set_source_files_properties(toneplayer_darwin.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
@@ -101,7 +117,7 @@ if(ANDROID)
         QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android)
     nativeextras_add_android_classes(NativeExtrasGallery)
     # as Qt resources (:/audio/tone<n>.wav); toneplayer_android.cpp copies them to files
-    qt_add_resources(NativeExtrasGallery "audio"
+    qt_add_resources(NativeExtrasGalleryQml "audio"
         PREFIX "/audio"
         BASE ${tone_dir}
         FILES ${tones}
@@ -122,7 +138,7 @@ if(NOT EXISTS ${artwork_dir}/artwork2.png)
         message(FATAL_ERROR "tools/make_artwork.py failed (${artwork_result})")
     endif()
 endif()
-qt_add_resources(NativeExtrasGallery "artwork"
+qt_add_resources(NativeExtrasGalleryQml "artwork"
     PREFIX "/artwork"
     BASE ${artwork_dir}
     FILES ${artwork}
