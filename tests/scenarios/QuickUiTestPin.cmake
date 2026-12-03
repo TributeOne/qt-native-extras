@@ -4,4 +4,4 @@
 # FetchQuickUiTest.cmake for the start scripts in tools/, which need the harness's script
 # libraries before anything is configured.
 set(QUICKUITEST_REPOSITORY https://github.com/TributeOne/qt-quick-uitest.git)
-set(QUICKUITEST_COMMIT 82a096bbbedd6e070f5830813e305051a0a195ec)
+set(QUICKUITEST_COMMIT 87c9a9d78e5ae7f818dc56f7631c3dc8646d916f)

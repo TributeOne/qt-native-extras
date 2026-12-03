@@ -15,14 +15,9 @@ PageScenario {
                       "the second page of the stack at rest");
     }
 
-    function swipeBack(ctx: ScenarioContext) {
+    function swipeBackOnce(ctx: ScenarioContext) {
         const navigator = scenario.navigatorOf(ctx);
-        const page = navigator.currentItem;
-        ctx.drag(page, 4, page.height / 2, page.width * 0.8, page.height / 2, {
-            touch: true,
-            steps: 12,
-            duration: 300
-        });
+        scenario.swipeBack(ctx);
         ctx.waitUntil(() => navigator.depth === 2 && scenario.atRest(navigator.currentItem),
                       "the first page of the stack at rest");
     }
@@ -33,7 +28,7 @@ PageScenario {
     run: ctx => {
         ctx.step("open", () => scenario.open(ctx));
         ctx.step("push", () => scenario.pushNext(ctx));
-        ctx.step("swipe-back", () => scenario.swipeBack(ctx));
+        ctx.step("swipe-back", () => scenario.swipeBackOnce(ctx));
         ctx.step("back", () => scenario.back(ctx));
     }
 }

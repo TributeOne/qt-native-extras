@@ -237,7 +237,9 @@ in `tests/scenarios`.
 
 `tools/run-scenarios-ios.sh` runs the same scenarios on an iPhone on a cable. It needs the
 settings of your machine and account in `tools/scenarios.local.env` (template:
-`tools/scenarios.env.example`; git ignores the copy). It has not been run on a device yet.
+`tools/scenarios.env.example`; git ignores the copy). Run on an iPhone 15 Pro Max with
+iOS 27.2.1. The native bars are not Qt Quick items: the scenarios do not reach them there, and
+the pictures show the Qt content only.
 
 The gallery shows every module on a page of its own, inside an `AppShell`:
 
