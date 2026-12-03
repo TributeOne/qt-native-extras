@@ -229,9 +229,15 @@ picture per step:
 tools/run-scenarios.sh              # offscreen; --visible shows the window
 ```
 
-They run on [qt-quick-uitest](https://github.com/TributeOne/qt-quick-uitest), which CMake
-fetches when it configures (`-DNATIVEEXTRAS_BUILD_SCENARIOS=OFF` leaves it out). The run
-folder is `build-macos/scenario-runs/<run id>/`. The scenarios are in `tests/scenarios`.
+They run on [qt-quick-uitest](https://github.com/TributeOne/qt-quick-uitest), fetched at
+the commit `tests/scenarios/QuickUiTestPin.cmake` names: by the script into
+`build-quickuitest/`, or by CMake when it configures (`-DNATIVEEXTRAS_BUILD_SCENARIOS=OFF`
+leaves it out). The run folder is `build-macos/scenario-runs/<run id>/`. The scenarios are
+in `tests/scenarios`.
+
+`tools/run-scenarios-ios.sh` runs the same scenarios on an iPhone on a cable. It needs the
+settings of your machine and account in `tools/scenarios.local.env` (template:
+`tools/scenarios.env.example`; git ignores the copy). It has not been run on a device yet.
 
 The gallery shows every module on a page of its own, inside an `AppShell`:
 

@@ -39,13 +39,16 @@ fetch it.
 
 ## Consequences
 
-- `tools/run-scenarios.sh` builds and runs the scenarios on the Mac, offscreen by default.
+- `tools/run-scenarios.sh` builds and runs the scenarios on the Mac, offscreen by default,
+  and `tools/run-scenarios-ios.sh` on an iPhone on a cable. Both use the harness's script
+  libraries, so they fetch the harness before they configure anything.
 - A QML warning during a run fails the step it came in. The first run found one in the
   Qt Quick bars (a button reading its action after the action's page was gone).
 - The harness reaches Qt Quick items only. The native bars of the iOS backend are UIKit
   views: scenarios on an iPhone stay inside the Qt content, and the tabs and the bar's
   actions are covered on the Mac, with the Qt Quick backend.
 - Moving to a newer harness is a change of the pinned commit in
-  `tests/scenarios/CMakeLists.txt`.
+  `tests/scenarios/QuickUiTestPin.cmake`, the one place that names it for the build and
+  for the start scripts.
 - An app's `objectName`s are now something a test depends on: renaming one means changing
   the scenario that uses it.

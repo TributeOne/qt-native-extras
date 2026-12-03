@@ -17,3 +17,6 @@ CMakeLists.txt.user*
 xcuserdata/
 *.xcuserstate
 DerivedData/
+
+# Local settings of the start scripts in tools/
+*.local.env

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The gallery's scenarios: Qt Quick Test drives the gallery's pages through ordered
 # scenarios and writes a step log and a picture per step (docs/decisions/0023). The harness
-# is qt-quick-uitest, fetched at a pinned commit; nothing of it is copied into this repo.
+# is qt-quick-uitest, fetched at the commit QuickUiTestPin.cmake names; nothing of it is
+# copied into this repo.
 #
 #   NativeExtrasGalleryScenarios   the scenario program: it links the gallery's pages
 #                                  (NativeExtrasGalleryQml) and runs tst_scenarios.qml
@@ -9,14 +10,11 @@
 # tools/run-scenarios.sh builds and runs it on the Mac, tools/run-scenarios-ios.sh on an
 # iPhone on a cable.
 include(FetchContent)
+include(QuickUiTestPin.cmake)
 FetchContent_Declare(quickuitest
-    GIT_REPOSITORY https://github.com/TributeOne/qt-quick-uitest.git
-    GIT_TAG e38b7ea675a51de5d71ef655e62c2cc4563e468b)
+    GIT_REPOSITORY ${QUICKUITEST_REPOSITORY}
+    GIT_TAG ${QUICKUITEST_COMMIT})
 FetchContent_MakeAvailable(quickuitest)
-
-# The harness finds Qt Quick Test in its own directory, and an imported target is known only
-# below the directory that found it; its function links the target here.
-find_package(Qt6 6.8 REQUIRED COMPONENTS QuickTest)
 
 # Pass your own on the command line:
 # -DNATIVEEXTRAS_SCENARIOS_BUNDLE_ID=com.yourdomain.gallery.scenarios
