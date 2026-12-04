@@ -4,27 +4,29 @@
 # notification with the audio focus on Android (Java classes that go into the app's package,
 # nativeextras_add_android_classes), and Now Playing with the media keys on macOS; no backend
 # elsewhere yet. It never plays audio. AudioSession (C++ only) lets an app with an audio
-# engine of its own lead the audio session on iOS.
+# engine of its own lead the audio session on iOS; SystemVolume (C++ only) sets the system's
+# volume there, through a view of the system and without a documented interface.
 # Standalone: no dependency on the other modules.
 if(IOS)
     set(platform_sources mediasession_ios.mm ios/MediaSessionController.swift
-        audiosession_ios.mm)
+        audiosession_ios.mm systemvolume_ios.mm)
 elseif(APPLE)
-    set(platform_sources mediasession_macos.mm audiosession_stub.cpp)
+    set(platform_sources mediasession_macos.mm audiosession_stub.cpp systemvolume_stub.cpp)
 elseif(ANDROID)
-    set(platform_sources mediasession_android.cpp audiosession_stub.cpp)
+    set(platform_sources mediasession_android.cpp audiosession_stub.cpp systemvolume_stub.cpp)
 else()
-    set(platform_sources mediasession_stub.cpp audiosession_stub.cpp)
+    set(platform_sources mediasession_stub.cpp audiosession_stub.cpp systemvolume_stub.cpp)
 endif()
 
 nativeextras_add_module(Media
     SOURCES mediasession.h mediasession.cpp mediametadata.h mediametadata.cpp
         mediasessionbackend_p.h mediasessionhub_p.h mediasessionhub.cpp
-        audiosession.h audiosession.cpp audiosession_p.h ${platform_sources}
+        audiosession.h audiosession.cpp audiosession_p.h systemvolume.h ${platform_sources}
 )
 
 if(IOS)
-    nativeextras_ios_backend(NativeExtrasMedia mediasession_ios.mm audiosession_ios.mm)
+    nativeextras_ios_backend(NativeExtrasMedia mediasession_ios.mm audiosession_ios.mm
+        systemvolume_ios.mm)
     # mediasession_ios.mm reads the Swift classes through the generated NativeExtrasMedia-Swift.h
     set_target_properties(NativeExtrasMedia PROPERTIES
         XCODE_ATTRIBUTE_SWIFT_VERSION 5.0

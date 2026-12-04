@@ -268,3 +268,32 @@ if (!result.ok)
 Status: new. The iOS backend builds and links; it has not been run on a device from this
 repo. What the class does without an audio session is covered by an automated test
 (`tests/auto/audiosessiontest.cpp`).
+
+## Setting the system's volume (`SystemVolume`)
+
+```cpp
+#include <systemvolume.h>
+
+NativeExtras::SystemVolume::set(0.5);   // 0 to 1, from the main thread
+```
+
+For an app that another device controls: that device changes the phone's volume, and the
+hardware buttons have to move the same value, which the app's own gain cannot do.
+
+**This is not a documented interface of iOS**
+([decision 0025](decisions/0025-system-volume-through-the-volume-view.md)). iOS offers
+none for setting the volume. The call moves the slider inside an `MPVolumeView` that the
+module puts into the app's window, out of sight. It has changed between iOS versions and
+can stop working with any of them.
+
+- The call answers whether there was something to move: false without a window, and false
+  when the system's view has no slider (the simulator). Whether the volume changed shows
+  in `AudioSession::outputVolumeChanged()`.
+- The first call puts the view into the window and moves the slider a moment later, when
+  the view has taken the system's volume.
+- The view stays in the window from the first call on. While it is there the system does
+  not show its own volume overlay when the volume changes.
+- Frameworks on iOS: MediaPlayer and UIKit (the module links both anyway).
+- Other platforms: the call does nothing and answers false.
+
+Status: new. It builds and links; it has not been run on a device from this repo.

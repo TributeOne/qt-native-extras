@@ -50,4 +50,4 @@ Media to stop it from activating), or a class in Media beside `MediaSession`.
 - Neither part has a page in the gallery or a hand test here. They were built for an app
   that proves them on its devices; until then their status in the docs says "not run on a
   device".
-- Setting the volume is not part of this: iOS has no interface for it.
+- Setting the volume is a decision of its own ([0025](0025-system-volume-through-the-volume-view.md)).
