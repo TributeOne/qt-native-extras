@@ -32,11 +32,19 @@ task.end();
 | `end()` | Gives the time back. Does nothing without an open task. Destroying the object ends its task, too. |
 | `active` (`isActive()`) | Whether a task is open. |
 | `remainingSeconds()` | What is left of the app's time in the background, in seconds; infinite while the app is in the foreground. |
-| `expired()` | The time is over. The task is ended when the signal's receivers have returned. |
+| `expiryGrace` (`setExpiryGrace(ms)`) | How long the task stays open after `expired()`, in ms. 0 by default. |
+| `expired()` | The time is over. The task is ended when the signal's receivers have returned, or after the grace. |
 
 - Main thread only.
 - On `expired()` the app stops right there what the task kept running. The module ends
   the task after the signal, because the system ends an app whose task stays open.
+- An app whose receiver only hands the expiry to another thread, which then has to get a
+  last message out, sets `expiryGrace`: the task stays open for that long after the
+  signal, or until the app calls `end()`, whichever comes first. Apple does not say how
+  long an app may keep a task open after the system asked for it; it calls the handler
+  "shortly before" the time is over and ends an app that does not end its task. Keep the
+  grace to what the app needs, a few seconds at the very most, and call `end()` as soon
+  as the work is out.
 - The remaining time is the app's, not the task's: every open task of the process counts
   against the same time, and the system decides how long it is.
 - The type is also registered for QML (`import NativeExtras.Background`), with the same

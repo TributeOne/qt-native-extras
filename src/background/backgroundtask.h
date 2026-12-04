@@ -21,6 +21,10 @@ class BackgroundTask : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(bool active READ isActive NOTIFY activeChanged FINAL)
+    // in ms: how long the task stays open after expired(), for an app that has to finish
+    // something on another thread (see expired())
+    Q_PROPERTY(int expiryGrace READ expiryGrace WRITE setExpiryGrace NOTIFY expiryGraceChanged
+                       FINAL)
 
 public:
     explicit BackgroundTask(QObject *parent = nullptr);
@@ -32,6 +36,8 @@ public:
     // Gives the time back. Does nothing without an open task.
     Q_INVOKABLE void end();
     bool isActive() const { return m_active; }
+    int expiryGrace() const { return m_expiryGrace; }
+    void setExpiryGrace(int milliseconds);
 
     // What is left of the app's time in the background, in seconds; infinite while the app
     // is in the foreground. It is the app's time, not this task's: every open task of the
@@ -40,8 +46,13 @@ public:
 
 signals:
     void activeChanged();
-    // The time is over. The task is ended when the signal's receivers have returned, so
-    // they stop right there what they kept running; the system ends an app that goes on.
+    void expiryGraceChanged();
+    // The time is over. With an expiryGrace of 0 (the default) the task is ended when the
+    // signal's receivers have returned, so they stop right there what they kept running.
+    // With a grace the task stays open for that long after the signal, or until end() is
+    // called, and the module ends it then. The system ends an app whose task stays open
+    // too long after this moment, and does not say how long that is: keep the grace to
+    // what the app needs, a few seconds at the very most.
     void expired();
 
 private:
@@ -49,7 +60,11 @@ private:
     void platformEnd();
     void expire();
 
+    friend class BackgroundTaskTest; // tests/auto/backgroundtasktest.cpp; not part of the library
+
     bool m_active = false;
+    int m_expiryGrace = 0;
+    int m_generation = 0; // counts the tasks, so that a grace ends only the task it was for
     quintptr m_identifier = 0; // the system's, while active
 };
 
