@@ -17,6 +17,8 @@ component wherever the platform has one users know
 | Navigation (page transitions) | iOS transition, verified | Android transition with predictive back, verified; iOS transition selectable | – | – | – |
 | Shell (bars, search) | native on iOS 26 and 27 | Qt Quick backend | Qt Quick backend | Qt Quick backend | Qt Quick backend |
 | Media (media session) | native | native | native | – | – |
+| Media (audio session led by the app, system volume) | native, not yet run on a device | – | – | – | – |
+| Background (background time) | native, not yet run on a device | – | – | – | – |
 
 "Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Linux or
 Windows. "–" means the module compiles nowhere else or does nothing there.

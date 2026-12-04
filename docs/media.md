@@ -84,7 +84,8 @@ player, and the properties follow from the player's state.
 - iOS: it declares the `audio` background mode (`UIBackgroundModes` in `Info.plist`, see
   `examples/gallery/ios/Info.plist.in`). Without it the audio stops when the app leaves
   the foreground.
-- iOS: it leaves the audio session's category and activation to the module (see below).
+- iOS: it leaves the audio session's category and activation to the module (see below),
+  or leads the audio session itself through `AudioSession`.
 - Android: it adds the module's Java classes to its package and, to play in the
   background, declares the module's service in its manifest (see below).
 - Android: it pauses its player on `interrupted()`. The system does not silence the
@@ -123,10 +124,11 @@ active before it is shown again.
   to playback, not mixed with other apps' audio. Each change of `playbackState` to
   `Playing` activates the audio session; that makes the app the system's now-playing app
   and, with the `audio` background mode, keeps it running in the background. The module
-  never deactivates the audio session. There is no property for a mixing session yet.
+  never deactivates the audio session.
 - The activation runs off the main thread (it blocks for tens of milliseconds) and
   completes shortly after `playbackState` was set. An engine that needs an active audio
-  session before it starts cannot count on it yet at that moment.
+  session before it starts cannot count on it yet at that moment: such an app leads the
+  session itself ([The audio session](#the-audio-session-audiosession)).
 - The system's stop command arrives as `pauseRequested()`.
 - `Stopped` is shown like `Paused`.
 - With the environment variable `NATIVEEXTRAS_MEDIA_LOG` set, the module logs what Now
@@ -204,3 +206,65 @@ active before it is shown again.
 - The system's stop command arrives as `pauseRequested()`.
 - With the environment variable `NATIVEEXTRAS_MEDIA_LOG` set, the module logs what Now
   Playing holds after each change, and the commands that arrive.
+
+## The audio session (`AudioSession`)
+
+For an app whose own audio engine decides when the audio session has to be active and
+needs the system's answer before it starts its output
+([decision 0024](decisions/0024-app-led-audio-session-and-background-time.md)). C++ only,
+one object per process:
+
+```cpp
+#include <audiosession.h>
+
+using NativeExtras::AudioSession;
+
+AudioSession *session = AudioSession::instance();
+session->setControl(AudioSession::Control::App);   // before the first MediaSession is active
+
+AudioSession::Result result = session->setCategory(AudioSession::Mixing::Exclusive);
+if (result.ok)
+    result = session->activate();
+if (!result.ok)
+    qWarning() << "no audio session:" << result.code << result.text;
+```
+
+| Function | Meaning |
+|---|---|
+| `setControl(Control)` | `Module` (the default): an active `MediaSession` sets the category and activates, as described under iOS. `App`: it does neither; Now Playing, the commands, `interrupted()`, `interruptionEnded()` and `outputDisconnected()` work as before. |
+| `setCategory(Mixing)` | The playback category, `Exclusive` (other apps' audio stops when the session becomes active) or `MixWithOthers`. Does not activate. |
+| `activate()` | Activates the session and answers with the system's result. |
+| `isOtherAudioPlaying()` | Whether another app plays right now. |
+| `outputVolume()` | The system's output volume, 0 to 1, as a `std::optional<double>`. |
+
+| Signal | When |
+|---|---|
+| `mediaServicesReset()` | The system's media services were reset: the category is gone and the session is inactive. An app that leads sets its category again and activates anew. |
+| `outputVolumeChanged(volume)` | The output volume changed (hardware buttons, Control Center). |
+
+- `Result` holds `ok`, `code` and `text`. On an error `code` is the code of the system's
+  `NSError` as it is (for example 560557684, "cannot interrupt others") and `text` its
+  description.
+- Threads: every function may be called from any thread, the main thread included.
+  `setCategory()` and `activate()` block their caller until the system has answered: an
+  activation takes tens of milliseconds, the first one of a process more. The signals are
+  emitted on the thread of the application object.
+- Set `Control::App` before the first `MediaSession` becomes active. A category the module
+  has set by then stays until the app sets its own.
+- With `Control::App` the app is the system's now-playing app only once it has activated
+  the session and plays; the module no longer does that for it.
+- The module never deactivates the audio session, and `AudioSession` has no call for it.
+- Output volume: observing starts when the first receiver connects to
+  `outputVolumeChanged`, and the volume at that moment arrives as a first signal, so
+  nothing is lost between a read and the first change. iOS reports changes only while the
+  audio session is active. For the same reason a value read while the session is inactive
+  may be out of date; the system does not tell the two apart, so `outputVolume()` has a
+  value on iOS at all times.
+- Frameworks on iOS: AVFAudio (part of AVFoundation, which the module links anyway).
+- Other platforms have no audio session of the app: `setCategory()` and `activate()`
+  answer ok and do nothing, `isOtherAudioPlaying()` is false, `outputVolume()` has no
+  value and no signal comes.
+
+Status: new. The iOS backend builds and links; it has not been run on a device from this
+repo. What the class does without an audio session is covered by an automated test
+(`tests/auto/audiosessiontest.cpp`).

@@ -5,6 +5,8 @@
 // Qt's GUI thread.
 #include "mediasessionbackend_p.h"
 
+#include "audiosession.h"
+
 #include <QDebug>
 #include <QImage>
 
@@ -56,6 +58,9 @@ public:
         c.onInterruptionBegan = ^{ interrupted(); };
         c.onInterruptionEnded = ^(BOOL shouldResume) { interruptionEnded(shouldResume); };
         c.onOutputDisconnected = ^{ outputDisconnected(); };
+        c.appLeadsAudioSession = ^BOOL {
+            return AudioSession::instance()->control() == AudioSession::Control::App;
+        };
         c.onLog = ^(NSString *message) {
             qInfo().noquote() << "MediaSession:" << QString::fromNSString(message);
         };
@@ -70,6 +75,7 @@ public:
         m_controller.onInterruptionBegan = nil;
         m_controller.onInterruptionEnded = nil;
         m_controller.onOutputDisconnected = nil;
+        m_controller.appLeadsAudioSession = nil;
         m_controller.onLog = nil;
         [m_controller stop];
     }

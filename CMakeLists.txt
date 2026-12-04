@@ -167,6 +167,7 @@ add_subdirectory(src/core)
 add_subdirectory(src/physics)
 add_subdirectory(src/navigation)
 add_subdirectory(src/media)
+add_subdirectory(src/background)
 add_subdirectory(src/shell)
 
 if(NATIVEEXTRAS_BUILD_EXAMPLES)

@@ -394,7 +394,8 @@ public enum MediaSessionCommand: Int {
 /// The audio session: `start()` sets the category (playback, not mixed with other apps'
 /// audio) without activating it, which would stop other apps' audio before the app plays.
 /// Each change to playing activates the session, so that the app's own audio engine is
-/// what the system shows as now playing and keeps running in the background.
+/// what the system shows as now playing and keeps running in the background. Neither
+/// happens while the app leads the session (`appLeadsAudioSession`).
 ///
 /// The session's activation and Now Playing run on a serial queue (`queue`), in the order
 /// of the calls: they block for tens of ms (`setActive` about 25 ms, the first activation
@@ -414,6 +415,10 @@ public final class MediaSessionController: NSObject, @unchecked Sendable {
     @objc public var onLog: ((String) -> Void)?
     // log what MPNowPlayingInfoCenter holds after each change (see mediasession_ios.mm)
     @objc public var logNowPlaying = false
+    /// Answers whether the app leads the audio session (`AudioSession` with `Control::App`):
+    /// the controller then neither sets the category nor activates. Asked on the main thread
+    /// each time one of the two would happen.
+    @objc public var appLeadsAudioSession: (() -> Bool)?
 
     private let audioSession = SystemAudioSession()
     private let nowPlaying = SystemNowPlaying()
@@ -485,7 +490,7 @@ public final class MediaSessionController: NSObject, @unchecked Sendable {
     /// Whether the app plays and where it is at this moment. A change to playing activates
     /// the audio session first.
     @objc public func setPlayback(playing: Bool, elapsedSeconds: Double) {
-        let activate = started && playing && !self.playing
+        let activate = started && playing && !self.playing && !appLeads
         self.playing = playing
         let stamp = CACurrentMediaTime()
         queue.async { [self] in
@@ -509,7 +514,10 @@ public final class MediaSessionController: NSObject, @unchecked Sendable {
         remoteCommands.setAvailability(RemoteCommandAvailability(next: next, previous: previous, seek: seek))
     }
 
+    private var appLeads: Bool { appLeadsAudioSession?() ?? false }
+
     private func setCategory() {
+        guard !appLeads else { return }
         do {
             try audioSession.setCategory(.exclusive)
             let s = AVAudioSession.sharedInstance()

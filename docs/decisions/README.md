@@ -29,6 +29,7 @@ before changing it.
 | [0021](0021-rename-the-scroller.md) | The scroller is called `PlatformScroller` |
 | [0022](0022-android-native-bars.md) | Native bars on Android are Material's views, for apps that add the library |
 | [0023](0023-gallery-scenarios-through-qt-quick-uitest.md) | The gallery is driven through scenarios, with qt-quick-uitest |
+| [0024](0024-app-led-audio-session-and-background-time.md) | An app can lead the audio session, and ask for background time |
 
 ## Adding a record
 

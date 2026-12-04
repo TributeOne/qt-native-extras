@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# The automated tests: the host app of the comparison tests, and the media session's test.
+# The automated tests: the host app of the comparison tests, and the Qt Test programs of
+# the media session, the audio session and the background task.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -70,4 +71,15 @@ if(NOT IOS AND NOT ANDROID)
     qt_add_executable(NativeExtrasMediaTest mediasessiontest.cpp testmediasessionbackend.h)
     target_link_libraries(NativeExtrasMediaTest PRIVATE Qt6::Test NativeExtras::Media)
     add_test(NAME mediasession COMMAND NativeExtrasMediaTest)
+
+    # What AudioSession and BackgroundTask do by themselves, on a platform without an audio
+    # session and without background tasks; their iOS backends are proven on a device.
+    qt_add_executable(NativeExtrasAudioSessionTest audiosessiontest.cpp)
+    target_link_libraries(NativeExtrasAudioSessionTest PRIVATE Qt6::Test NativeExtras::Media)
+    add_test(NAME audiosession COMMAND NativeExtrasAudioSessionTest)
+
+    qt_add_executable(NativeExtrasBackgroundTaskTest backgroundtasktest.cpp)
+    target_link_libraries(NativeExtrasBackgroundTaskTest PRIVATE
+        Qt6::Test NativeExtras::Background)
+    add_test(NAME backgroundtask COMMAND NativeExtrasBackgroundTaskTest)
 endif()

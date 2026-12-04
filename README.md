@@ -69,6 +69,7 @@ Early. The APIs are not stable and nothing is packaged.
 | App shell, Qt Quick backend | Runs on macOS, iOS and Android |
 | Android | Edge to edge with the shell's insets, Android's page transition, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
 | Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. macOS backend, run on macOS 15 under the control of a script; its hand test has not been done yet. Automated test of the platform-independent part. No Linux or Windows backend yet |
+| Audio session led by the app, background time | iOS only. Build and link; not run on a device from this repo yet |
 | Android backend for the bars; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
 The modules grow with what real apps need ([decision 0005](docs/decisions/0005-scope-driven-by-real-apps.md)).
@@ -88,9 +89,11 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `PlatformScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute`; on Android by default with Android's transition and its predictive back transition, a port of Flutter's `MaterialPageRoute` there (`pageTransition` selects either) |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. See [docs/shell.md](docs/shell.md) |
-| `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. See [docs/media.md](docs/media.md) |
+| `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. `AudioSession` (C++, iOS): the audio session led by the app, with the system's answer to an activation, and the output volume. See [docs/media.md](docs/media.md) |
 
-Dependencies: Core ← Physics ← Navigation ← Shell. Media stands alone. Linking a module
+| `NativeExtras.Background` | `NativeExtras::Background` | `BackgroundTask`: time to finish something after the app left the foreground. Backend: iOS; elsewhere a task is granted and never expires. See [docs/background.md](docs/background.md) |
+
+Dependencies: Core ← Physics ← Navigation ← Shell. Media and Background stand alone. Linking a module
 brings the ones it depends on. Shell's Qt Quick backend uses Qt Quick Controls.
 
 The scroll and transition code follows Flutter 3.41.7 (see `docs/flutter-reference.md` and
@@ -210,7 +213,7 @@ cmake --build build-macos
 
 python3 tools/compare_physics.py    # scroll physics vs. the Flutter reference
 python3 tools/compare_route.py      # page transitions and back swipe vs. the reference
-ctest --test-dir build-macos        # the media session against a recording backend
+ctest --test-dir build-macos        # the media session, the audio session and the background task
 python3 tools/flutter_ref.py selftest
 ```
 
