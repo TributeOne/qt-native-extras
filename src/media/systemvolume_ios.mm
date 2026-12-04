@@ -48,7 +48,17 @@ bool SystemVolume::set(double volume)
     // kept in the window for the life of the process; while it is there the system does
     // not show its own volume overlay
     static MPVolumeView *view = nil;
+    // While the first move waits for the view, there is one value to apply: the one asked
+    // for last. Without this a value set during the wait was overwritten by the older one
+    // the wait had started with.
+    static bool moveScheduled = false;
+    static float scheduledValue = 0;
     const float value = float(qBound(0.0, volume, 1.0));
+
+    if (moveScheduled) {
+        scheduledValue = value;
+        return true;
+    }
 
     if (view.window) {
         UISlider *slider = sliderOf(view);
@@ -69,11 +79,14 @@ bool SystemVolume::set(double volume)
     [window addSubview:view];
     // The slider takes the system's volume only after the view came into the window; a
     // value set before that is overwritten.
+    moveScheduled = true;
+    scheduledValue = value;
     MPVolumeView *added = view;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(0.1 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
+                       moveScheduled = false;
                        if (UISlider *slider = sliderOf(added))
-                           move(slider, value);
+                           move(slider, scheduledValue);
                    });
     return true;
 }

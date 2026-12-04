@@ -290,7 +290,8 @@ can stop working with any of them.
   when the system's view has no slider (the simulator). Whether the volume changed shows
   in `AudioSession::outputVolumeChanged()`.
 - The first call puts the view into the window and moves the slider a moment later, when
-  the view has taken the system's volume.
+  the view has taken the system's volume. Calls during that moment answer true and replace
+  the value: the slider goes to the one asked for last.
 - The view stays in the window from the first call on. While it is there the system does
   not show its own volume overlay when the volume changes.
 - Frameworks on iOS: MediaPlayer and UIKit (the module links both anyway).
