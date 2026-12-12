@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The automated tests: the host app of the comparison tests, and the Qt Test programs of
 # the media session, the audio session, the background task, the scroller's presses, its
-# trackpad scrolling and its edges under a ListView's own fixups.
+# trackpad scrolling, its edges under a ListView's own fixups, and its end in mid-work.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -104,4 +104,12 @@ if(NOT IOS AND NOT ANDROID)
     target_link_libraries(NativeExtrasTopEdgeTest PRIVATE
         Qt6::Test Qt6::Quick NativeExtras::Physics)
     add_test(NAME topedge COMMAND NativeExtrasTopEdgeTest -platform offscreen)
+
+    # PlatformScroller when it or its list is deleted in the middle of its work; runs on
+    # the offscreen platform.
+    qt_add_executable(NativeExtrasScrollerLifetimeTest scrollerlifetimetest.cpp)
+    target_link_libraries(NativeExtrasScrollerLifetimeTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics)
+    add_test(NAME scrollerlifetime
+        COMMAND NativeExtrasScrollerLifetimeTest -platform offscreen)
 endif()

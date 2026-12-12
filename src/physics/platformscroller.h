@@ -290,12 +290,13 @@ private slots:
 
 private:
     // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp, trackpadtest.cpp,
-    // topedgetest.cpp); not part of the library
+    // topedgetest.cpp, scrollerlifetimetest.cpp); not part of the library
     friend class PhysicsTest;
     friend class RouteTest;
     friend class PressThroughTest;
     friend class TrackpadTest;
     friend class TopEdgeTest;
+    friend class ScrollerLifetimeTest;
     friend class PressCatcher;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
@@ -308,12 +309,12 @@ private:
     // because the tap gave up; the decision falls at the touch's next event, see eventFilter
     void pointerMove(QPointF pos, double timestamp, bool deferLastMember = false);
     void pointerUp(QPointF pos, double timestamp);
-    void pointerCancel(double timestamp);
+    bool pointerCancel(double timestamp); // false: this item is gone (see setPixels)
     // the trackpad's drag after unpacking the wheel event's phase (the test mode calls these
     // directly); dy is the finger's travel, positive downwards, timestamps in ms
     void trackpadBegin(double timestamp);
     void trackpadUpdate(double dy, double timestamp);
-    void trackpadEnd(double timestamp);
+    bool trackpadEnd(double timestamp); // false: this item is gone (see setPixels)
     // ScrollMomentum: the finger was lifted (or the begin was the momentum's own)
     void trackpadMomentum(double timestamp);
     // a wheel without a phase: moves within the edges, no physics (pointerScroll)
@@ -323,18 +324,22 @@ private:
 
     // scroll position (ScrollPosition): contentY of the target and its range
     double pixels() const;
-    void setPixels(double pixels);
+    // False if a handler of the move deleted this item: nothing of it may be touched then.
+    // The move is the target's contentY, so its handlers do not know that they run inside
+    // the scroller. Everything below that can move the content and returns a bool says the
+    // same. (Handlers of the scroller's own signals follow Qt's rule: deleteLater.)
+    bool setPixels(double pixels);
     double minExtent() const;
     double maxExtent() const;
     double viewport() const;
     double devicePixelRatio() const;
 
     void setActivity(Activity activity, bool ignorePointer);
-    void hold();
-    void startDrag(double timestamp);
-    void endDrag(double timestamp);
+    bool hold();
+    bool startDrag(double timestamp);
+    bool endDrag(double timestamp);
     // ScrollDragController.end with the recognizer's fling velocity (finger direction)
-    void finishDrag(double fingerVelocity);
+    bool finishDrag(double fingerVelocity);
     // the deceleration rate of the physics the position has now (Bouncing only)
     flutter::DecelerationRate rate() const
     {
@@ -351,11 +356,11 @@ private:
     enum class ForeignKind { Fixup, Rounding, Other };
     ForeignKind judgeForeign(double value, double written) const;
     void foreignMove();
-    void settlePending();
+    bool settlePending();
     void undoFixup(double value);
     // ScrollPositionWithSingleContext.jumpTo for a move of the application to contentY
     void jumpTo();
-    void rejectTouch();
+    bool rejectTouch();
     void startEdgeDrag(QPointF scene, double timestamp);
     void addSample(QPointF scene, double timestamp);
     void syncSize();
@@ -391,7 +396,8 @@ private:
     bool clamping() const;
     // ScrollPosition.setPixels under ClampingScrollPhysics: moves as far as the edges allow,
     // tells the stretch what happened and returns the overscroll (0 if none). velocity: the
-    // fling's, 0 for a drag.
+    // fling's, 0 for a drag. Moving may delete this item (see setPixels): a caller that goes
+    // on afterwards has to check.
     double clampedMove(double pixels, double velocity, bool drag);
     // after anything that may have changed the stretch or started its animation
     void syncStretch();
@@ -407,7 +413,7 @@ private:
     std::unique_ptr<QPointerEvent> m_heldPress;    // the press held for the press timeout
     QBasicTimer m_pressTimer;
     bool m_indicatorsActive = false;
-    QQuickItem *m_content = nullptr;
+    QPointer<QQuickItem> m_content; // goes with the target, which this item may outlive
     QMetaProperty m_contentY, m_originY, m_contentHeight, m_topMargin, m_bottomMargin;
     bool m_hasMargins = false;
     bool m_trackTopMargin = false; // the top margin's notify signal is followed

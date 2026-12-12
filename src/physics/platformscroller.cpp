@@ -17,7 +17,6 @@
 #include <QMatrix4x4>
 #include <QOperatingSystemVersion>
 #include <QQuickWindow>
-#include <QScopedValueRollback>
 #include <QTouchEvent>
 #include <QWheelEvent>
 
@@ -142,7 +141,10 @@ void PlatformScroller::setPressThrough(bool on)
 {
     if (on == m_pressThrough)
         return;
+    const QPointer<PlatformScroller> self(this); // a move may delete this item (setPixels)
     cancelTouch(); // a running touch was taken under the other rules
+    if (!self)
+        return;
     m_pressThrough = on;
     setFilterWindow(on ? window() : nullptr);
     syncCatcher();
@@ -196,7 +198,8 @@ void PlatformScroller::cancelTouch()
     m_heldPress.reset();
     if (m_touch.state == Touch::None)
         return;
-    pointerCancel(m_touch.lastTimestamp);
+    if (!pointerCancel(m_touch.lastTimestamp))
+        return;
     m_touch.state = Touch::None;
     setKeepTouchGrab(false);
     setKeepMouseGrab(false);
@@ -287,12 +290,13 @@ void PlatformScroller::onContentYChanged()
 
 void PlatformScroller::onTopMarginChanged()
 {
-    settlePending();
+    if (!settlePending())
+        return;
     const double top = m_topMargin.read(m_target).toDouble();
     const double shift = top - m_lastTopMargin;
     m_lastTopMargin = top;
-    if (shift != 0.0)
-        setPixels(m_lastContentY - shift);
+    if (shift != 0.0 && !setPixels(m_lastContentY - shift))
+        return;
     m_lastContentY = pixels();
     onDimensionsChanged();
 }
@@ -302,7 +306,8 @@ void PlatformScroller::onTopMarginChanged()
 // moved by more than Tolerance.defaultTolerance.distance (1e-3) or the viewport changed
 void PlatformScroller::onDimensionsChanged()
 {
-    settlePending(); // with the new dimensions, before the activity hears of them
+    if (!settlePending()) // with the new dimensions, before the activity hears of them
+        return;
     constexpr double tolerance = 1e-3;
     const double lo = minExtent(), hi = maxExtent(), vp = viewport();
     if (std::abs(lo - m_dimMin) <= tolerance && std::abs(hi - m_dimMax) <= tolerance
@@ -422,25 +427,27 @@ void PlatformScroller::foreignMove()
     }
 }
 
-void PlatformScroller::settlePending()
+bool PlatformScroller::settlePending()
 {
     if (!m_pending)
-        return;
+        return true;
     const Pending pending = *m_pending;
     m_pending.reset();
     // a lift or a new touch settles before it changes the activity; idle owns nothing
     if (m_activity == Activity::Idle)
-        return;
+        return true;
+    const QPointer<PlatformScroller> self(this);
     switch (judgeForeign(pending.value, pending.written)) {
     case ForeignKind::Fixup:
-        undoFixup(pending.value);
-        return;
+        undoFixup(pending.value); // writes contentY
+        break;
     case ForeignKind::Rounding:
-        return;
+        break;
     case ForeignKind::Other:
         jumpTo();
-        return;
+        break;
     }
+    return !self.isNull();
 }
 
 // Qt's fixup of an overscroll: the written position goes back at once. Clamping has no
@@ -457,8 +464,9 @@ void PlatformScroller::undoFixup(double value)
         return;
     }
     ++m_testWriteBacks;
-    const QScopedValueRollback<bool> back(m_writingBack, true);
-    setPixels(m_written);
+    m_writingBack = true;
+    if (setPixels(m_written))
+        m_writingBack = false;
 }
 
 // ScrollPositionWithSingleContext.jumpTo (widgets/scroll_position_with_single_context.dart
@@ -478,20 +486,26 @@ double PlatformScroller::pixels() const
     return m_target ? m_contentY.read(m_target).toDouble() : 0.0;
 }
 
-void PlatformScroller::setPixels(double pixels)
+// The write runs the application's bindings and handlers of contentY, which may delete this
+// item (an item created for the list in C++, say).
+bool PlatformScroller::setPixels(double pixels)
 {
     if (!m_target)
-        return;
+        return true;
     m_written = pixels;
     if (pixels == this->pixels())
-        return;
-    {
-        const QScopedValueRollback<bool> writing(m_writing, true);
-        m_movedWhileWriting = false;
-        m_contentY.write(m_target, pixels);
-    }
+        return true;
+    const QPointer<PlatformScroller> self(this);
+    const bool wasWriting = m_writing; // a write-back runs inside another write
+    m_writing = true;
+    m_movedWhileWriting = false;
+    m_contentY.write(m_target, pixels);
+    if (!self)
+        return false;
+    m_writing = wasWriting;
     if (m_movedWhileWriting && this->pixels() != pixels)
         foreignMove();
+    return !self.isNull();
 }
 
 // contentY at the top and at the bottom of the content, margins included
@@ -536,7 +550,8 @@ void PlatformScroller::setPhysics(Physics physics)
 {
     if (physics == m_physics)
         return;
-    settlePending();
+    if (!settlePending())
+        return;
     const bool wasClamping = clamping();
     m_physics = physics;
     if (wasClamping != clamping()) {
@@ -563,7 +578,8 @@ double PlatformScroller::clampedMove(double value, double velocity, bool drag)
         return 0.0;
     double overscroll = clampingBoundaryConditions(p, minExtent(), maxExtent(), value);
     if (value - overscroll != p) {
-        setPixels(value - overscroll);
+        if (!setPixels(value - overscroll))
+            return 0.0;
         m_stretch.scrollUpdated();
     }
     if (std::abs(overscroll) > kPrecisionErrorTolerance)
@@ -664,18 +680,21 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
 }
 
 // ScrollPositionWithSingleContext.hold: stop where we are, remember the fling's velocity
-void PlatformScroller::hold()
+bool PlatformScroller::hold()
 {
-    settlePending();
+    if (!settlePending())
+        return false;
     const double velocity = m_activity == Activity::Ballistic && m_sim ? m_sim->dx(m_simLastT) : 0.0;
     setActivity(Activity::Hold, false);
     m_heldVelocity = velocity;
+    return true;
 }
 
 // the vertical drag recognizer won: ScrollPositionWithSingleContext.drag
-void PlatformScroller::startDrag(double timestamp)
+bool PlatformScroller::startDrag(double timestamp)
 {
-    settlePending();
+    if (!settlePending())
+        return false;
     // ClampingScrollPhysics carries no momentum and has no start threshold
     const bool clamp = clamping();
     const double carried = clamp ? 0.0 : carriedMomentum(m_heldVelocity);
@@ -686,9 +705,10 @@ void PlatformScroller::startDrag(double timestamp)
     m_drag.emplace(timestamp, carried, !clamp);
     setKeepTouchGrab(true);
     setKeepMouseGrab(true);
+    return true;
 }
 
-void PlatformScroller::endDrag(double timestamp)
+bool PlatformScroller::endDrag(double timestamp)
 {
     // DragGestureRecognizer._checkEnd, then ScrollDragController.end
     const bool clamp = clamping();
@@ -699,15 +719,17 @@ void PlatformScroller::endDrag(double timestamp)
     m_touch.state = Touch::None;
     setKeepTouchGrab(false);
     setKeepMouseGrab(false);
-    finishDrag(fingerVelocity);
+    return finishDrag(fingerVelocity);
 }
 
-void PlatformScroller::finishDrag(double fingerVelocity)
+bool PlatformScroller::finishDrag(double fingerVelocity)
 {
-    settlePending();
+    if (!settlePending())
+        return false;
     const double velocity = m_drag ? m_drag->endVelocity(-fingerVelocity) : 0.0;
     m_dragEndVelocity = fingerVelocity;
     goBallistic(velocity);
+    return true;
 }
 
 void PlatformScroller::goBallistic(double velocity, double startFrame, double from)
@@ -741,7 +763,9 @@ void PlatformScroller::goBallistic(double velocity, double startFrame, double fr
 // first frame; when done, goBallistic(0) starts a spring if still out of range
 void PlatformScroller::frameTick(double frameTime)
 {
-    settlePending();
+    const QPointer<PlatformScroller> self(this); // a move may delete this item (setPixels)
+    if (!settlePending())
+        return;
     if (m_activity != Activity::Ballistic || !m_sim) {
         stopClock();
         return;
@@ -763,6 +787,8 @@ void PlatformScroller::frameTick(double frameTime)
         const bool done = m_sim->isDone(t);
         m_tickFrame = frameTime;
         const double overscroll = clampedMove(m_sim->x(t), done ? 0.0 : m_sim->dx(t), false);
+        if (!self)
+            return;
         if (m_frameLog)
             m_frameLog(elapsedUs / 1000.0, pixels());
         if (overscroll != 0.0)
@@ -775,7 +801,8 @@ void PlatformScroller::frameTick(double frameTime)
     const int serial = m_simSerial;
     const bool done = m_sim->isDone(t);
     m_tickFrame = frameTime; // a rebuild inside the write starts at this frame
-    setPixels(m_sim->x(t));
+    if (!setPixels(m_sim->x(t)))
+        return;
     m_tickFrame = qQNaN();
     if (m_frameLog)
         m_frameLog(elapsedUs / 1000.0, pixels());
@@ -839,10 +866,11 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     m_fastRate = false;
     if (m_pan.state == Pan::Dragging)
         m_pan.state = Pan::Lost;
-    hold(); // onDown comes before the arena decides
+    if (!hold()) // onDown comes before the arena decides
+        return false;
     // alone in the arena: accepted at once, nothing to drop
     if (!m_touch.tap && !m_touch.edge)
-        startDrag(timestamp);
+        return startDrag(timestamp);
     return true;
 }
 
@@ -879,7 +907,8 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
             emit edgeDragUpdated(scene.x(), scene.y(), timestamp);
         return;
     case Touch::Dragging: {
-        settlePending(); // an application's move ends the drag's activity first
+        if (!settlePending()) // an application's move ends the drag's activity first
+            return;
         m_tracker.addPosition(timestamp, pos.x(), pos.y());
         m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
         const double offset = m_drag ? m_drag->update(delta.y(), timestamp) : 0.0;
@@ -908,8 +937,8 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
     // horizontal edge drag: first in the arena, so it wins a tie with the vertical drag;
     // DragStartBehavior.start, the travel so far is dropped
     if (m_touch.edge && std::abs(m_touch.pendingX) > kTouchSlop) {
-        if (!m_touch.stripOnly)
-            rejectTouch();
+        if (!m_touch.stripOnly && !rejectTouch())
+            return;
         startEdgeDrag(scene, timestamp);
         return;
     }
@@ -960,7 +989,8 @@ void PlatformScroller::pointerUp(QPointF pos, double timestamp)
     }
     // the scroll drag gives up (hold canceled); a tap still in the arena wins
     const bool tap = m_touch.tap;
-    rejectTouch();
+    if (!rejectTouch())
+        return;
     m_touch.state = Touch::None;
     if (tap && m_content && !m_pressThrough) { // with pressThrough the content saw the tap
         const QPointF c = mapToItem(m_content, m_touch.down);
@@ -971,15 +1001,14 @@ void PlatformScroller::pointerUp(QPointF pos, double timestamp)
     }
 }
 
-void PlatformScroller::pointerCancel(double timestamp)
+bool PlatformScroller::pointerCancel(double timestamp)
 {
     switch (m_touch.state) {
     case Touch::None:
     case Touch::Done:
-        return;
+        break;
     case Touch::Dragging:
-        endDrag(timestamp); // a canceled drag ends like a lifted one in Flutter
-        return;
+        return endDrag(timestamp); // a canceled drag ends like a lifted one in Flutter
     case Touch::Edge:
         m_touch.state = Touch::None;
         setKeepTouchGrab(false);
@@ -987,20 +1016,24 @@ void PlatformScroller::pointerCancel(double timestamp)
         emit edgeDraggingChanged();
         if (!m_testMode)
             emit edgeDragCanceled();
-        return;
+        break;
     case Touch::Possible:
-        rejectTouch();
+        if (!rejectTouch())
+            return false;
         m_touch.state = Touch::None;
-        return;
+        break;
     }
+    return true;
 }
 
 // the scroll recognizer leaves the arena: cancel the hold (scrollable.dart _handleDragCancel)
-void PlatformScroller::rejectTouch()
+bool PlatformScroller::rejectTouch()
 {
-    settlePending();
+    if (!settlePending())
+        return false;
     if (m_activity == Activity::Hold)
         goBallistic(0.0);
+    return true;
 }
 
 // ---------------------------------------------------------------- Qt events
@@ -1015,7 +1048,10 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
         return;
     }
     bool taken = m_touch.state != Touch::None;
+    const QPointer<PlatformScroller> self(this); // a move may delete this item (setPixels)
     for (const QEventPoint &point : event->points()) {
+        if (!self)
+            break;
         // from the global position: the same as position() when Qt delivers, and also
         // right for the test's synthetic events, whose position() Qt cannot set
         const QPointF pos = mapFromGlobal(point.globalPosition());
@@ -1149,8 +1185,10 @@ void PlatformScroller::wheelEvent(QWheelEvent *event)
         event->accept(); // the OS's momentum is dropped: the scroller flings itself
         return;
     case Qt::ScrollEnd:
-        if (m_pan.state == Pan::Dragging)
-            trackpadEnd(timestamp);
+        if (m_pan.state == Pan::Dragging && !trackpadEnd(timestamp)) {
+            event->accept();
+            return;
+        }
         event->setAccepted(m_pan.state != Pan::Lost);
         m_pan = Pan();
         return;
@@ -1172,7 +1210,10 @@ void PlatformScroller::plainWheel(QWheelEvent *event)
                                                        : event->angleDelta().y() / 120.0 * 60.0;
     if (m_pan.state == Pan::Dragging)
         m_pan.state = Pan::Lost;
-    settlePending();
+    if (!settlePending()) {
+        event->accept();
+        return;
+    }
     setActivity(Activity::Idle, false);
     FrameLog::note(FrameLog::Drag);
     setPixels(std::clamp(pixels() - delta, minExtent(), maxExtent()));
@@ -1197,7 +1238,8 @@ void PlatformScroller::trackpadBegin(double timestamp)
     m_panTracker.addPosition(timestamp, 0.0, 0.0);
     m_plainTracker.reset();
     m_plainTracker.addPosition(timestamp, 0.0, 0.0);
-    hold();
+    if (!hold())
+        return;
     // the physics of macOS from here on (widgets/scroll_configuration.dart:230-232, 249-250)
     m_fastRate = true;
     // ScrollPositionWithSingleContext.drag: the same carried momentum and start threshold
@@ -1213,7 +1255,8 @@ void PlatformScroller::trackpadBegin(double timestamp)
 // PointerPanZoomUpdateEvent: panDelta is the update's delta (monodrag.dart:672-676)
 void PlatformScroller::trackpadUpdate(double dy, double timestamp)
 {
-    settlePending();
+    if (!settlePending())
+        return;
     m_pan.moved = true;
     m_pan.y += dy;
     m_panTracker.addPosition(timestamp, 0.0, m_pan.y);
@@ -1233,17 +1276,17 @@ void PlatformScroller::trackpadUpdate(double dy, double timestamp)
 
 // PointerPanZoomEndEvent: DragGestureRecognizer._checkEnd (monodrag.dart:875-900) with the
 // physics' fling limits (widgets/scrollable.dart:799-801), then ScrollDragController.end
-void PlatformScroller::trackpadEnd(double timestamp)
+bool PlatformScroller::trackpadEnd(double timestamp)
 {
     m_pan = Pan();
     if (m_activity != Activity::Drag)
-        return; // a touch or a wheel took over
+        return true; // a touch or a wheel took over
     const bool clamp = clamping();
     const VelocityEstimate estimate = clamp ? m_plainTracker.estimate(timestamp)
                                             : m_panTracker.estimate(timestamp);
     const double maxVelocity = !clamp && rate() == DecelerationRate::Fast ? kMaxFlingVelocityFast
                                                                           : kMaxFlingVelocity;
-    finishDrag(verticalFlingVelocity(
+    return finishDrag(verticalFlingVelocity(
             estimate, clamp ? kMinFlingVelocity : kBouncingMinFlingVelocity, maxVelocity));
 }
 
@@ -1265,8 +1308,8 @@ void PlatformScroller::trackpadMomentum(double timestamp)
             startClock();
         return;
     }
-    trackpadEnd(timestamp);
-    m_pan.state = Pan::Lifted;
+    if (trackpadEnd(timestamp))
+        m_pan.state = Pan::Lifted;
 }
 
 // ---------------------------------------------------------------- pressThrough
@@ -1383,8 +1426,10 @@ void PlatformScroller::itemChange(ItemChange change, const ItemChangeData &value
 {
     QQuickItem::itemChange(change, value);
     if (change == ItemSceneChange && m_pressThrough) {
+        const QPointer<PlatformScroller> self(this); // a move may delete this item (setPixels)
         cancelTouch();
-        setFilterWindow(value.window);
+        if (self)
+            setFilterWindow(value.window);
     }
 }
 
@@ -1505,7 +1550,10 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
                 m_touch.tap = false; // the content took nothing: the drag is alone
             }
         }
+        const QPointer<PlatformScroller> self(this); // a move may delete this item (setPixels)
         pointerMove(pos, timestamp, deferLastMember);
+        if (!self)
+            return false;
         if (m_touch.state == Touch::Dragging || m_touch.state == Touch::Edge)
             stealTouch(pe, *point);
         return false;
@@ -1523,7 +1571,8 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
         // that move (no click), and the drag ends at once
         if (m_touch.state == Touch::Possible && m_touch.lastMemberDeferred
             && !keepsGrab(pe->exclusiveGrabber(*point))) {
-            startDrag(timestamp);
+            if (!startDrag(timestamp))
+                return false;
             stealTouch(pe, *point);
         }
         pointerUp(pos, timestamp);
@@ -1632,16 +1681,16 @@ bool PlatformScroller::keepsGrab(const QObject *grabber) const
 
 void PlatformScroller::leaveTouch(double timestamp)
 {
-    pointerCancel(timestamp);
-    m_touch.state = Touch::Done; // until the finger lifts: one finger at a time
+    if (pointerCancel(timestamp))
+        m_touch.state = Touch::Done; // until the finger lifts: one finger at a time
 }
 
 void PlatformScroller::cancelFilteredTouch()
 {
     m_pressTimer.stop();
     m_heldPress.reset();
-    pointerCancel(m_touch.lastTimestamp);
-    m_touch.state = Touch::None;
+    if (pointerCancel(m_touch.lastTimestamp))
+        m_touch.state = Touch::None;
 }
 
 // Qt Quick Controls show a Flickable's scroll indicator and scroll bar while it moves; the
