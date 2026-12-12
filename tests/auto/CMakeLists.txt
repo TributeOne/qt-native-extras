@@ -114,6 +114,13 @@ if(NOT IOS AND NOT ANDROID)
     add_test(NAME scrollerlifetime
         COMMAND NativeExtrasScrollerLifetimeTest -platform offscreen)
 
+    # PlatformScroller on content that fits into its list (alwaysScrollable); runs on the
+    # offscreen platform.
+    qt_add_executable(NativeExtrasShortContentTest shortcontenttest.cpp)
+    target_link_libraries(NativeExtrasShortContentTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics)
+    add_test(NAME shortcontent COMMAND NativeExtrasShortContentTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)

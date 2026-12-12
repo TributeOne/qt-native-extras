@@ -203,6 +203,15 @@ class PlatformScroller : public QQuickItem
     // Platform: Clamping on Android, Bouncing everywhere else. A fling that runs while this
     // changes goes on with its velocity under the new rules.
     Q_PROPERTY(Physics physics READ physics WRITE setPhysics NOTIFY physicsChanged FINAL)
+    // Whether a finger or a trackpad can drag content that fits into the viewport; it then
+    // bounces (Bouncing) or stretches (Clamping). False is Flutter's ScrollPhysics without
+    // AlwaysScrollableScrollPhysics: while the content fits, its margins included, and rests
+    // at its start, a drag and a wheel are refused and go to what lies around the target, and
+    // with pressThrough a press reaches the content at once (nothing competes with it). A
+    // touch is judged when it begins: content that grows during it scrolls from the next one
+    // on. A drag ends when the content shrinks to fit and rests at its start at that moment.
+    Q_PROPERTY(bool alwaysScrollable READ alwaysScrollable WRITE setAlwaysScrollable
+                       NOTIFY alwaysScrollableChanged FINAL)
     // content children are tappable: a touch on one competes with a tap; see tapped()
     Q_PROPERTY(bool tapEnabled MEMBER m_tapEnabled NOTIFY tapEnabledChanged)
     // presses reach the content's own items; the scroller takes a touch only when its drag
@@ -242,6 +251,8 @@ public:
     void setTarget(QQuickItem *target);
     Physics physics() const { return m_physics; }
     void setPhysics(Physics physics);
+    bool alwaysScrollable() const { return m_alwaysScrollable; }
+    void setAlwaysScrollable(bool on);
     bool edgeDragging() const { return m_touch.state == Touch::Edge; }
     bool scrolling() const { return m_activity == Activity::Drag || m_activity == Activity::Ballistic; }
     bool contentIgnored() const { return m_contentIgnored; }
@@ -266,6 +277,7 @@ public:
 signals:
     void targetChanged();
     void physicsChanged();
+    void alwaysScrollableChanged();
     void tapEnabledChanged();
     void pressThroughChanged();
     void edgeGestureChanged();
@@ -302,13 +314,14 @@ private slots:
 
 private:
     // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp, trackpadtest.cpp,
-    // topedgetest.cpp, scrollerlifetimetest.cpp); not part of the library
+    // topedgetest.cpp, scrollerlifetimetest.cpp, shortcontenttest.cpp); not part of the library
     friend class PhysicsTest;
     friend class RouteTest;
     friend class PressThroughTest;
     friend class TrackpadTest;
     friend class TopEdgeTest;
     friend class ScrollerLifetimeTest;
+    friend class ShortContentTest;
     friend class PressCatcher;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
@@ -345,6 +358,10 @@ private:
     double maxExtent() const;
     double viewport() const;
     double devicePixelRatio() const;
+    // ScrollPhysics.shouldAcceptUserOffset: the content can be dragged (see alwaysScrollable)
+    bool acceptsUserOffset() const;
+    // ScrollableState.setCanDrag(false): ends a drag or a hold the content no longer accepts
+    void dropRefusedDrag();
 
     void setActivity(Activity activity, bool ignorePointer);
     bool hold();
@@ -447,6 +464,7 @@ private:
     qreal m_hitShift = 0;
 
     Physics m_physics = Platform;
+    bool m_alwaysScrollable = true;
     flutter::StretchController m_stretch;
     int m_stretchSerial = 0;             // the animation m_stretchStart belongs to
     double m_stretchStart = qQNaN();     // frame time of its t = 0, NaN: the next frame
@@ -513,6 +531,7 @@ private:
         double lastTimestamp = 0;
         double pendingX = 0, pendingY = 0; // movement before the arena decided
         bool tap = false, edge = false;    // competing recognizers still in the arena
+        bool refused = false;              // the content cannot be dragged: no vertical drag
         bool stripOnly = false;            // in the edge strip outside this item: edge drag only
         bool filtered = false;             // pressThrough: followed through the window filter
         bool lastMemberDeferred = false; // pressThrough: the drag's win waited one event

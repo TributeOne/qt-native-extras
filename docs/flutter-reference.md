@@ -500,7 +500,7 @@ multitouch      = MultitouchDragStrategy.latestPointer
 // material/app.dart:848-867          no scrollbar on android
 ```
 - `ThemeData.useMaterial3` defaults to true (material/theme_data.dart:413), so the stretch is the default. With Material 2, or without a `MaterialApp` (the base `ScrollBehavior`, scroll_configuration.dart:178-195), Android gets the `GlowingOverscrollIndicator` instead. The glow is not part of this reference.
-- A vertical `ScrollView` without a controller of its own and with `primary` unset wraps the physics in `AlwaysScrollableScrollPhysics` (widgets/scroll_view.dart:135-142). The widget test showed the chain `AlwaysScrollableScrollPhysics -> ClampingScrollPhysics -> RangeMaintainingScrollPhysics`. Without that wrapper, content shorter than the viewport takes no drag at all (`shouldAcceptUserOffset`, scroll_physics.dart:218-227); with it, such content stretches in both directions. The reference and the port assume the wrapper, as the iOS part does ("short content still bounces").
+- A vertical `ScrollView` without a controller of its own and with `primary` unset wraps the physics in `AlwaysScrollableScrollPhysics` (widgets/scroll_view.dart:135-142). The widget test showed the chain `AlwaysScrollableScrollPhysics -> ClampingScrollPhysics -> RangeMaintainingScrollPhysics`. Without that wrapper, content shorter than the viewport takes no drag at all (`shouldAcceptUserOffset`, scroll_physics.dart:218-227); with it, such content stretches in both directions. The reference and the port assume the wrapper, as the iOS part does ("short content still bounces"). `PlatformScroller.alwaysScrollable: false` is the port without it, for both behaviors (`setCanDrag`, widgets/scrollable.dart:776-842).
 
 ## 11. Constants (Android)
 

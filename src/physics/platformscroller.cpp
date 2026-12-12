@@ -331,7 +331,7 @@ void PlatformScroller::onDimensionsChanged()
 //   starts from the position the scroller wrote last, so a rounding of Qt's just before
 //   does not shift the curve, at the frame time of its last tick (Ticker.start inside a
 //   frame takes that frame's time stamp), so the next frame does not stand still;
-// - Drag, Hold: nothing (135).
+// - Drag, Hold: nothing (135), unless the content cannot be dragged any more.
 void PlatformScroller::applyNewDimensions()
 {
     switch (m_activity) {
@@ -350,6 +350,7 @@ void PlatformScroller::applyNewDimensions()
     }
     case Activity::Hold:
     case Activity::Drag:
+        dropRefusedDrag();
         return;
     }
 }
@@ -569,6 +570,42 @@ void PlatformScroller::setPhysics(Physics physics)
             applyNewDimensions();
     }
     emit physicsChanged();
+}
+
+void PlatformScroller::setAlwaysScrollable(bool on)
+{
+    if (on == m_alwaysScrollable)
+        return;
+    m_alwaysScrollable = on;
+    dropRefusedDrag();
+    emit alwaysScrollableChanged();
+}
+
+// widgets/scroll_physics.dart:218-227 and 959; the position counts from the content's start,
+// margins included (Flutter's padding), within the tolerance of applyContentDimensions
+bool PlatformScroller::acceptsUserOffset() const
+{
+    constexpr double tolerance = 1e-3;
+    return m_alwaysScrollable || maxExtent() - minExtent() > tolerance
+            || std::abs(pixels() - minExtent()) > tolerance;
+}
+
+// widgets/scrollable.dart:776-787: the recognizers go, and the hold or the drag is canceled.
+// The finger is followed until it lifts, but moves nothing.
+void PlatformScroller::dropRefusedDrag()
+{
+    if ((m_activity != Activity::Drag && m_activity != Activity::Hold) || acceptsUserOffset())
+        return;
+    if (m_touch.state == Touch::Dragging) {
+        m_touch.state = Touch::Done;
+        setKeepTouchGrab(false);
+        setKeepMouseGrab(false);
+    } else if (m_touch.state == Touch::Possible) {
+        m_touch.refused = true;
+    }
+    if (m_pan.state == Pan::Dragging)
+        m_pan.state = Pan::Lost;
+    goBallistic(0.0);
 }
 
 // ScrollPosition.setPixels (scroll_position.dart:366-400) with the notifications the
@@ -855,13 +892,19 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     // hit test: a tappable child joins the arena unless the content ignores pointers. With
     // pressThrough the press goes to the content if something there could take it: its
     // recognizers are in the arena until the first move shows whether anything took it.
+    m_touch.refused = !acceptsUserOffset();
     if (m_pressThrough) {
-        m_touch.tap = !m_ignorePointer && m_content && pressIsContested(scene);
+        m_touch.tap = !m_ignorePointer && m_content
+                && (m_touch.refused || pressIsContested(scene));
     } else if (m_tapEnabled && !m_ignorePointer && m_content) {
         const QPointF c = mapToItem(m_content, pos);
         m_touch.tap = m_content->childAt(c.x(), c.y()) != nullptr;
     }
     m_touch.edge = inStrip;
+    if (m_touch.refused && !m_touch.tap && !m_touch.edge) {
+        m_touch.state = Touch::None; // nothing here wants the touch: it goes further down
+        return false;
+    }
     m_tracker.reset();
     m_tracker.addPosition(timestamp, pos.x(), pos.y());
     m_plainTracker.reset();
@@ -870,6 +913,8 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     m_fastRate = false;
     if (m_pan.state == Pan::Dragging)
         m_pan.state = Pan::Lost;
+    if (m_touch.refused) // no drag recognizer, so no onDown either
+        return true;
     if (!hold()) // onDown comes before the arena decides
         return false;
     // alone in the arena: accepted at once, nothing to drop
@@ -954,6 +999,8 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
             m_touch.edge = false;
         return;
     }
+    if (m_touch.refused)
+        return; // no vertical drag in the arena
     // vertical drag: only the vertical travel counts; or it is the last one left
     // (DragStartBehavior.start: the travel so far is dropped)
     if (std::abs(m_touch.pendingY) > kTouchSlop) {
@@ -974,7 +1021,9 @@ void PlatformScroller::pointerUp(QPointF pos, double timestamp)
 {
     switch (m_touch.state) {
     case Touch::None:
+        return;
     case Touch::Done:
+        m_touch.state = Touch::None;
         return;
     case Touch::Dragging:
         endDrag(timestamp); // the up position is not a sample (monodrag.dart:654-667)
@@ -1010,7 +1059,9 @@ bool PlatformScroller::pointerCancel(double timestamp)
 {
     switch (m_touch.state) {
     case Touch::None:
+        break;
     case Touch::Done:
+        m_touch.state = Touch::None;
         break;
     case Touch::Dragging:
         return endDrag(timestamp); // a canceled drag ends like a lifted one in Flutter
@@ -1158,7 +1209,8 @@ void PlatformScroller::wheelEvent(QWheelEvent *event)
     switch (event->phase()) {
     case Qt::ScrollBegin:
         // one pointer at a time, and nothing while the route ignores pointers
-        if (m_touch.state != Touch::None || !m_target || m_contentIgnored) {
+        if (m_touch.state != Touch::None || !m_target || m_contentIgnored
+            || !acceptsUserOffset()) {
             m_pan = Pan();
             m_pan.state = Pan::Lost;
             event->ignore();
@@ -1207,7 +1259,7 @@ void PlatformScroller::wheelEvent(QWheelEvent *event)
 // :210-235): within the range, no animation
 void PlatformScroller::plainWheel(QWheelEvent *event)
 {
-    if (m_touch.state != Touch::None || !m_target || m_contentIgnored) {
+    if (m_touch.state != Touch::None || !m_target || m_contentIgnored || !acceptsUserOffset()) {
         event->ignore();
         return;
     }
@@ -1709,7 +1761,7 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         return true;
     }
     if (copy && event->type() == QEvent::TouchBegin && copy->point(0).id() == press->id()
-        && !pressesAtOnce(press->scenePosition())) {
+        && !m_touch.refused && !pressesAtOnce(press->scenePosition())) {
         // held until the press timeout or the lift; accepted, so the content does not get
         // it now, and this item holds the grab
         m_heldPress = std::move(copy);
@@ -1717,7 +1769,8 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         event->accept();
         return true;
     }
-    // a finger that joins others, or a press on a marked item (pressAtOnce): no timeout,
+    // a finger that joins others, a press on a marked item (pressAtOnce), or on content that
+    // cannot be dragged: no timeout,
     // the content gets it now and the window filter follows it
     event->ignore();
     return true;
