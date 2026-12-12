@@ -32,6 +32,7 @@ before changing it.
 | [0024](0024-app-led-audio-session-and-background-time.md) | An app can lead the audio session, and ask for background time |
 | [0025](0025-system-volume-through-the-volume-view.md) | The system's volume is set through the system's volume view |
 | [0026](0026-keyboard-as-an-inset.md) | The keyboard is an inset the app pads with; Qt's window scroll can be turned off |
+| [0027](0027-touch-rate-with-the-refresh-rate.md) | The high refresh rate includes the rate of touches |
 
 ## Adding a record
 

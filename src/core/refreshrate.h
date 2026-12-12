@@ -19,6 +19,11 @@ namespace NativeExtras {
 // CADisableMinimumFrameDurationOnPhone set to true, without which iOS caps every link at
 // 60 Hz (a warning says so if it is missing).
 //
+// A finger's moves come at the display's rate, too: iOS delivers them at 60 Hz unless a
+// display link runs at the higher one, and Qt pauses its own between the moves. While
+// enabled, and only on displays faster than 60 Hz, an empty display link runs for as long as
+// a finger is down. Without it a drag shows 60 pictures a second where a fling shows 120.
+//
 // Disabling stops the requests for display links added from then on. A link that was
 // already asked keeps its range, and Qt's link lives as long as the app, so this is a
 // choice made once at start, not a switch for run time.

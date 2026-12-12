@@ -37,6 +37,9 @@ it, with a header saying so:
 - `src/shell/keyboardinset_p.h`, `src/shell/keyboardinset.cpp`
 - `tools/keyboard_ref.py`
 
+`src/core/refreshrate_ios.mm` follows the same engine in how it keeps touches at the
+display's rate (`FlutterViewController.mm`, touch events rate correction).
+
 The engine carries the same license with the copyright line "Copyright 2013 The Flutter
 Authors. All rights reserved." These files also hold a port of the engine's
 `third_party/spring_animation`, see the next section.

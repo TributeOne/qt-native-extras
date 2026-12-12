@@ -114,6 +114,13 @@ if(NOT IOS AND NOT ANDROID)
     add_test(NAME scrollerlifetime
         COMMAND NativeExtrasScrollerLifetimeTest -platform offscreen)
 
+    # When a finger is down, for the touch rate of the high refresh rate; runs on the
+    # offscreen platform.
+    qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)
+    target_link_libraries(NativeExtrasTouchActivityTest PRIVATE
+        Qt6::Test Qt6::Gui NativeExtras::Core)
+    add_test(NAME touchactivity COMMAND NativeExtrasTouchActivityTest -platform offscreen)
+
     # Keyboard's inset: the port of Flutter's iOS keyboard following against
     # tools/keyboard_ref.py, and the singleton on the frame clock; runs on the offscreen
     # platform.

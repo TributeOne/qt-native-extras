@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // iOS part of the high refresh rate request (refreshrate.h). Compiled with ARC (see
 // CMakeLists.txt).
+// The touch rate correction is derived from the Flutter engine
+// (https://github.com/flutter/flutter), version 3.47.9, FlutterViewController.mm:1308-1364.
+// Copyright 2013 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
+// License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
+// project (BSD-3-Clause, see LICENSE).
 #include "refreshrate.h"
 
 #include "refreshrate_p.h"
+#include "touchactivity_p.h"
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QGuiApplication>
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -45,7 +52,57 @@ static std::atomic<bool> g_enabled { false };
 }
 @end
 
+// The target of a display link that does nothing (see holdTouchRate)
+@interface NativeExtrasIdleTick : NSObject
+- (void)tick:(CADisplayLink *)link;
+@end
+
+@implementation NativeExtrasIdleTick
+- (void)tick:(CADisplayLink *)link
+{
+    (void)link;
+}
+@end
+
 namespace NativeExtras {
+
+namespace {
+
+// iOS delivers the moves of a finger at 60 Hz, also on a 120 Hz display, unless a display
+// link runs at the display's rate. Qt's does not while a finger drags something: QIOSScreen
+// pauses its link after every frame that asked for no further one
+// (QIOSScreen::deliverUpdateRequests, Qt 6.11.3), and a drag asks for one per move. So the
+// moves stay at 60 Hz and the content with them. Flutter runs a display link of its own
+// while a finger is down, with an empty callback, "to trigger system to callback touch events
+// with correct rate"; only on displays faster than 60 Hz. The same here.
+void holdTouchRate(bool hold)
+{
+    static CADisplayLink *link = nil; // created at the first touch, paused between touches
+    if (hold && !g_enabled.load())
+        return;
+    if (hold && !link) {
+        if (UIScreen.mainScreen.maximumFramesPerSecond <= 60)
+            return;
+        link = [CADisplayLink displayLinkWithTarget:[[NativeExtrasIdleTick alloc] init]
+                                           selector:@selector(tick:)];
+        link.preferredFrameRateRange = highRefreshRateRange();
+        [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        // the frame log looks for Qt's link in the table, and this one drives no frame
+        @synchronized (g_displayLinks) {
+            [g_displayLinks removeObject:link];
+        }
+    }
+    link.paused = !hold;
+}
+
+// when the application object exists (a pre-routine runs while it is constructed)
+void followTouches()
+{
+    if (qGuiApp)
+        new TouchActivity(holdTouchRate, qGuiApp);
+}
+
+} // namespace
 
 void setHighRefreshRateEnabled(bool enabled)
 {
@@ -57,6 +114,7 @@ void setHighRefreshRateEnabled(bool enabled)
             method_exchangeImplementations(
                 class_getInstanceMethod(cls, @selector(addToRunLoop:forMode:)),
                 class_getInstanceMethod(cls, @selector(nativeextras_addToRunLoop:forMode:)));
+            qAddPreRoutine(followTouches);
         });
         if (!g_enabled.load()) {
             if (QCoreApplication::instance()) {

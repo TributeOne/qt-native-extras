@@ -62,6 +62,14 @@ display link of the process that is added while the setting is on, UIKit's own i
 the life of the process; turned off, it only passes the call on. The reasons are in
 [decision 0014](decisions/0014-high-refresh-rate-is-opt-in.md).
 
+**Touches.** iOS delivers a finger's moves at 60 Hz, also on a 120 Hz display, unless a
+display link runs at the higher rate. Qt pauses its link after every frame that asked for no
+further one, and content that follows a finger asks for one frame per move. So without more
+a drag stays at 60 pictures a second, while the fling after it runs at 120. While the
+setting is on, an empty display link runs from the first touch down to the last lift, on
+displays faster than 60 Hz only, as Flutter's engine does. It draws nothing. See
+[decision 0027](decisions/0027-touch-rate-with-the-refresh-rate.md).
+
 ## FrameLog
 
 A Qt Quick app renders nothing while idle, so frames per second over a fixed time say
