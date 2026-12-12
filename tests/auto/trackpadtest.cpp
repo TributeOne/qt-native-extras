@@ -130,6 +130,9 @@ void TrackpadTest::init()
     QFETCH_GLOBAL(bool, pressThrough);
     m_view = std::make_unique<QQuickView>();
     m_view->resize(600, 600);
+    // not at the origin: the touches pass the scrollers' window filter, where a point's
+    // scenePosition() is still the global one
+    m_view->setPosition(200, 150);
     QQmlComponent component(m_view->engine());
     component.setData(kScene, QUrl("trackpadtest.qml"));
     m_list = qobject_cast<QQuickItem *>(component.create());

@@ -28,6 +28,11 @@ Q_IMPORT_QML_PLUGIN(NativeExtras_PhysicsPlugin)
 
 namespace NativeExtras {
 
+// Where the test windows sit on the screen. Not at the origin: an event that a window gets
+// carries points whose scenePosition() is still the global one until Qt Quick delivers it,
+// and a window at (0, 0) would hide a mix-up of the two.
+static constexpr QPoint kWindowOffset(200, 150);
+
 // Two lists of the same rows, the second one closed (a page that is pushed over the first
 // one in the two-page case), something below them that takes presses, and two popups.
 // Row i lies at y = 60 i - contentY; its button (with a smaller button inside) spans x 20 to
@@ -261,6 +266,9 @@ private slots:
     void cleanup();
 
     void touchTapIsDelayed();
+    void touchPressNearEdgeIsHeld_data();
+    void touchPressNearEdgeIsHeld();
+    void touchSmallMoveKeepsHeldPress();
     void touchLiftBeforeTimeout();
     void touchDragBeforeTimeoutDropsPress();
     void touchDragAfterTimeoutCancels();
@@ -309,6 +317,11 @@ private:
     QQuickItem *button(int index) const { return rowItem(m_list, index, "button"); }
     QQuickItem *handle(int index) const { return rowItem(m_list, index, "handle"); }
     PlatformScroller *addScroller(QQuickItem *list);
+    static void placeWindow(QQuickView *view)
+    {
+        view->resize(600, 600);
+        view->setPosition(kWindowOffset);
+    }
     double contentY(QQuickItem *list) const { return list->property("contentY").toDouble(); }
     static int count(QObject *o, const char *name) { return o->property(name).toInt(); }
     static QVariantList pressLog(QObject *o) { return o->property("pressLog").toList(); }
@@ -407,7 +420,7 @@ void PressThroughTest::initTestCase()
 void PressThroughTest::init()
 {
     m_view = std::make_unique<QQuickView>();
-    m_view->resize(600, 600);
+    placeWindow(m_view.get());
     QQmlComponent component(m_view->engine());
     component.setData(kScene, QUrl("pressthroughtest.qml"));
     m_root = qobject_cast<QQuickItem *>(component.create());
@@ -480,6 +493,62 @@ void PressThroughTest::touchTapIsDelayed()
     QVERIFY(b->hasActiveFocus()); // Qt.StrongFocus: a press focuses
     QCOMPARE(contentY(m_list), 0.0);
     QVERIFY(!tracking(m_scroller));
+}
+
+// A press near the list's right or bottom edge, where its global position lies beyond the
+// window's size, is held like any other press.
+void PressThroughTest::touchPressNearEdgeIsHeld_data()
+{
+    QTest::addColumn<QByteArray>("name");
+    QTest::addColumn<int>("index");
+    QTest::addColumn<int>("x");
+    QTest::newRow("right edge, on a slider") << QByteArray("slider") << 2 << 450;
+    QTest::newRow("bottom edge, on a button") << QByteArray("button") << 8 << 100;
+}
+
+void PressThroughTest::touchPressNearEdgeIsHeld()
+{
+    QFETCH(QByteArray, name);
+    QFETCH(int, index);
+    QFETCH(int, x);
+    QCOMPARE(m_view->position(), kWindowOffset);
+    QQuickItem *item = rowItem(m_list, index, name.constData());
+    QVERIFY(item);
+    const QPoint p = onButton(index, x);
+    QVERIFY(!QRect(QPoint(), m_view->size()).contains(m_view->mapToGlobal(p)));
+    touchPress(p);
+    QVERIFY(held());
+    QVERIFY(!pressed(item));
+    QTest::qWait(int(flutter::kPressTimeoutMs / 2));
+    QVERIFY(!pressed(item)); // not before the press timeout
+    QTRY_VERIFY(pressed(item));
+    touchRelease(p);
+    QVERIFY(!pressed(item));
+    QVERIFY(!tracking(m_scroller));
+}
+
+// A move within the slop keeps the held press: the scroller measures it from the press,
+// not from the window's place on the screen.
+void PressThroughTest::touchSmallMoveKeepsHeldPress()
+{
+    QCOMPARE(m_view->position(), kWindowOffset);
+    QQuickItem *b = button(2);
+    QVERIFY(b);
+    touchPress(onButton(2));
+    QVERIFY(held());
+    QTest::qWait(8);
+    const QPoint moved = onButton(2) + QPoint(0, 3);
+    touchMove(moved);
+    QVERIFY(!dragging(m_scroller));
+    QVERIFY(held());
+    QTRY_VERIFY(pressed(b));
+    QVERIFY(!dragging(m_scroller));
+    QCOMPARE(contentY(m_list), 0.0);
+    touchRelease(moved);
+    QCOMPARE(pressLog(b), (QVariantList { true, false }));
+    QCOMPARE(count(b, "clicks"), 1);
+    QCOMPARE(count(b, "cancels"), 0);
+    QCOMPARE(contentY(m_list), 0.0);
 }
 
 void PressThroughTest::touchLiftBeforeTimeout()
@@ -1171,7 +1240,7 @@ void PressThroughTest::pointerFilterRemovedWhenPressThroughOff()
 void PressThroughTest::scrollerChangesWindow()
 {
     auto other = std::make_unique<QQuickView>();
-    other->resize(600, 600);
+    placeWindow(other.get());
     other->show();
     QVERIFY(QTest::qWaitForWindowExposed(other.get()));
     m_list->setParentItem(other->contentItem());
@@ -1389,7 +1458,7 @@ void PressThroughTest::overlayMadeAfterScroller()
     QFETCH(QByteArray, popupQml);
     QFETCH(bool, open);
     QQuickView view;
-    view.resize(600, 600);
+    placeWindow(&view);
     QQmlComponent component(view.engine());
     component.setData(R"(
 import QtQuick

@@ -1203,6 +1203,11 @@ bool PlatformScroller::pressesAtOnce(QPointF scenePos) const
 // Called by WindowPointerFilter for every pointer event the window gets, before the window's
 // own filters: it allocates nothing but the copy of a touch press inside this item, and
 // returns early for anything this scroller does not follow. It never consumes an event.
+// Its points are read with position(), never scenePosition(): QEventPoint documents the
+// scene position as "relative to QQuickWindow if handled in QQuickItem::event()", and before
+// that a touch point's scene position is the global one (QGuiApplication: "make the *scene*
+// position the same as the *global* position"; QQuickDeliveryAgent::translateTouchEvent()
+// rewrites it at delivery), while position() is relative to the receiver, the window.
 bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
 {
     bool mouse = false;
@@ -1232,7 +1237,7 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
         // a lone finger's press inside this item is copied before Qt Quick delivers it, so
         // pressThroughTouch() can hold it if the press reaches this item
         if (event->type() == QEvent::TouchBegin && pe->pointCount() == 1 && isVisible()
-            && QQuickItem::contains(mapFromScene(pe->point(0).scenePosition()))) {
+            && QQuickItem::contains(mapFromScene(pe->point(0).position()))) {
             m_pendingPress.reset(pe->clone());
         }
         return false;
@@ -1256,7 +1261,7 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
     if (!point)
         return false;
     const double timestamp = point->timestamp();
-    const QPointF pos = mapFromScene(point->scenePosition());
+    const QPointF pos = mapFromScene(point->position());
     switch (point->state()) {
     case QEventPoint::Updated:
         if (m_touch.state != Touch::Possible) {
