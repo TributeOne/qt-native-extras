@@ -1099,6 +1099,20 @@ bool PlatformScroller::catchesPress() const
     return m_pressThrough && m_touch.filtered && m_touch.state == Touch::Possible;
 }
 
+bool PlatformScroller::pressesAtOnce(QPointF scenePos) const
+{
+    const QList<PlatformScrollerAttached *> &marked = PlatformScrollerAttached::marked();
+    for (const PlatformScrollerAttached *attached : marked) {
+        const QQuickItem *item = attached->m_item;
+        // visible and enabled are the effective values (an ancestor hidden or disabled)
+        if (item && item->isVisible() && item->isEnabled() && m_target->isAncestorOf(item)
+            && item->contains(item->mapFromScene(scenePos))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Runs for every event the window gets, at the rate of the touch events: it allocates
 // nothing but the copy of a touch press inside this item, and returns early for anything
 // this scroller does not follow. It never consumes an event.
@@ -1229,7 +1243,8 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         event->accept();
         return true;
     }
-    if (copy && event->type() == QEvent::TouchBegin && copy->point(0).id() == press->id()) {
+    if (copy && event->type() == QEvent::TouchBegin && copy->point(0).id() == press->id()
+        && !pressesAtOnce(press->scenePosition())) {
         // held until the press timeout or the lift; accepted, so the content does not get
         // it now, and this item holds the grab
         m_heldPress = std::move(copy);
@@ -1237,7 +1252,9 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         event->accept();
         return true;
     }
-    event->ignore(); // a finger that joins others: no timeout
+    // a finger that joins others, or a press on a marked item (pressAtOnce): no timeout,
+    // the content gets it now and the window filter follows it
+    event->ignore();
     return true;
 }
 
@@ -1312,6 +1329,45 @@ void PlatformScroller::syncIndicators()
             child->setProperty("active", active);
         }
     }
+}
+
+// ---------------------------------------------------------------- pressAtOnce
+
+PlatformScrollerAttached *PlatformScroller::qmlAttachedProperties(QObject *object)
+{
+    return new PlatformScrollerAttached(object);
+}
+
+PlatformScrollerAttached::PlatformScrollerAttached(QObject *parent)
+    : QObject(parent), m_item(qobject_cast<QQuickItem *>(parent))
+{
+}
+
+PlatformScrollerAttached::~PlatformScrollerAttached()
+{
+    marked().removeOne(this);
+}
+
+QList<PlatformScrollerAttached *> &PlatformScrollerAttached::marked()
+{
+    static QList<PlatformScrollerAttached *> list;
+    return list;
+}
+
+void PlatformScrollerAttached::setPressAtOnce(bool on)
+{
+    if (on == m_pressAtOnce)
+        return;
+    m_pressAtOnce = on;
+    if (!m_item) {
+        if (on)
+            qWarning("PlatformScroller.pressAtOnce: only an Item can be marked");
+    } else if (on) {
+        marked().append(this);
+    } else {
+        marked().removeOne(this);
+    }
+    emit pressAtOnceChanged();
 }
 
 } // namespace NativeExtras

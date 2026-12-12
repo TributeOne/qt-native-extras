@@ -354,6 +354,45 @@ What the port does differently, on purpose or for lack of an equivalent:
 - **IgnorePointer.** Flutter's IgnorePointer over a popped page lets a press through to the page below. Here a press over the content of a page with `contentIgnored` stops at its scroller in this mode.
 - **One finger at a time.** A finger that lands while another one is down is not held, and one that lands while a press is held sends that press first.
 
+**Drag handles (`PlatformScroller.pressAtOnce`).** Flutter's reorderable lists start an item's drag from a handle with no press delay. The handle is a `Listener` whose `onPointerDown` puts the pointer into an `ImmediateMultiDragGestureRecognizer`; that recognizer accepts once the pointer moved past the hit slop in any direction:
+
+```
+// widgets/reorderable_list.dart:1336-1341   ReorderableDragStartListener.build: Listener(onPointerDown: _startDragging)
+// widgets/reorderable_list.dart:1349-1351   createRecognizer: ImmediateMultiDragGestureRecognizer
+// widgets/reorderable_list.dart:1353-1360   _startDragging -> SliverReorderableListState.startItemDragReorder
+// widgets/reorderable_list.dart:742-762     startItemDragReorder: recognizer..onStart = _dragStart..addPointer(event)
+// widgets/reorderable_list.dart:1378-1395   ReorderableDelayedDragStartListener: DelayedMultiDragGestureRecognizer (long press) instead
+// gestures/multidrag.dart:242-249           MultiDragGestureRecognizer.addAllowedPointer: pointerRouter.addRoute, then gestureArena.add
+// gestures/multidrag.dart:338-352           _ImmediatePointerState: accepted when pendingDelta.distance > computeHitSlop
+// gestures/events.dart:2552-2563            computeHitSlop: touch kTouchSlop (18), mouse kPrecisePointerHitSlop
+```
+
+Why the handle beats the list's scroll drag, and the list never scrolls from the handle:
+
+```
+// rendering/binding.dart:661-664   hitTestInView: the render tree first, then the binding itself (the last entry)
+// rendering/box.dart:2953-2954     RenderBox.hitTest: children are added before the box, so the path runs deepest first
+// gestures/binding.dart:496-498    dispatchEvent: handleEvent on every entry of the path, in its order
+// gestures/binding.dart:527-531    the binding (last): pointerRouter.route(down), then gestureArena.close
+// rendering/proxy_box.dart:3265-3268   RenderPointerListener.handleEvent -> onPointerDown
+// widgets/scrollable.dart:1030, 789-791, widgets/gesture_detector.dart:1557-1560, 1585
+//                                  the Scrollable's RawGestureDetector builds a Listener that adds its VerticalDragGestureRecognizer on pointer down
+// gestures/recognizer.dart:519-524 startTrackingPointer: pointerRouter.addRoute, then the arena entry
+// gestures/arena.dart:121-127, 71-73   GestureArenaManager.add appends the member
+// gestures/pointer_router.dart:120-145 route: routes in the order they were added (a removed route is skipped)
+// gestures/monodrag.dart:697-703, 965-970, 973   the vertical drag counts only the vertical travel (sum of dy) against the slop
+// gestures/arena.dart:226-239, 278-289 an accept in a closed arena rejects every other member, then accepts
+```
+
+The handle's `Listener` lies deeper than the Scrollable's, so on pointer down its recognizer adds its route and joins the arena first; the arena closes with two members and stays undecided. On each move the handle's route runs first. The handle measures the whole distance moved, the scroll drag only its vertical part, so the handle passes the slop on the same move as the scroll drag or earlier, and on that move it is first: it accepts, the scroll drag is rejected, and the list does not scroll. No 100 ms delay is involved: that deadline belongs to the row's tap recognizer, not to a drag recognizer.
+
+The port: a finger's press that lies inside an item marked with the attached property `PlatformScroller.pressAtOnce` (visible, enabled, inside the scroller's target) is not held; it reaches the content at once, as a mouse press does, and the window filter follows the touch as before. A press beside the marked item is held as usual. No effect without `pressThrough`, and none on the mouse, whose press already goes through at once.
+
+What the port does differently:
+- **When the handle wins.** Flutter's handle wins at the 18 lp slop. A `MouseArea` with `preventStealing: true` takes the press at once and keeps its grab, so the scroller leaves the touch at the first move (as for any grabber that keeps its grab), and the list never scrolls from the handle even before the slop. For the user the result is the same; starting the item's drag on the press is up to the app.
+- **An item that does not keep its grab.** It gets the press at once, then the scroller's vertical rule decides as for a mouse press: the scroller steals the touch when its drag passes the slop vertically. Flutter's handle wins at the slop in any direction.
+- **Stacking.** The scroller checks only that the press lies inside the marked item, not whether another item above it under the finger takes the press.
+
 ## 8. Reference script
 
 `python3 tools/flutter_ref.py <cmd>`, CSV on stdout, summary and decision on stderr:

@@ -171,6 +171,11 @@ Things to know:
   works out its `active` again itself (Qt 6.11) and may hide while the list still
   scrolls. See `platformscroller.h` and
   `docs/flutter-reference.md` (section 7.1).
+- A drag handle in a row of such a list needs the press before the finger moves: mark it
+  with `PlatformScroller.pressAtOnce: true`, and a finger's press on it is not held for
+  the 100 ms. A `MouseArea` with `preventStealing: true` then keeps the touch, so the list
+  never scrolls from the handle; an item that does not keep its grab still loses the touch
+  to a vertical drag.
 - `PlatformScroller.physics` is `PlatformScroller.Platform` unless set: Android's behavior
   on Android, the iOS one everywhere else, desktop included. Set `Bouncing` or `Clamping`
   to have one of them on every platform. With `Clamping`, a list that does not fill the

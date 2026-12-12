@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Tests of PlatformScroller's pressThrough mode through real events in a window: rows that
 // are Qt Quick Controls get their presses (held for the press timeout under a finger, at
-// once from a mouse) and lose them when the scroller's drag wins. Runs offscreen.
+// once from a mouse) and lose them when the scroller's drag wins; a drag handle marked with
+// PlatformScroller.pressAtOnce gets its press at once. Runs offscreen.
 #include "flutterphysics.h"
 #include "platformscroller.h"
 
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QPointingDevice>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlEngineExtensionPlugin>
 #include <QQuickView>
 #include <QSignalSpy>
 #include <QStyleHints>
@@ -16,15 +19,20 @@
 
 #include <memory>
 
+// the scene sets PlatformScroller.pressAtOnce in QML
+Q_IMPORT_QML_PLUGIN(NativeExtras_PhysicsPlugin)
+
 namespace NativeExtras {
 
 // Two lists of the same rows, the second one closed (a page that is pushed over the first
 // one in the two-page case), something below them that takes presses, and two popups.
 // Row i lies at y = 60 i - contentY; its button (with a smaller button inside) spans x 20 to
-// 320, a slider x 340 to 580; x 325 to 335 is blank.
+// 320, a slider x 340 to 580, a drag handle (a MouseArea that keeps its grab, marked with
+// pressAtOnce) x 584 to 600; x 325 to 335 and 580 to 584 are blank.
 static const char *const kScene = R"(
 import QtQuick
 import QtQuick.Controls.Basic
+import NativeExtras.Physics
 
 Item {
     id: root
@@ -80,6 +88,25 @@ Item {
             y: 5
             width: 240
             height: 50
+        }
+        MouseArea {
+            objectName: "handle"
+            x: 584
+            y: 5
+            width: 16
+            height: 50
+            preventStealing: true
+            PlatformScroller.pressAtOnce: true
+
+            property var pressLog: []
+            property int moves: 0
+            property int cancels: 0
+            property int releases: 0
+
+            onPressedChanged: pressLog.push(pressed)
+            onPositionChanged: moves++
+            onCanceled: cancels++
+            onReleased: releases++
         }
     }
 
@@ -170,10 +197,22 @@ private slots:
     void edgeDragOutsideWins();
     void contentIgnoredSwallowsPresses();
     void oldModeUnchanged();
+    void pressAtOnceGoesThroughAtOnce();
+    void pressAtOnceOffWaits();
+    void pressAtOnceWithoutKeptGrabIsStolen();
+    void pressBesideHandleIsHeld();
+    void pressAtOnceHiddenOrDisabled_data();
+    void pressAtOnceHiddenOrDisabled();
+    void pressAtOnceDestroyed();
+    void pressAtOnceInRecycledDelegate_data();
+    void pressAtOnceInRecycledDelegate();
+    void pressAtOnceOutsideTarget();
+    void pressAtOnceMouseAndOldMode();
 
 private:
     QQuickItem *rowItem(QQuickItem *list, int index, const char *name) const;
     QQuickItem *button(int index) const { return rowItem(m_list, index, "button"); }
+    QQuickItem *handle(int index) const { return rowItem(m_list, index, "handle"); }
     PlatformScroller *addScroller(QQuickItem *list);
     double contentY(QQuickItem *list) const { return list->property("contentY").toDouble(); }
     static int count(QObject *o, const char *name) { return o->property(name).toInt(); }
@@ -184,6 +223,41 @@ private:
     {
         return QPoint(x, int(index * 60 + 30 - contentY(m_list)));
     }
+    QPoint onHandle(int index) const { return onButton(index, 592); }
+    static void setPressAtOnce(QObject *item, bool on)
+    {
+        QObject *attached = qmlAttachedPropertiesObject<PlatformScroller>(item);
+        QVERIFY(attached);
+        attached->setProperty("pressAtOnce", on);
+    }
+    // the items marked with pressAtOnce, in every window
+    static QList<QQuickItem *> marked()
+    {
+        QList<QQuickItem *> items;
+        for (const PlatformScrollerAttached *a : PlatformScrollerAttached::marked())
+            items.append(a->m_item.data());
+        return items;
+    }
+    // the marks of items inside scope, after the deferred deletes ran. Counted per scope:
+    // the scene's lists create the rows of their cache buffer after the first frames, so
+    // the size of the whole registry depends on timing.
+    static int markedIn(const QQuickItem *scope)
+    {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        int n = 0;
+        for (const PlatformScrollerAttached *a : PlatformScrollerAttached::marked())
+            n += a->m_item && scope->isAncestorOf(a->m_item);
+        return n;
+    }
+    // the attached object is in the registry; compares the pointer only, so it also finds
+    // an entry whose object is gone
+    static bool isMarked(const PlatformScrollerAttached *attached)
+    {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return PlatformScrollerAttached::marked().contains(attached);
+    }
+    // the scroller holds a touch press for the press timeout
+    bool held() const { return m_scroller->m_heldPress != nullptr; }
     void touchPress(QPoint p) { QTest::touchEvent(m_view.get(), m_touch).press(0, p); }
     void touchMove(QPoint p) { QTest::touchEvent(m_view.get(), m_touch).move(0, p); }
     void touchRelease(QPoint p) { QTest::touchEvent(m_view.get(), m_touch).release(0, p); }
@@ -611,6 +685,253 @@ void PressThroughTest::oldModeUnchanged()
     QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, onButton(2));
     QCOMPARE(tapped.size(), 2);
     QVERIFY(pressLog(b).isEmpty());
+}
+
+// ---------------------------------------------------------------- pressAtOnce
+
+// a drag handle in a row (Flutter's ReorderableDragStartListener): the press is not held,
+// and the handle that keeps its grab gets the drag; the list does not scroll
+void PressThroughTest::pressAtOnceGoesThroughAtOnce()
+{
+    QQuickItem *h = handle(2);
+    QVERIFY(h);
+    QVERIFY(marked().contains(h));
+    const QPoint start = onHandle(2);
+    touchPress(start);
+    QVERIFY(!held());
+    QVERIFY(pressed(h)); // no press timeout
+    QCOMPARE(pressLog(h), (QVariantList { true }));
+    const QPoint end = touchDrag(start, QPoint(0, -10), 4); // 40 lp, past the slop
+    QVERIFY(count(h, "moves") >= 4);
+    QVERIFY(pressed(h));
+    QVERIFY(!dragging(m_scroller));
+    QCOMPARE(count(h, "cancels"), 0);
+    QCOMPARE(contentY(m_list), 0.0);
+    touchRelease(end);
+    QCOMPARE(pressLog(h), (QVariantList { true, false }));
+    QCOMPARE(count(h, "releases"), 1);
+    QCOMPARE(count(h, "cancels"), 0);
+    QCOMPARE(contentY(m_list), 0.0);
+    QVERIFY(!tracking(m_scroller));
+    QTest::qWait(int(flutter::kPressTimeoutMs * 1.5)); // nothing replayed later
+    QCOMPARE(pressLog(h).size(), 2);
+}
+
+// the same handle without pressAtOnce waits for the press timeout
+void PressThroughTest::pressAtOnceOffWaits()
+{
+    QQuickItem *h = handle(2);
+    QVERIFY(h);
+    setPressAtOnce(h, false);
+    QVERIFY(!marked().contains(h));
+    touchPress(onHandle(2));
+    QVERIFY(held());
+    QVERIFY(!pressed(h));
+    QTest::qWait(int(flutter::kPressTimeoutMs / 2));
+    QVERIFY(!pressed(h));
+    QTRY_VERIFY(pressed(h));
+    touchRelease(onHandle(2));
+    QCOMPARE(pressLog(h), (QVariantList { true, false }));
+}
+
+// an item that does not keep its grab: pressed at once, and the vertical drag still wins
+void PressThroughTest::pressAtOnceWithoutKeptGrabIsStolen()
+{
+    QQuickItem *b = button(2);
+    setPressAtOnce(b, true);
+    touchPress(onButton(2));
+    QVERIFY(!held());
+    QVERIFY(pressed(b));
+    const QPoint end = touchDrag(onButton(2), QPoint(0, -12), 12);
+    QVERIFY(dragging(m_scroller));
+    QVERIFY(!pressed(b));
+    QCOMPARE(count(b, "cancels"), 1);
+    touchRelease(end);
+    QCOMPARE(count(b, "clicks"), 0);
+    QCOMPARE(count(b, "cancels"), 1);
+    QVERIFY(contentY(m_list) > 0.0);
+}
+
+void PressThroughTest::pressBesideHandleIsHeld()
+{
+    QQuickItem *b = button(2);
+    touchPress(onButton(2));
+    QVERIFY(held());
+    QVERIFY(!pressed(b));
+    QTRY_VERIFY(pressed(b));
+    touchRelease(onButton(2));
+    QCOMPARE(count(b, "clicks"), 1);
+    // the blank strip right next to the handle
+    touchPress(onButton(2, 582));
+    QVERIFY(held());
+    QTRY_VERIFY(!held()); // replayed after the timeout
+    touchRelease(onButton(2, 582));
+    QVERIFY(pressLog(handle(2)).isEmpty());
+}
+
+void PressThroughTest::pressAtOnceHiddenOrDisabled_data()
+{
+    QTest::addColumn<bool>("hidden");
+    QTest::newRow("invisible") << true;
+    QTest::newRow("disabled") << false;
+}
+
+void PressThroughTest::pressAtOnceHiddenOrDisabled()
+{
+    QFETCH(bool, hidden);
+    QQuickItem *h = handle(2);
+    if (hidden)
+        h->setVisible(false);
+    else
+        h->setEnabled(false);
+    touchPress(onHandle(2));
+    QVERIFY(held());
+    QTest::qWait(int(flutter::kPressTimeoutMs * 1.5));
+    touchRelease(onHandle(2));
+    QVERIFY(pressLog(h).isEmpty());
+    // shown or enabled again, it goes through at once
+    h->setVisible(true);
+    h->setEnabled(true);
+    touchPress(onHandle(2));
+    QVERIFY(!held());
+    QVERIFY(pressed(h));
+    touchRelease(onHandle(2));
+}
+
+void PressThroughTest::pressAtOnceDestroyed()
+{
+    QQuickItem *row = button(2)->parentItem();
+    const int before = markedIn(row);
+    QCOMPARE(before, 1); // the row's handle
+    auto *cover = new QQuickItem(row); // the whole row
+    cover->setSize(row->size());
+    setPressAtOnce(cover, true);
+    const auto *attached = qobject_cast<PlatformScrollerAttached *>(
+            qmlAttachedPropertiesObject<PlatformScroller>(cover, false));
+    QVERIFY(attached);
+    QVERIFY(isMarked(attached));
+    QCOMPARE(markedIn(row), before + 1);
+    touchPress(onButton(2));
+    QVERIFY(!held());
+    QVERIFY(pressed(button(2)));
+    touchRelease(onButton(2));
+    delete cover;
+    QVERIFY(!isMarked(attached)); // no dangling entry
+    QCOMPARE(markedIn(row), before);
+    touchPress(onButton(2));
+    QVERIFY(held());
+    touchRelease(onButton(2));
+    QCOMPARE(count(button(2), "clicks"), 2);
+}
+
+void PressThroughTest::pressAtOnceInRecycledDelegate_data()
+{
+    QTest::addColumn<bool>("reuse");
+    QTest::newRow("destroyed") << false;
+    QTest::newRow("reused") << true;
+}
+
+// rows that the ListView destroys or puts into its pool while their handles are marked
+void PressThroughTest::pressAtOnceInRecycledDelegate()
+{
+    QFETCH(bool, reuse);
+    m_list->setProperty("reuseItems", reuse);
+    const QPointer<QQuickItem> h = handle(1);
+    QVERIFY(h);
+    QVERIFY(marked().contains(h.data()));
+    m_list->setProperty("contentY", 3000.0); // row 1 leaves the cache
+    QTRY_VERIFY(!handle(1));
+    if (!reuse)
+        QTRY_VERIFY(h.isNull());
+    // every mark belongs to a live item: a destroyed row's handle has left the list
+    for (QQuickItem *item : marked())
+        QVERIFY(item);
+    // a row that came in has its handle marked
+    QQuickItem *h51 = handle(51);
+    QVERIFY(h51);
+    QVERIFY(marked().contains(h51));
+    touchPress(onHandle(51));
+    QVERIFY(!held());
+    QVERIFY(pressed(h51));
+    touchRelease(onHandle(51));
+    // no rows at all: a press where a handle was is held as usual
+    m_list->setProperty("model", 0);
+    m_list->setProperty("contentY", 0.0);
+    QTRY_VERIFY(!handle(1) && !handle(51));
+    touchPress(onHandle(1));
+    QVERIFY(held());
+    touchRelease(onHandle(1));
+    // the other list of the scene has rows with handles too
+    const auto inList = [this] {
+        int n = 0;
+        for (QQuickItem *item : marked())
+            n += item && m_list->isAncestorOf(item);
+        return n;
+    };
+    if (!reuse)
+        QTRY_COMPARE(inList(), 0);
+}
+
+// marked items outside the target: one below the list, one in a popup above it
+void PressThroughTest::pressAtOnceOutsideTarget()
+{
+    auto *below = m_root->property("below").value<QQuickItem *>();
+    setPressAtOnce(below, true);
+    QQuickItem *b = button(2);
+    touchPress(onButton(2));
+    QVERIFY(held());
+    QVERIFY(!pressed(b));
+    touchRelease(onButton(2));
+    QCOMPARE(count(b, "clicks"), 1);
+    QCOMPARE(count(below, "presses"), 0);
+
+    QObject *popup = m_root->property("popup").value<QObject *>();
+    QObject *pb = m_root->property("popupButton").value<QObject *>();
+    setPressAtOnce(pb, true);
+    QMetaObject::invokeMethod(popup, "open");
+    QTRY_VERIFY(popup->property("opened").toBool());
+    const QPoint start(200, 200);
+    touchPress(start);
+    QVERIFY(pressed(pb));
+    QVERIFY(!tracking(m_scroller));
+    const QPoint end = touchDrag(start, QPoint(0, -8), 8);
+    QVERIFY(!tracking(m_scroller));
+    QCOMPARE(count(pb, "cancels"), 0);
+    touchRelease(end);
+    QCOMPARE(contentY(m_list), 0.0);
+    QCOMPARE(count(pb, "clicks"), 1);
+}
+
+// the mouse reaches the handle at once anyway; without pressThrough the scroller takes all
+void PressThroughTest::pressAtOnceMouseAndOldMode()
+{
+    QQuickItem *h = handle(2);
+    const QPoint start = onHandle(2);
+    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, start);
+    QVERIFY(pressed(h));
+    QTest::mouseMove(m_view.get(), start + QPoint(0, -20));
+    QTest::mouseMove(m_view.get(), start + QPoint(0, -40));
+    QVERIFY(pressed(h));
+    QVERIFY(!dragging(m_scroller));
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, start + QPoint(0, -40));
+    QCOMPARE(pressLog(h), (QVariantList { true, false }));
+    QCOMPARE(count(h, "cancels"), 0);
+    QCOMPARE(contentY(m_list), 0.0);
+
+    m_scroller->setPressThrough(false);
+    m_scroller->setProperty("tapEnabled", true);
+    QSignalSpy tapped(m_scroller, &PlatformScroller::tapped);
+    touchPress(start);
+    QVERIFY(!pressed(h));
+    touchRelease(start);
+    QCOMPARE(tapped.size(), 1);
+    QCOMPARE(pressLog(h).size(), 2);
+    touchPress(start);
+    const QPoint end = touchDrag(start, QPoint(0, -12), 6);
+    QVERIFY(dragging(m_scroller));
+    touchRelease(end);
+    QVERIFY(contentY(m_list) > 0.0);
+    QCOMPARE(pressLog(h).size(), 2);
 }
 
 } // namespace NativeExtras

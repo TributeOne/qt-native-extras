@@ -23,6 +23,7 @@
 
 namespace NativeExtras {
 
+class PlatformScrollerAttached;
 class PressCatcher;
 class StretchTransform;
 
@@ -74,6 +75,21 @@ class StretchTransform;
 //
 // - While contentIgnored, a press over the content stops at the layer: nothing is held or
 //   replayed, and neither the content nor what lies below the list gets it.
+// - A finger's press inside an item marked with the attached property
+//   PlatformScroller.pressAtOnce is not held: it goes on to the content at once, as a mouse
+//   press does, and the window filter follows the touch as above. This is for a drag handle
+//   in a row (Flutter's ReorderableDragStartListener), which needs the press before the
+//   finger moves:
+//
+//       MouseArea {
+//           preventStealing: true          // keeps its grab: the list never scrolls from here
+//           PlatformScroller.pressAtOnce: true
+//       }
+//
+//   The item counts while it is visible and enabled and lies inside the target; whether
+//   another item above it under the finger takes the press is not checked. An item that
+//   does not keep its grab loses the touch when the vertical drag wins, as a mouse press
+//   does. No effect without pressThrough, and none on the mouse.
 //
 // tapEnabled and tapped() do not apply in this mode; the edge strip, hitShift,
 // cancelTouch() and the wheel behave as without it.
@@ -112,6 +128,7 @@ class PlatformScroller : public QQuickItem
 {
     Q_OBJECT
     QML_ELEMENT
+    QML_ATTACHED(NativeExtras::PlatformScrollerAttached)
     Q_PROPERTY(QQuickItem *target READ target WRITE setTarget NOTIFY targetChanged)
     // Platform: Clamping on Android, Bouncing everywhere else. A fling that runs while this
     // changes goes on with its velocity under the new rules.
@@ -173,6 +190,8 @@ public:
     // samples since touch down as [{t, x, y}] (window coordinates, down and moves, not the
     // up; the last 64), for the back swipe's velocity tracker
     Q_INVOKABLE QVariantList edgeSamples() const { return m_touch.samples; }
+
+    static PlatformScrollerAttached *qmlAttachedProperties(QObject *object);
 
 signals:
     void targetChanged();
@@ -281,6 +300,9 @@ private:
     void cancelFilteredTouch();
     // the catcher takes a press that went past this item to the content and was not taken
     bool catchesPress() const;
+    // a touch press at scenePos lies in a marked item (PlatformScroller.pressAtOnce) that
+    // counts for this scroller
+    bool pressesAtOnce(QPointF scenePos) const;
     void syncIndicators();
 
     // Clamping (Flutter's Android behavior)
@@ -383,6 +405,46 @@ private:
     std::function<void(double, double)> m_stretchLog; // (t ms, stretch) per frame of its animation
     int m_testTaps = 0;
     int m_testEdgeStarts = 0;
+};
+
+// PlatformScroller.pressAtOnce of any item: see the class comment of PlatformScroller.
+//
+// The marked items are kept in one list for all scrollers, not with the scroller of each:
+// an item does not know its scroller (one may be created, retargeted or moved later, and
+// an item may be reparented), while a scroller can check at a press whether its target is
+// an ancestor of a marked item. That check runs only on a finger's press that reaches a
+// scroller in the pressThrough mode, over the few items that are marked (the drag handles
+// of the rows a list has created). An item leaves the list when its pressAtOnce turns
+// false or it is destroyed (the attached object is its child), so the list holds no
+// dangling pointer when a ListView destroys a row.
+class PlatformScrollerAttached : public QObject
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+    // a finger's press inside this item is not held for the press timeout in the
+    // pressThrough mode of a scroller whose target contains the item (a drag handle)
+    Q_PROPERTY(bool pressAtOnce READ pressAtOnce WRITE setPressAtOnce NOTIFY pressAtOnceChanged
+                       FINAL)
+
+public:
+    explicit PlatformScrollerAttached(QObject *parent = nullptr);
+    ~PlatformScrollerAttached() override;
+
+    bool pressAtOnce() const { return m_pressAtOnce; }
+    void setPressAtOnce(bool on);
+
+signals:
+    void pressAtOnceChanged();
+
+private:
+    friend class PlatformScroller;
+    friend class PressThroughTest;
+
+    // the attached objects whose pressAtOnce is true and whose attachee is an item
+    static QList<PlatformScrollerAttached *> &marked();
+
+    QPointer<QQuickItem> m_item;
+    bool m_pressAtOnce = false;
 };
 
 } // namespace NativeExtras
