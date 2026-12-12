@@ -21,6 +21,7 @@
 #include <QTest>
 
 #include <limits>
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -288,6 +289,7 @@ private slots:
     void touchPressNearEdgeIsHeld_data();
     void touchPressNearEdgeIsHeld();
     void touchSmallMoveKeepsHeldPress();
+    void touchTimeoutIsPrecise();
     void touchLiftBeforeTimeout();
     void touchDragBeforeTimeoutDropsPress();
     void touchDragAfterTimeoutCancels();
@@ -588,6 +590,28 @@ void PressThroughTest::touchSmallMoveKeepsHeldPress()
     QCOMPARE(count(b, "clicks"), 1);
     QCOMPARE(count(b, "cancels"), 0);
     QCOMPARE(contentY(m_list), 0.0);
+}
+
+// Never before the timeout. How late it may come is up to the machine's load, so that is only
+// printed.
+void PressThroughTest::touchTimeoutIsPrecise()
+{
+    QQuickItem *b = button(2);
+    double earliest = 1e9, latest = 0;
+    for (int i = 0; i < 12; ++i) {
+        QTest::qWait(3 * i); // coarse timers are moved to common points in time
+        QElapsedTimer clock;
+        clock.start();
+        QTest::touchEvent(m_view.get(), m_touch).press(0, onButton(2));
+        while (!pressed(b) && clock.elapsed() < 1000)
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 1);
+        const double ms = clock.nsecsElapsed() / 1e6;
+        QTest::touchEvent(m_view.get(), m_touch).release(0, onButton(2));
+        earliest = std::min(earliest, ms);
+        latest = std::max(latest, ms);
+    }
+    qInfo("the press came after %.1f to %.1f ms", earliest, latest);
+    QVERIFY(earliest >= flutter::kPressTimeoutMs);
 }
 
 void PressThroughTest::touchLiftBeforeTimeout()

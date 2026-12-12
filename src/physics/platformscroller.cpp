@@ -1789,7 +1789,8 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         // held until the press timeout or the lift; accepted, so the content does not get
         // it now, and this item holds the grab
         m_heldPress = std::move(copy);
-        m_pressTimer.start(int(kPressTimeoutMs), this);
+        // Qt's default, the coarse timer, may be 5 % off, also too early
+        m_pressTimer.start(int(kPressTimeoutMs), Qt::PreciseTimer, this);
         event->accept();
         return true;
     }
