@@ -25,6 +25,7 @@ qt_add_qml_module(NativeExtrasGalleryQml
         PageEntry.qml
         StartPage.qml
         ScrollPhysicsPage.qml
+        TrackListPage.qml
         NavigationPage.qml
         BarsPage.qml
         SearchPage.qml

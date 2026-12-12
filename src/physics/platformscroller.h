@@ -139,6 +139,48 @@ class WindowPointerFilter;
 // began with ScrollBegin (the other platforms) moves the content within the edges, without
 // physics, as Flutter's pointerScroll does. See docs/flutter-reference.md, section 18.
 //
+// The target's dimensions (originY, contentHeight, the margins, the height) are followed
+// as Flutter's ScrollPosition.applyContentDimensions follows its extents: when an extent
+// moves by more than 1e-3 or the viewport changes, a fling or a spring is rebuilt from where
+// it is with its velocity (a fling goes on along the same curve, a spring aims at the new
+// bound), an idle content out of range springs back, a drag or a hold goes on. A ListView
+// with rows of different heights moves its originY and contentHeight all through a fling.
+//
+// Qt also moves the content itself. Every write of the scroller goes through
+// QQuickFlickable::setContentY, which ends any movement of the Flickable, so a change of its
+// dimensions puts an overscrolled content back onto its bound at once (Flickable's fixup in
+// the Immediate mode: on a new contentHeight, in an item view's layout pass, on a header's
+// geometry change), and rounds one in range to a whole pixel (Qt 6.11.3:
+// qquickflickable.cpp:857-858, 2662-2664, 502-529; qquicklistview.cpp:1672;
+// qquickitemview.cpp:1293-1304, 2098-2100). Left alone, a frame would show
+// the content at the bound and the next one the overscroll again. So a change of contentY
+// that the scroller did not write is judged while the scroller drags, holds or flings:
+// - it lands exactly on the bound that the scroller's own position is past (the top for an
+//   overscroll at the top, the bottom at the bottom): Qt's fixup. The scroller writes its
+//   position back at once, inside the change's notification, so no frame shows the bound;
+//   the write-back does not recurse. (Clamping, which has no overscroll, keeps the bound.)
+// - it rounds a position in range by less than 1 lp onto a whole pixel: Qt's rounding, left
+//   for the next frame to overwrite.
+// - anything else is not judged yet. In the item view's layout pass originY is
+//   re-estimated before the new contentHeight is set, so the bottom bound read there is
+//   off, and Qt's fixup onto its own bottom bound or its rounding would look like something
+//   else. Such a change is pending and judged by the same rule, against the dimensions of
+//   that moment, at the first of: a change of the dimensions (the same layout pass sets the
+//   new contentHeight right after, before anything is drawn), the scroller's next own step
+//   (a frame, a drag's move, a new touch or activity), or a queued call (a hold or a drag
+//   without moves has no step). Nothing the scroller writes overtakes it, and a later
+//   foreign change replaces it (the content is where the last one put it).
+// - what is still neither is the application's move (positionViewAtIndex(), a contentY
+//   write or binding), and it wins as Flutter's ScrollPosition.jumpTo: the activity ends at
+//   that position, which springs back if it is out of range.
+// The fixup in the layout pass runs before the item view sets its new contentHeight, so the
+// dimensions do not tell it from the application's move, and no public API does. That
+// leaves one gap: while the content is overscrolled, a move of the application onto that
+// same bound (positionViewAtBeginning() during an overscroll at the top) keeps the
+// scroller's spring, which ends at the same place about 0.3 to 0.5 s later instead of
+// jumping there; during a finger's drag past the bound such a move waits for the lift. See
+// docs/flutter-reference.md, section 7.2.
+//
 // Flings run on the shared FrameClock (frameclock.h).
 class PlatformScroller : public QQuickItem
 {
@@ -247,12 +289,13 @@ private slots:
     void onDimensionsChanged();
 
 private:
-    // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp); not part of the
-    // library
+    // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp, trackpadtest.cpp,
+    // topedgetest.cpp); not part of the library
     friend class PhysicsTest;
     friend class RouteTest;
     friend class PressThroughTest;
     friend class TrackpadTest;
+    friend class TopEdgeTest;
     friend class PressCatcher;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
@@ -298,8 +341,20 @@ private:
         return m_fastRate ? flutter::DecelerationRate::Fast : flutter::DecelerationRate::Normal;
     }
     // ScrollPositionWithSingleContext.goBallistic; startFrame: frame time the simulation
-    // starts at when started from inside a frame, NaN for the next frame
-    void goBallistic(double velocity, double startFrame = qQNaN());
+    // starts at when started from inside a frame, NaN for the next frame; from: the
+    // position it starts at, NaN for contentY
+    void goBallistic(double velocity, double startFrame = qQNaN(), double from = qQNaN());
+    // ScrollActivity.applyNewDimensions of the current activity
+    void applyNewDimensions();
+    // a change of contentY the scroller did not write (see the class comment and
+    // platformscroller.cpp): judged at once, or pending until settlePending
+    enum class ForeignKind { Fixup, Rounding, Other };
+    ForeignKind judgeForeign(double value, double written) const;
+    void foreignMove();
+    void settlePending();
+    void undoFixup(double value);
+    // ScrollPositionWithSingleContext.jumpTo for a move of the application to contentY
+    void jumpTo();
     void rejectTouch();
     void startEdgeDrag(QPointF scene, double timestamp);
     void addSample(QPointF scene, double timestamp);
@@ -355,6 +410,7 @@ private:
     QQuickItem *m_content = nullptr;
     QMetaProperty m_contentY, m_originY, m_contentHeight, m_topMargin, m_bottomMargin;
     bool m_hasMargins = false;
+    bool m_trackTopMargin = false; // the top margin's notify signal is followed
     double m_lastTopMargin = 0;
     double m_lastContentY = 0; // before a top margin change (Flickable clamps contentY first)
     bool m_tapEnabled = false;
@@ -376,6 +432,23 @@ private:
     double m_tickFrame = qQNaN();        // inside frameTick: its frame time
 
     Activity m_activity = Activity::Idle;
+    // the position the scroller wrote last: ScrollPosition.pixels as the scroller knows it.
+    // contentY differs from it after a move of Qt's that was not undone (an in-range
+    // rounding, which the next frame overwrites) until the activity follows.
+    double m_written = 0;
+    bool m_writing = false;           // inside the scroller's own write of contentY
+    bool m_movedWhileWriting = false; // Qt moved the content again inside that write
+    bool m_writingBack = false;       // inside the write-back of Qt's fixup
+    // a foreign change not judged yet: the value it set and the position written then
+    struct Pending {
+        double value;
+        double written;
+    };
+    std::optional<Pending> m_pending;
+    bool m_settleQueued = false;      // the queued settlePending call is on its way
+    // the dimensions the position last applied (ScrollPosition.applyContentDimensions)
+    double m_dimMin = 0, m_dimMax = 0, m_dimViewport = 0;
+    int m_simSerial = 0;              // counts goBallistic calls: a rebuild inside a frame
     bool m_ignorePointer = false;        // ScrollActivity.shouldIgnorePointer
     std::optional<flutter::BallisticSimulation> m_sim;
     double m_simStart = qQNaN();         // frame time of t = 0
@@ -432,6 +505,11 @@ private:
     std::function<void(double, double)> m_frameLog; // live-fling: (t ms, pixels) per frame
     std::function<void(double, double)> m_stretchLog; // (t ms, stretch) per frame of its animation
     int m_testTaps = 0;
+    // Qt's fixups recognised, the write-backs that undid them, and the write-backs that a
+    // write-back caused (not written)
+    int m_testFixups = 0;
+    int m_testWriteBacks = 0;
+    int m_testNestedWriteBacks = 0;
     int m_testEdgeStarts = 0;
 };
 

@@ -66,6 +66,13 @@ Window {
             page: Component {
                 MediaPage {}
             }
+        },
+        PageEntry {
+            title: qsTr("Track list")
+            description: qsTr("Rows of different heights, a header that grows, a menu")
+            page: Component {
+                TrackListPage {}
+            }
         }
     ]
 

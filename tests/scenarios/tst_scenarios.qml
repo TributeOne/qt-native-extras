@@ -70,6 +70,11 @@ Item {
                 name: "media"
                 row: 5
                 pageName: "mediaPage"
+            },
+            PageScenario {
+                name: "tracklist"
+                row: 6
+                pageName: "trackListPage"
             }
         ]
     }

@@ -235,7 +235,7 @@ cmake --build build-macos
 
 python3 tools/compare_physics.py    # scroll physics vs. the Flutter reference
 python3 tools/compare_route.py      # page transitions and back swipe vs. the reference
-ctest --test-dir build-macos        # media session, audio session, background task, scroller presses and trackpad
+ctest --test-dir build-macos        # media session, audio session, background task, scroller presses, trackpad, edges
 python3 tools/flutter_ref.py selftest
 ```
 
@@ -247,8 +247,9 @@ platform, so both behaviors are compared on macOS and on a device; those named
 `trackpad-*` drive the trackpad's drag and the fast deceleration rate of macOS. The media session's test
 is a Qt Test program of its own (`NativeExtrasMediaTest`), and so is the test of the
 scroller's `pressThrough` mode (`NativeExtrasPressThroughTest`, real touch and mouse events
-on the offscreen platform) and of its trackpad scrolling (`NativeExtrasTrackpadTest`, wheel
-events with phases on the offscreen platform). The test code lives in
+on the offscreen platform), of its trackpad scrolling (`NativeExtrasTrackpadTest`, wheel
+events with phases on the offscreen platform) and of its edges under a ListView that moves
+its content itself (`NativeExtrasTopEdgeTest`, offscreen). The test code lives in
 `tests/auto` and is not part of the libraries.
 
 The gallery's scenarios open every page, scroll and swipe back, and leave a step log and a

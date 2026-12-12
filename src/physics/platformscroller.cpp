@@ -17,6 +17,7 @@
 #include <QMatrix4x4>
 #include <QOperatingSystemVersion>
 #include <QQuickWindow>
+#include <QScopedValueRollback>
 #include <QTouchEvent>
 #include <QWheelEvent>
 
@@ -237,16 +238,24 @@ void PlatformScroller::setTarget(QQuickItem *target)
         syncSize(); // and the catcher, which moves to the new target
         const QMetaObject &me = staticMetaObject;
         const QMetaMethod dims = me.method(me.indexOfSlot("onDimensionsChanged()"));
-        for (const QMetaProperty &p : { m_contentHeight, m_bottomMargin })
+        // ListView moves its origin while it scrolls (estimated sizes of the rows it has
+        // not created): originY is a dimension like the content's height
+        for (const QMetaProperty &p : { m_contentHeight, m_originY, m_bottomMargin })
             if (p.hasNotifySignal())
                 connect(target, p.notifySignal(), this, dims);
         connect(target, &QQuickItem::heightChanged, this, &PlatformScroller::onDimensionsChanged);
-        if (m_hasMargins && m_topMargin.hasNotifySignal() && m_contentY.hasNotifySignal()) {
+        m_written = pixels();
+        m_dimMin = minExtent();
+        m_dimMax = maxExtent();
+        m_dimViewport = viewport();
+        m_trackTopMargin = m_hasMargins && m_topMargin.hasNotifySignal();
+        if (m_trackTopMargin) {
             m_lastTopMargin = m_topMargin.read(target).toDouble();
             m_lastContentY = pixels();
-            connect(target, m_contentY.notifySignal(), this, me.method(me.indexOfSlot("onContentYChanged()")));
             connect(target, m_topMargin.notifySignal(), this, me.method(me.indexOfSlot("onTopMarginChanged()")));
         }
+        if (m_contentY.hasNotifySignal())
+            connect(target, m_contentY.notifySignal(), this, me.method(me.indexOfSlot("onContentYChanged()")));
     }
     emit targetChanged();
 }
@@ -264,12 +273,21 @@ void PlatformScroller::syncSize()
 void PlatformScroller::onContentYChanged()
 {
     // a move from Flickable's own clamp to the new margin does not count
-    if (m_topMargin.read(m_target).toDouble() == m_lastTopMargin)
+    if (m_trackTopMargin && m_topMargin.read(m_target).toDouble() == m_lastTopMargin)
         m_lastContentY = pixels();
+    if (m_writing) {
+        // the scroller's own write, or Qt moving the content again inside it (a refill
+        // that changes contentHeight runs its fixup there): setPixels looks at it after
+        if (pixels() != m_written)
+            m_movedWhileWriting = true;
+        return;
+    }
+    foreignMove();
 }
 
 void PlatformScroller::onTopMarginChanged()
 {
+    settlePending();
     const double top = m_topMargin.read(m_target).toDouble();
     const double shift = top - m_lastTopMargin;
     m_lastTopMargin = top;
@@ -279,11 +297,178 @@ void PlatformScroller::onTopMarginChanged()
     onDimensionsChanged();
 }
 
-// IdleScrollActivity.applyNewDimensions: goBallistic(0), which springs back if out of range
+// ScrollPosition.applyContentDimensions (widgets/scroll_position.dart:644-662) with
+// applyViewportDimension (613-622): the activity hears of new dimensions only when an extent
+// moved by more than Tolerance.defaultTolerance.distance (1e-3) or the viewport changed
 void PlatformScroller::onDimensionsChanged()
 {
-    if (m_activity == Activity::Idle && !m_testMode && outOfRange(pixels(), minExtent(), maxExtent()))
-        goBallistic(0.0);
+    settlePending(); // with the new dimensions, before the activity hears of them
+    constexpr double tolerance = 1e-3;
+    const double lo = minExtent(), hi = maxExtent(), vp = viewport();
+    if (std::abs(lo - m_dimMin) <= tolerance && std::abs(hi - m_dimMax) <= tolerance
+        && vp == m_dimViewport) {
+        return;
+    }
+    m_dimMin = lo;
+    m_dimMax = hi;
+    m_dimViewport = vp;
+    applyNewDimensions();
+}
+
+// ScrollActivity.applyNewDimensions per activity (widgets/scroll_activity.dart):
+// - Idle: goBallistic(0), which springs back if out of range (186-188); not in the test
+//   mode, whose physics tests place the content out of range while idle;
+// - Ballistic: goBallistic(velocity) from where it is (615-617). iOS's friction has no
+//   memory, so the fling goes on along the same curve; a spring aims at the new bound. It
+//   starts from the position the scroller wrote last, so a rounding of Qt's just before
+//   does not shift the curve, at the frame time of its last tick (Ticker.start inside a
+//   frame takes that frame's time stamp), so the next frame does not stand still;
+// - Drag, Hold: nothing (135).
+void PlatformScroller::applyNewDimensions()
+{
+    switch (m_activity) {
+    case Activity::Idle:
+        if (!m_testMode && outOfRange(pixels(), minExtent(), maxExtent()))
+            goBallistic(0.0);
+        return;
+    case Activity::Ballistic: {
+        if (!m_sim)
+            return;
+        double start = m_tickFrame;
+        if (qIsNaN(start) && !qIsNaN(m_simStart))
+            start = m_simStart + m_simLastT * 1000.0;
+        goBallistic(m_sim->dx(m_simLastT), start, m_written);
+        return;
+    }
+    case Activity::Hold:
+    case Activity::Drag:
+        return;
+    }
+}
+
+// A change of contentY the scroller did not write. Qt moves the content itself: every write
+// of the scroller goes through QQuickFlickable::setContentY, which ends any movement
+// (qquickflickable.cpp:857-858), so the Flickable never counts as moving, and a change of its
+// dimensions then puts the content back into its bounds at once: setContentHeight runs fixupY
+// in the Immediate mode (qquickflickable.cpp:2662-2664), ListView forces that mode for any
+// move not made by a mouse (qquicklistview.cpp:1672), and the item view runs the same fixup
+// in its layout pass and on a header's geometry change (qquickitemview.cpp:2098-2100,
+// 1293-1304). The fixup sets the position through the timeline (adjustContentPos,
+// qquickflickable.cpp:448-454): exactly onto the bound for an overscrolled content (502-516),
+// and onto a whole pixel for one in range (517-529). In the layout pass it runs before the
+// new contentHeight is set (qquickitemview.cpp:2106), so the dimensions read at that moment
+// may not have changed yet, and no public API tells it from a move of the application
+// (positionViewAtIndex and a contentY write go through setContentY too).
+//
+// So a foreign change is judged against the extents read at the moment, and only when the
+// scroller owns the position (drag, hold, fling):
+// - Fixup: it lands exactly on the bound that the written position is past. The written
+//   position is put back at once, inside the notification, so no frame shows the bound.
+// - Rounding: a written position in range moved by less than 1 lp onto a whole pixel. Left
+//   for the next frame to overwrite.
+// - Anything else is pending, not judged yet: in the layout pass originY is re-estimated
+//   while contentHeight is not set yet, so maxExtent read there is off (by hundreds of lp in
+//   a long list of rows of different heights), and Qt's fixup onto its own bottom bound or
+//   its rounding look like a move of the application. The pending change is judged by the
+//   same rule at the first of: a change of the dimensions (onDimensionsChanged, which the
+//   same layout pass reaches right after with the new contentHeight, before anything is
+//   drawn), the scroller's next own step (a frame, a drag's move, a new activity), or a
+//   queued call (a hold or a drag without moves has no step). Undecided, it is not written
+//   over. A later foreign change replaces it: the content is wherever the last change put
+//   it, and nothing was written in between, so the last value is the one to judge.
+//   Fixup and rounding as above; otherwise it is the application's move (jumpTo).
+PlatformScroller::ForeignKind PlatformScroller::judgeForeign(double value, double written) const
+{
+    const double lo = minExtent(), hi = maxExtent();
+    // exactly the bound, up to the rounding of minExtent's sum (originY - topMargin)
+    const auto onBound = [value](double bound) {
+        return std::abs(value - bound) <= 1e-9 * std::max(1.0, std::abs(bound));
+    };
+    if ((written < lo && onBound(lo)) || (written > hi && onBound(hi)))
+        return ForeignKind::Fixup;
+    if (written >= lo && written <= hi && std::abs(value - written) < 1.0
+        && value == std::round(value)) {
+        return ForeignKind::Rounding;
+    }
+    return ForeignKind::Other;
+}
+
+void PlatformScroller::foreignMove()
+{
+    const double p = pixels();
+    if (m_activity == Activity::Idle) {
+        m_pending.reset();
+        m_written = p;
+        return;
+    }
+    switch (judgeForeign(p, m_written)) {
+    case ForeignKind::Fixup:
+        m_pending.reset();
+        undoFixup(p);
+        return;
+    case ForeignKind::Rounding:
+        m_pending.reset();
+        return;
+    case ForeignKind::Other:
+        m_pending = Pending { p, m_written };
+        if (!m_settleQueued) {
+            m_settleQueued = true;
+            QMetaObject::invokeMethod(this, [this] {
+                m_settleQueued = false;
+                settlePending();
+            }, Qt::QueuedConnection);
+        }
+        return;
+    }
+}
+
+void PlatformScroller::settlePending()
+{
+    if (!m_pending)
+        return;
+    const Pending pending = *m_pending;
+    m_pending.reset();
+    // a lift or a new touch settles before it changes the activity; idle owns nothing
+    if (m_activity == Activity::Idle)
+        return;
+    switch (judgeForeign(pending.value, pending.written)) {
+    case ForeignKind::Fixup:
+        undoFixup(pending.value);
+        return;
+    case ForeignKind::Rounding:
+        return;
+    case ForeignKind::Other:
+        jumpTo();
+        return;
+    }
+}
+
+// Qt's fixup of an overscroll: the written position goes back at once. Clamping has no
+// overscroll; the bound is where it would stand, and the activity follows from there.
+void PlatformScroller::undoFixup(double value)
+{
+    if (clamping()) {
+        m_written = value;
+        return;
+    }
+    ++m_testFixups;
+    if (m_writingBack) {
+        ++m_testNestedWriteBacks; // a write-back that caused another fixup: not written
+        return;
+    }
+    ++m_testWriteBacks;
+    const QScopedValueRollback<bool> back(m_writingBack, true);
+    setPixels(m_written);
+}
+
+// ScrollPositionWithSingleContext.jumpTo (widgets/scroll_position_with_single_context.dart
+// :197-207): the activity ends at the application's position (goIdle), then goBallistic(0),
+// which springs back if that position is out of range
+void PlatformScroller::jumpTo()
+{
+    m_written = pixels();
+    setActivity(Activity::Idle, false);
+    goBallistic(0.0);
 }
 
 // ---------------------------------------------------------------- scroll position
@@ -295,8 +480,18 @@ double PlatformScroller::pixels() const
 
 void PlatformScroller::setPixels(double pixels)
 {
-    if (m_target && pixels != this->pixels())
+    if (!m_target)
+        return;
+    m_written = pixels;
+    if (pixels == this->pixels())
+        return;
+    {
+        const QScopedValueRollback<bool> writing(m_writing, true);
+        m_movedWhileWriting = false;
         m_contentY.write(m_target, pixels);
+    }
+    if (m_movedWhileWriting && this->pixels() != pixels)
+        foreignMove();
 }
 
 // contentY at the top and at the bottom of the content, margins included
@@ -341,6 +536,7 @@ void PlatformScroller::setPhysics(Physics physics)
 {
     if (physics == m_physics)
         return;
+    settlePending();
     const bool wasClamping = clamping();
     m_physics = physics;
     if (wasClamping != clamping()) {
@@ -352,7 +548,7 @@ void PlatformScroller::setPhysics(Physics physics)
         if (m_activity == Activity::Ballistic && m_sim)
             goBallistic(m_sim->dx(m_simLastT));
         else
-            onDimensionsChanged();
+            applyNewDimensions();
     }
     emit physicsChanged();
 }
@@ -470,6 +666,7 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
 // ScrollPositionWithSingleContext.hold: stop where we are, remember the fling's velocity
 void PlatformScroller::hold()
 {
+    settlePending();
     const double velocity = m_activity == Activity::Ballistic && m_sim ? m_sim->dx(m_simLastT) : 0.0;
     setActivity(Activity::Hold, false);
     m_heldVelocity = velocity;
@@ -478,6 +675,7 @@ void PlatformScroller::hold()
 // the vertical drag recognizer won: ScrollPositionWithSingleContext.drag
 void PlatformScroller::startDrag(double timestamp)
 {
+    settlePending();
     // ClampingScrollPhysics carries no momentum and has no start threshold
     const bool clamp = clamping();
     const double carried = clamp ? 0.0 : carriedMomentum(m_heldVelocity);
@@ -506,14 +704,16 @@ void PlatformScroller::endDrag(double timestamp)
 
 void PlatformScroller::finishDrag(double fingerVelocity)
 {
+    settlePending();
     const double velocity = m_drag ? m_drag->endVelocity(-fingerVelocity) : 0.0;
     m_dragEndVelocity = fingerVelocity;
     goBallistic(velocity);
 }
 
-void PlatformScroller::goBallistic(double velocity, double startFrame)
+void PlatformScroller::goBallistic(double velocity, double startFrame, double from)
 {
-    const double p = pixels(), lo = minExtent(), hi = maxExtent();
+    ++m_simSerial;
+    const double p = qIsNaN(from) ? pixels() : from, lo = minExtent(), hi = maxExtent();
     // ScrollPosition.shouldIgnorePointer at this moment becomes the fling's flag
     const bool ignore = !outOfRange(p, lo, hi) && m_ignorePointer;
     std::optional<BallisticSimulation> sim;
@@ -541,6 +741,7 @@ void PlatformScroller::goBallistic(double velocity, double startFrame)
 // first frame; when done, goBallistic(0) starts a spring if still out of range
 void PlatformScroller::frameTick(double frameTime)
 {
+    settlePending();
     if (m_activity != Activity::Ballistic || !m_sim) {
         stopClock();
         return;
@@ -557,6 +758,8 @@ void PlatformScroller::frameTick(double frameTime)
         // of the move and ends the fling (applyMoveTo), and the stretch absorbs the
         // velocity, which AnimationController reports as 0 in the frame the simulation is
         // done (animation_controller.dart:401-408)
+        // the move may change the dimensions (rows created) and so rebuild the simulation
+        const int serial = m_simSerial;
         const bool done = m_sim->isDone(t);
         m_tickFrame = frameTime;
         const double overscroll = clampedMove(m_sim->x(t), done ? 0.0 : m_sim->dx(t), false);
@@ -564,15 +767,19 @@ void PlatformScroller::frameTick(double frameTime)
             m_frameLog(elapsedUs / 1000.0, pixels());
         if (overscroll != 0.0)
             setActivity(Activity::Idle, false);
-        else if (done)
+        else if (done && serial == m_simSerial)
             goBallistic(0.0, frameTime);
         m_tickFrame = qQNaN();
         return;
     }
+    const int serial = m_simSerial;
+    const bool done = m_sim->isDone(t);
+    m_tickFrame = frameTime; // a rebuild inside the write starts at this frame
     setPixels(m_sim->x(t));
+    m_tickFrame = qQNaN();
     if (m_frameLog)
         m_frameLog(elapsedUs / 1000.0, pixels());
-    if (m_sim->isDone(t))
+    if (done && serial == m_simSerial)
         goBallistic(0.0, frameTime); // started inside this frame: Ticker takes its time stamp
 }
 
@@ -672,6 +879,7 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
             emit edgeDragUpdated(scene.x(), scene.y(), timestamp);
         return;
     case Touch::Dragging: {
+        settlePending(); // an application's move ends the drag's activity first
         m_tracker.addPosition(timestamp, pos.x(), pos.y());
         m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
         const double offset = m_drag ? m_drag->update(delta.y(), timestamp) : 0.0;
@@ -790,6 +998,7 @@ void PlatformScroller::pointerCancel(double timestamp)
 // the scroll recognizer leaves the arena: cancel the hold (scrollable.dart _handleDragCancel)
 void PlatformScroller::rejectTouch()
 {
+    settlePending();
     if (m_activity == Activity::Hold)
         goBallistic(0.0);
 }
@@ -963,6 +1172,7 @@ void PlatformScroller::plainWheel(QWheelEvent *event)
                                                        : event->angleDelta().y() / 120.0 * 60.0;
     if (m_pan.state == Pan::Dragging)
         m_pan.state = Pan::Lost;
+    settlePending();
     setActivity(Activity::Idle, false);
     FrameLog::note(FrameLog::Drag);
     setPixels(std::clamp(pixels() - delta, minExtent(), maxExtent()));
@@ -1003,6 +1213,7 @@ void PlatformScroller::trackpadBegin(double timestamp)
 // PointerPanZoomUpdateEvent: panDelta is the update's delta (monodrag.dart:672-676)
 void PlatformScroller::trackpadUpdate(double dy, double timestamp)
 {
+    settlePending();
     m_pan.moved = true;
     m_pan.y += dy;
     m_panTracker.addPosition(timestamp, 0.0, m_pan.y);

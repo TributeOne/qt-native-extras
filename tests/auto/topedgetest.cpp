@@ -1,0 +1,569 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Tests of PlatformScroller against a ListView that moves its content itself: rows of
+// different heights make the list re-estimate its contentHeight and originY while it
+// scrolls, and the list's layout pass puts an overscrolled content back onto its bound
+// (Flickable's Immediate fixup). The scroller keeps its own position through those fixups,
+// rebuilds a fling or a spring when the bounds change, and lets a move of the application
+// win. Frames are run by hand (test mode), and after each frame the list's layout pass runs
+// explicitly (ensurePolished), as the window's polish pass would run it. Runs offscreen.
+#include "flutterphysics.h"
+#include "platformscroller.h"
+
+#include <QGuiApplication>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickView>
+#include <QSignalSpy>
+#include <QTest>
+
+#include <cmath>
+#include <functional>
+#include <memory>
+
+using namespace flutter;
+
+namespace NativeExtras {
+
+// 300 rows, every fifth 190 lp high, the others 48 lp, in a 600 lp list; the header's height
+// is a property of the list
+static const char *const kScene = R"(
+import QtQuick
+
+ListView {
+    property real headerHeight: 0
+
+    width: 400
+    height: 600
+    model: 300
+    header: Rectangle {
+        width: 400
+        height: ListView.view ? ListView.view.headerHeight : 0
+        color: "red"
+    }
+    delegate: Rectangle {
+        required property int index
+
+        width: 400
+        height: index % 5 == 0 ? 190 : 48
+        color: index % 2 ? "white" : "gray"
+    }
+}
+)";
+
+// a frame at 120 Hz
+constexpr double kFrameMs = 1000.0 / 120.0;
+
+class TopEdgeTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init();
+    void cleanup();
+
+    void rowHeightChangeDuringOverscroll();
+    void headerHeightChangeDuringOverscroll();
+    void boundChangeDuringSpring();
+    void flingIntoTop_data();
+    void flingIntoTop();
+    void rowHeightChangeDuringBottomOverscroll_data();
+    void rowHeightChangeDuringBottomOverscroll();
+    void headerHeightChangeDuringBottomOverscroll();
+    void flingIntoBottom_data();
+    void flingIntoBottom();
+    void appMoveDuringOverscroll_data();
+    void appMoveDuringOverscroll();
+    void appMoveDuringFling_data();
+    void appMoveDuringFling();
+    void appMoveToSameEdgeKeepsSpring();
+    void appMoveInLayoutPassAtBottom();
+    void appMoveDuringHoldSettlesQueued();
+
+protected slots:
+    // appMoveInLayoutPassAtBottom: the application's handler of contentYChanged, which
+    // moves the list when Qt's fixup comes in the layout pass
+    void moveOnForeignChange();
+
+private:
+    double contentY() const { return m_list->property("contentY").toDouble(); }
+    bool flinging() const { return m_s->m_activity == PlatformScroller::Activity::Ballistic; }
+    bool idle() const { return m_s->m_activity == PlatformScroller::Activity::Idle; }
+    // the list's layout pass, which the window's polish pass would run in this frame
+    void layout() { m_list->ensurePolished(); }
+    // the position the scroller writes in the frame at frameTime (as frameTick computes it)
+    double positionAt(double frameTime) const
+    {
+        const double start = qIsNaN(m_s->m_simStart) ? frameTime : m_s->m_simStart;
+        return m_s->m_sim->x(std::round((frameTime - start) * 1000.0) / 1e6);
+    }
+    // one frame: the scroller's tick, then the layout pass; returns what the scroller wrote
+    double frame(int n)
+    {
+        const double t = n * kFrameMs;
+        const double wrote = positionAt(t);
+        m_s->frameTick(t);
+        layout();
+        return wrote;
+    }
+    // frames from n until the scroller is idle; returns the frame it went idle in
+    int runToIdle(int n)
+    {
+        for (; n < 2000 && flinging(); ++n)
+            frame(n);
+        return n;
+    }
+    // a spring back from `overscroll` lp past the bottom
+    void springFromBottom(double overscroll)
+    {
+        QMetaObject::invokeMethod(m_list, "positionViewAtEnd");
+        layout();
+        m_s->setPixels(m_s->maxExtent() + overscroll);
+        m_s->goBallistic(0.0);
+        QVERIFY(flinging());
+    }
+    // every frame until idle shows the scroller's position (or Qt's rounding of one in
+    // range), with at most three changes of contentY; returns whether it went past `past`
+    // (-1: the top, 1: the bottom); `change` runs after the frame `changeAt`
+    bool checkFrames(int n, int past, int changeAt = -1, const std::function<void()> &change = {});
+    // the scroller's counts of Qt's fixups and its write-backs, from zero
+    void resetCounts();
+    // the frame n shows what the scroller wrote (or Qt's rounding of it), and each fixup
+    // was undone by one write-back that caused no other (warns and returns false if not)
+    bool frameIsScrollers(int n, double wrote);
+    // a spring back from `overscroll` lp past the top
+    void springFromTop(double overscroll)
+    {
+        m_s->setPixels(m_s->minExtent() - overscroll);
+        m_s->goBallistic(0.0);
+        QVERIFY(flinging());
+    }
+    QQuickItem *row(int index) const;
+    void startFling(int index, double velocity);
+    // calls the application's move `how`: "beginning", "index" (row 50 at the beginning) or
+    // "contentY" (a plain write of 1000)
+    void appMove(const QString &how);
+
+    std::unique_ptr<QQuickView> m_view;
+    QQuickItem *m_list = nullptr;
+    PlatformScroller *m_s = nullptr;
+    std::unique_ptr<QSignalSpy> m_contentYChanges;
+    bool m_frameFailed = false; // checkFrames found a frame that was not the scroller's
+    bool m_moveArmed = false;   // moveOnForeignChange moves at the next foreign change
+    bool m_pendingAtMove = false; // the scroller had not judged that change yet
+};
+
+void TopEdgeTest::init()
+{
+    m_view = std::make_unique<QQuickView>();
+    m_view->resize(400, 600);
+    QQmlComponent component(m_view->engine());
+    component.setData(kScene, QUrl("topedgetest.qml"));
+    m_list = qobject_cast<QQuickItem *>(component.create());
+    QVERIFY2(m_list, qPrintable(component.errorString()));
+    m_list->setParentItem(m_view->contentItem());
+    m_s = new PlatformScroller;
+    m_s->setParent(m_list);
+    m_s->setPhysics(PlatformScroller::Bouncing);
+    m_s->setTarget(m_list);
+    m_s->setPressThrough(true);
+    // every change of contentY, the scroller's writes and the list's own moves
+    m_contentYChanges = std::make_unique<QSignalSpy>(m_list, SIGNAL(contentYChanged()));
+    QVERIFY(m_contentYChanges->isValid());
+    m_view->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_view.get()));
+    layout();
+    m_s->m_testMode = true; // frames by hand from here on
+}
+
+void TopEdgeTest::cleanup()
+{
+    m_contentYChanges.reset();
+    delete m_list;
+    m_list = nullptr;
+    m_view.reset();
+}
+
+QQuickItem *TopEdgeTest::row(int index) const
+{
+    const QQuickItem *content = m_list->property("contentItem").value<QQuickItem *>();
+    const QList<QQuickItem *> items = content->childItems();
+    for (QQuickItem *item : items) {
+        const QVariant i = item->property("index");
+        if (i.isValid() && i.toInt() == index)
+            return item;
+    }
+    return nullptr;
+}
+
+void TopEdgeTest::startFling(int index, double velocity)
+{
+    QMetaObject::invokeMethod(m_list, "positionViewAtIndex", Q_ARG(int, index), Q_ARG(int, 1));
+    layout();
+    m_s->goBallistic(velocity);
+    QVERIFY(flinging());
+}
+
+void TopEdgeTest::appMove(const QString &how)
+{
+    if (how == u"beginning")
+        QMetaObject::invokeMethod(m_list, "positionViewAtBeginning");
+    else if (how == u"index")
+        QMetaObject::invokeMethod(m_list, "positionViewAtIndex", Q_ARG(int, 50), Q_ARG(int, 0));
+    else
+        m_list->setProperty("contentY", 1000.0);
+}
+
+// A spring back from an overscroll at the top; the first row, which is in view, grows. The
+// list's layout pass puts the content onto the top bound before it updates its
+// contentHeight (QQuickItemViewPrivate::layout): the content stays where the scroller put
+// it, and the spring ends at the top.
+void TopEdgeTest::rowHeightChangeDuringOverscroll()
+{
+    springFromTop(80);
+    frame(0);
+    const double wrote = frame(1);
+    QCOMPARE(contentY(), wrote);
+    QQuickItem *first = row(0);
+    QVERIFY(first);
+    first->setHeight(first->height() + 30);
+    layout();
+    QCOMPARE(contentY(), wrote);
+    QVERIFY(flinging());
+    runToIdle(2);
+    QVERIFY(qAbs(contentY() - m_s->minExtent()) < 0.5);
+}
+
+// The same with the header above the rows: its geometry change moves the top bound and puts
+// the content onto it at once (QQuickItemViewPrivate::itemGeometryChanged)
+void TopEdgeTest::headerHeightChangeDuringOverscroll()
+{
+    springFromTop(80);
+    frame(0);
+    const double wrote = frame(1);
+    m_list->setProperty("headerHeight", 30.0);
+    QCOMPARE(contentY(), wrote);
+    layout();
+    QCOMPARE(contentY(), wrote);
+    QVERIFY(flinging());
+}
+
+// A spring back from an overscroll at the top; the header grows by 30, so the top bound
+// moves up by 30. The spring is rebuilt for the new bound and ends there in one go, not at
+// the old top first.
+void TopEdgeTest::boundChangeDuringSpring()
+{
+    m_list->setProperty("headerHeight", 20.0);
+    layout();
+    springFromTop(80);
+    for (int n = 0; n < 3; ++n)
+        frame(n);
+    m_list->setProperty("headerHeight", 50.0);
+    layout();
+    const double top = m_s->minExtent();
+    double last = contentY();
+    for (int n = 3; n < 2000 && flinging(); ++n) {
+        frame(n);
+        QVERIFY2(contentY() >= last, "the spring went back up"); // towards the top only
+        last = contentY();
+    }
+    QVERIFY(idle());
+    QVERIFY(qAbs(contentY() - top) < 0.5);
+}
+
+// A fling from far down into the top, while the list re-estimates its bounds: every frame
+// shows the scroller's position (Qt's rounding of an in-range position to a whole pixel
+// aside, which the next frame overwrites), every fixup of Qt's is undone by exactly one
+// write-back and no write-back causes another (no write-back loop), and a fling that
+// reached the top ends there.
+void TopEdgeTest::flingIntoTop_data()
+{
+    QTest::addColumn<int>("index");
+    QTest::addColumn<double>("velocity");
+    for (int i : { 5, 10, 20, 40, 60 })
+        for (double v : { -4000.0, -8000.0, -12000.0, -16000.0 })
+            QTest::addRow("i%d v%d", i, int(v)) << i << v;
+}
+
+void TopEdgeTest::resetCounts()
+{
+    m_s->m_testFixups = 0;
+    m_s->m_testWriteBacks = 0;
+    m_s->m_testNestedWriteBacks = 0;
+}
+
+bool TopEdgeTest::frameIsScrollers(int n, double wrote)
+{
+    const double shown = contentY();
+    const bool rounded = qAbs(shown - wrote) < 1.0 && shown == std::round(shown);
+    if (shown != wrote && !rounded) {
+        qWarning("frame %d: the scroller wrote %g, the list shows %g (min %g, max %g, %s)", n,
+                 wrote, shown, m_s->minExtent(), m_s->maxExtent(),
+                 flinging() ? "flinging" : "idle");
+        return false;
+    }
+    if (m_s->m_testWriteBacks != m_s->m_testFixups || m_s->m_testNestedWriteBacks != 0) {
+        qWarning("frame %d: %d fixups, %d write-backs, %d nested write-backs", n,
+                 m_s->m_testFixups, m_s->m_testWriteBacks, m_s->m_testNestedWriteBacks);
+        return false;
+    }
+    return true;
+}
+
+bool TopEdgeTest::checkFrames(int n, int past, int changeAt, const std::function<void()> &change)
+{
+    bool overscrolled = false;
+    m_frameFailed = false;
+    for (const int end = n + 2000; n < end && flinging(); ++n) {
+        resetCounts();
+        const double wrote = frame(n);
+        if (n == changeAt) {
+            change();
+            layout();
+        }
+        overscrolled = overscrolled
+                || (past < 0 ? wrote < m_s->minExtent() : wrote > m_s->maxExtent());
+        if (!frameIsScrollers(n, wrote)) {
+            m_frameFailed = true;
+            return overscrolled;
+        }
+    }
+    return overscrolled;
+}
+
+void TopEdgeTest::flingIntoTop()
+{
+    QFETCH(int, index);
+    QFETCH(double, velocity);
+    startFling(index, velocity);
+    const bool overscrolled = checkFrames(0, -1);
+    QVERIFY2(!m_frameFailed && idle(), "a frame was not the scroller's (see the warning)");
+    if (overscrolled)
+        QVERIFY2(qAbs(contentY() - m_s->minExtent()) < 0.5, "a fling into the top ended elsewhere");
+}
+
+// A spring back from an overscroll at the bottom; a row near the end, which is in view,
+// grows or shrinks. The list's layout pass puts the content onto its new bottom bound before
+// it sets the new contentHeight, so that bound is not yet the one the scroller reads.
+void TopEdgeTest::rowHeightChangeDuringBottomOverscroll_data()
+{
+    QTest::addColumn<double>("change");
+    QTest::newRow("grows") << 30.0;
+    QTest::newRow("shrinks") << -30.0;
+}
+
+void TopEdgeTest::rowHeightChangeDuringBottomOverscroll()
+{
+    QFETCH(double, change);
+    springFromBottom(80);
+    QQuickItem *last = row(298);
+    QVERIFY(last);
+    const bool overscrolled
+            = checkFrames(0, 1, 1, [&] { last->setHeight(last->height() + change); });
+    QVERIFY(overscrolled);
+    QVERIFY2(!m_frameFailed && idle(), "a frame was not the scroller's (see the warning)");
+    QVERIFY2(qAbs(contentY() - m_s->maxExtent()) < 0.5, "the spring ended away from the bottom");
+}
+
+// The same with the header growing: the item view sets the new contentHeight
+// (setContentHeight, its Immediate fixup) and then runs its own fixup
+void TopEdgeTest::headerHeightChangeDuringBottomOverscroll()
+{
+    springFromBottom(80);
+    const bool overscrolled
+            = checkFrames(0, 1, 1, [&] { m_list->setProperty("headerHeight", 30.0); });
+    QVERIFY(overscrolled);
+    QVERIFY2(!m_frameFailed && idle(), "a frame was not the scroller's (see the warning)");
+    QVERIFY2(qAbs(contentY() - m_s->maxExtent()) < 0.5, "the spring ended away from the bottom");
+}
+
+// A fling into the bottom, while the list re-estimates its bounds; in the rows with a row
+// change, the row before the last changes its height in the frame the fling first goes past
+// the bottom (the layout pass)
+void TopEdgeTest::flingIntoBottom_data()
+{
+    QTest::addColumn<int>("index");
+    QTest::addColumn<double>("velocity");
+    QTest::addColumn<double>("change");
+    for (int i : { 240, 260, 280 })
+        for (double v : { 4000.0, 8000.0, 16000.0 })
+            for (double c : { 0.0, 30.0, -30.0 })
+                QTest::addRow("i%d v%d c%d", i, int(v), int(c)) << i << v << c;
+}
+
+void TopEdgeTest::flingIntoBottom()
+{
+    QFETCH(int, index);
+    QFETCH(double, velocity);
+    QFETCH(double, change);
+    startFling(index, velocity);
+    int n = 0;
+    bool overscrolled = false;
+    // up to the frame that first goes past the bottom
+    for (; n < 2000 && flinging() && !overscrolled; ++n) {
+        resetCounts();
+        const double wrote = frame(n);
+        overscrolled = wrote > m_s->maxExtent();
+        if (overscrolled && change != 0.0) {
+            QQuickItem *r = row(298);
+            QVERIFY(r);
+            r->setHeight(r->height() + change);
+            layout();
+        }
+        QVERIFY2(frameIsScrollers(n, wrote), "a frame was not the scroller's (see the warning)");
+    }
+    overscrolled = checkFrames(n, 1) || overscrolled;
+    QVERIFY2(!m_frameFailed && idle(), "a frame was not the scroller's (see the warning)");
+    if (overscrolled)
+        QVERIFY2(qAbs(contentY() - m_s->maxExtent()) < 0.5, "a fling into the bottom ended away");
+}
+
+// An overscroll spring (at the top, or at the bottom for the move to the beginning); the
+// application moves the list: its position wins, the spring ends, nothing writes it back
+void TopEdgeTest::appMoveDuringOverscroll_data()
+{
+    QTest::addColumn<QString>("how");
+    QTest::newRow("positionViewAtBeginning") << QStringLiteral("beginning");
+    QTest::newRow("positionViewAtIndex") << QStringLiteral("index");
+    QTest::newRow("contentY") << QStringLiteral("contentY");
+}
+
+void TopEdgeTest::appMoveDuringOverscroll()
+{
+    QFETCH(QString, how);
+    if (how == u"beginning") {
+        // at the bottom: the move to the beginning lands on the other bound
+        QMetaObject::invokeMethod(m_list, "positionViewAtEnd");
+        layout();
+        m_s->setPixels(m_s->maxExtent() + 80);
+        m_s->goBallistic(0.0);
+        QVERIFY(flinging());
+    } else {
+        springFromTop(80);
+    }
+    frame(0);
+    frame(1);
+    appMove(how);
+    layout();
+    const double moved = contentY();
+    // judged at the latest at the scroller's next step, before it writes anything
+    m_s->frameTick(2 * kFrameMs);
+    layout();
+    QVERIFY(idle());
+    QCOMPARE(contentY(), moved);
+    QVERIFY(moved >= m_s->minExtent() && moved <= m_s->maxExtent());
+    if (how == u"contentY")
+        QCOMPARE(moved, 1000.0);
+    m_contentYChanges->clear();
+    for (int n = 3; n < 10; ++n) {
+        m_s->frameTick(n * kFrameMs);
+        layout();
+    }
+    QCOMPARE(contentY(), moved);
+    QCOMPARE(m_contentYChanges->count(), 0);
+}
+
+// The same during a fling in range: the application's position wins, the fling ends
+void TopEdgeTest::appMoveDuringFling_data()
+{
+    appMoveDuringOverscroll_data();
+}
+
+void TopEdgeTest::appMoveDuringFling()
+{
+    QFETCH(QString, how);
+    startFling(150, -3000.0);
+    frame(0);
+    frame(1);
+    frame(2);
+    QVERIFY(contentY() > m_s->minExtent() + 2000); // in range, far from both bounds
+    appMove(how);
+    layout();
+    const double moved = contentY();
+    m_s->frameTick(3 * kFrameMs);
+    layout();
+    QVERIFY(idle());
+    QCOMPARE(contentY(), moved);
+    if (how == u"contentY")
+        QCOMPARE(moved, 1000.0);
+    if (how == u"beginning")
+        QCOMPARE(moved, m_s->minExtent());
+    m_contentYChanges->clear();
+    for (int n = 4; n < 10; ++n) {
+        m_s->frameTick(n * kFrameMs);
+        layout();
+    }
+    QCOMPARE(contentY(), moved);
+    QCOMPARE(m_contentYChanges->count(), 0);
+}
+
+// The documented gap: a move of the application onto the same bound that an overscroll
+// springs back to cannot be told from Qt's fixup. The spring goes on and ends at that bound.
+void TopEdgeTest::appMoveToSameEdgeKeepsSpring()
+{
+    springFromTop(80);
+    frame(0);
+    const double wrote = frame(1);
+    QMetaObject::invokeMethod(m_list, "positionViewAtBeginning");
+    layout();
+    QVERIFY(flinging());
+    QCOMPARE(contentY(), wrote);
+    runToIdle(2);
+    QVERIFY(qAbs(contentY() - m_s->minExtent()) < 0.5);
+}
+
+void TopEdgeTest::moveOnForeignChange()
+{
+    if (!m_moveArmed || m_s->m_writing || m_s->m_writingBack)
+        return;
+    m_moveArmed = false;
+    m_pendingAtMove = m_s->m_pending.has_value();
+    m_list->setProperty("contentY", 1000.0);
+}
+
+// The application moves the list from its handler of contentYChanged while the layout pass
+// puts an overscroll at the bottom onto Qt's new bound, that is in the moment the scroller
+// reads stale bounds (originY re-estimated, contentHeight not yet set) and cannot judge
+// Qt's change at once: the application's position wins, the spring ends.
+void TopEdgeTest::appMoveInLayoutPassAtBottom()
+{
+    connect(m_list, SIGNAL(contentYChanged()), this, SLOT(moveOnForeignChange()));
+    springFromBottom(80);
+    frame(0);
+    frame(1);
+    QQuickItem *last = row(298);
+    QVERIFY(last);
+    m_moveArmed = true;
+    last->setHeight(last->height() + 30);
+    layout();
+    QVERIFY(!m_moveArmed);
+    QVERIFY(m_pendingAtMove); // the change came in the moment of the stale bounds
+    QVERIFY(idle());
+    QCOMPARE(contentY(), 1000.0);
+    m_contentYChanges->clear();
+    for (int n = 2; n < 10; ++n) {
+        m_s->frameTick(n * kFrameMs);
+        layout();
+    }
+    QCOMPARE(contentY(), 1000.0);
+    QCOMPARE(m_contentYChanges->count(), 0);
+}
+
+// A move of the application while a finger holds the list (no frames, no moves): the
+// queued call judges it, and the hold ends at the application's position
+void TopEdgeTest::appMoveDuringHoldSettlesQueued()
+{
+    startFling(150, -3000.0);
+    frame(0);
+    frame(1);
+    m_s->hold();
+    QVERIFY(m_s->m_activity == PlatformScroller::Activity::Hold);
+    m_list->setProperty("contentY", 1000.0);
+    QVERIFY(m_s->m_pending.has_value());
+    QTRY_VERIFY(idle());
+    QCOMPARE(contentY(), 1000.0);
+}
+
+} // namespace NativeExtras
+
+QTEST_MAIN(NativeExtras::TopEdgeTest)
+#include "topedgetest.moc"

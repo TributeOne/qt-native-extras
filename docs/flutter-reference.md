@@ -409,6 +409,53 @@ What the port does differently:
 - **A diagonal swipe on such a control.** If one move passes the vertical slop and, with its horizontal part, the control's own threshold, the list wins here: its vertical rule decides before the move is delivered. In Flutter the control's horizontal recognizer lies deeper, handles the move first and wins.
 - **Stacking.** The scroller checks only that the press lies inside the marked item, not whether another item above it under the finger takes the press. The other way round, the marker need not take the press itself: any Item works, also a plain one that accepts no input, as a child or a sibling filling the handle; Qt Quick's delivery decides who gets the press.
 
+### 7.2 New dimensions, and Qt's own moves of the content
+
+A ListView whose rows differ in height estimates the size of the rows it has not created, so `originY` and `contentHeight` change all through a fling. Flutter tells the activity about new extents:
+
+```
+// widgets/scroll_position.dart:613-622, 644-662   applyViewportDimension, applyContentDimensions:
+//   only if min or max moved by more than Tolerance.defaultTolerance.distance (1e-3),
+//   or the viewport changed, then applyNewDimensions() -> activity.applyNewDimensions()
+// widgets/scroll_activity.dart:135       ScrollActivity: nothing (drag, hold)
+// widgets/scroll_activity.dart:186-188   IdleScrollActivity: goBallistic(0.0)
+// widgets/scroll_activity.dart:615-617   BallisticScrollActivity: goBallistic(velocity)
+```
+
+The port follows `originY`, `contentHeight`, the margins and the height the same way: a fling or a spring is rebuilt from the position the scroller wrote last (not from `contentY` read back, which Qt may have rounded) with the simulation's velocity at its last frame, and its time base is that frame's time, as a Ticker started inside a frame takes the frame's time stamp. iOS's friction has no memory, so a rebuilt fling goes on along the same curve; a spring aims at the new bound. A content that is idle and out of range springs back. The physics comparison does not change.
+
+Qt also moves the content by itself, which Flutter's ScrollPosition never does (Qt 6.11.3):
+
+```
+// qquickflickable.cpp:857-858     setContentY ends any movement: the Flickable never counts as moving
+// qquickflickable.cpp:2662-2664   setContentHeight, not moving: fixupY in the Immediate mode
+// qquicklistview.cpp:1672         ListView: Immediate for every move not made by a mouse
+// qquickitemview.cpp:1293-1304    a header's geometry change: fixup
+// qquickitemview.cpp:2098-2100    the layout pass: fixupPosition(), before updateViewport() (2106)
+//                                 sets the new contentHeight
+// qquickflickable.cpp:448-454     adjustContentPos: Immediate sets the position through the timeline
+// qquickflickable.cpp:502-529     fixup: an overscrolled content goes exactly onto its bound,
+//                                 one in range onto a whole pixel
+```
+
+Without a guard a frame shows the content at the bound and the next frame the overshoot again, and a spring that aimed at an old bound stops short and starts again. So while the scroller drags, holds or flings, a change of `contentY` that it did not write is judged:
+
+| The change | Taken as | The scroller |
+|---|---|---|
+| lands exactly on the bound its own position is past (the top for an overscroll at the top, the bottom at the bottom) | Qt's fixup | writes its position back at once, inside the change's notification. Each fixup gets exactly one write-back, and a write-back never causes another one. Under Clamping, which has no overscroll, the bound stays. |
+| moves a position in range by less than 1 lp onto a whole pixel | Qt's rounding | leaves it; the next frame overwrites it |
+| anything else | not judged yet (pending) | judges it by the same two rows, against the dimensions of that moment, at the first of the points below; what is still neither is the application's move: `ScrollPositionWithSingleContext.jumpTo` (scroll_position_with_single_context.dart:197-207), the activity ends at that position (goIdle), then goBallistic(0.0), which springs back only if it is out of range |
+
+Why a pending state: in the layout pass the item view re-estimates `originY` before it sets the new `contentHeight`, so the bottom bound the scroller reads there (`originY + contentHeight - viewport`) is off, by hundreds of lp in a long list of rows of different heights. Qt's fixup onto its own new bottom bound, or its rounding of a fling that Qt sees in range, would be taken for the application's move, and a fling into the bottom would stop dead at the bound. A pending change is judged at the first of:
+
+1. a change of the dimensions (`onDimensionsChanged`, before the activity hears of them): the same layout pass sets the new `contentHeight` right after its fixup (qquickitemview.cpp:2100, 2106), so a fixup is written back before anything is drawn;
+2. the scroller's next own step, before it writes: a frame, a drag's move (finger or trackpad), a new touch, the end of a drag, a wheel step, a change of the top margin or of the physics;
+3. a queued call, for a hold or a drag without moves, which have no step.
+
+Nothing the scroller writes overtakes a pending change, so the application's move is never written over before it is judged. A second foreign change while one is pending replaces it: nothing was written in between and each change sets the whole position, so the last value is the one to judge. A pending change found when the scroller is idle again is dropped; every path that ends an activity judges it first.
+
+Whether the dimensions changed does not tell the fixup from the application's move: in the layout pass the fixup runs before the new `contentHeight` is set, and `originY` need not move (a row in view that grows). No public API tells them apart either: `positionViewAtIndex()` and a `contentY` write go through `setContentY`, and both emit only `contentYChanged`. That leaves one gap: while the content is overscrolled, a move of the application onto that same bound (`positionViewAtBeginning()` during an overscroll at the top) keeps the scroller's spring, which ends at the same place about 0.3 to 0.5 s later instead of jumping there; during a finger's drag past the bound such a move waits for the lift. A move anywhere else wins and ends the activity, at the latest at the scroller's next step. tests/auto/topedgetest.cpp pins all of this at both edges, with the list's layout pass run after every frame.
+
 ## 8. Reference script
 
 `python3 tools/flutter_ref.py <cmd>`, CSV on stdout, summary and decision on stderr:
