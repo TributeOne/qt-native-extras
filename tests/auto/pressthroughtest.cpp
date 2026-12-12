@@ -312,6 +312,8 @@ private slots:
     void mouseTapIsImmediate();
     void mouseDragCancels();
     void mouseBlankRowStaysInList();
+    void mouseMovesWithoutButton();
+    void mouseReleaseLost();
     void popupGetsPressesAtOnce_data();
     void popupGetsPressesAtOnce();
     void onlyTheHitScrollerTakesTheTouch();
@@ -999,6 +1001,38 @@ void PressThroughTest::mouseDragCancels()
     QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, start + QPoint(0, -60));
     QCOMPARE(count(b, "clicks"), 0);
     QVERIFY(contentY(m_list) > 0.0);
+}
+
+// The pointer moves with no button down between a press and its release: the real pointer, while
+// a test clicks. That is no drag, and the click stays a click.
+void PressThroughTest::mouseMovesWithoutButton()
+{
+    QQuickItem *b = button(2);
+    const QPoint at = onButton(2);
+    const double before = contentY(m_list);
+    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, at);
+    for (const QPoint &p : { at + QPoint(0, 150), at + QPoint(0, 250) }) {
+        QMouseEvent move(QEvent::MouseMove, p, m_view->mapToGlobal(p), Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(m_view.get(), &move);
+    }
+    QVERIFY(!dragging(m_scroller));
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, at);
+    QCOMPARE(count(b, "clicks"), 1);
+    QCOMPARE(contentY(m_list), before);
+}
+
+// A press whose release never came (it went to another window, say): the next press starts anew.
+void PressThroughTest::mouseReleaseLost()
+{
+    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, onButton(4));
+    const QPoint at = onButton(2);
+    QMouseEvent press(QEvent::MouseButtonPress, at, m_view->mapToGlobal(at), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_view.get(), &press);
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, at);
+    QCOMPARE(count(button(2), "clicks"), 1);
+    QCOMPARE(count(button(4), "clicks"), 0);
 }
 
 void PressThroughTest::mouseBlankRowStaysInList()

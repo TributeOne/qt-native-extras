@@ -1664,6 +1664,17 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
     }
     if (mouse != (m_touch.id == m_mouseTouchId) || pe->pointingDevice() != m_touch.device)
         return false;
+    if (mouse) {
+        const auto *me = static_cast<QMouseEvent *>(event);
+        // a move with the button up is no part of the press that is followed
+        if (event->type() == QEvent::MouseMove && !me->buttons().testFlag(Qt::LeftButton))
+            return false;
+        // a second press: the release of the first went elsewhere and will not come
+        if (event->type() == QEvent::MouseButtonPress && me->button() == Qt::LeftButton) {
+            cancelFilteredTouch();
+            return false;
+        }
+    }
     if (event->type() == QEvent::TouchCancel) {
         cancelFilteredTouch();
         return false;
