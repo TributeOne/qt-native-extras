@@ -52,6 +52,8 @@ class PlatformScroller;
 //   while any user gesture runs; its barrier absorbs them while the route is pushed or shown;
 //   the edge strip works only on a route that is not the first and whose animation is done,
 //   or (deliberate deviation, below) that is being pushed.
+//   A press on a page that ignores it goes to what lies below, so the page a pop uncovers
+//   takes it. Hovering and wheel events are not held back, except by a page's scroller.
 //
 // Deliberate deviation from Flutter (like native iOS): the back
 // swipe also starts while a route is still being pushed (Flutter's popGestureEnabled
@@ -287,6 +289,7 @@ private:
     bool edgeMove(QPointF scene, double timestamp);
     void edgeRelease(double timestamp);
     void edgeCancel();
+    bool ignoresPointers(const QQuickItem *item) const;
     QPointF edgeScenePosition(const QEventPoint &point) const;
     bool filterEdgeTouch(QTouchEvent *event);
     bool filterEdgeMouse(QMouseEvent *event);

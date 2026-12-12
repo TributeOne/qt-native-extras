@@ -848,24 +848,49 @@ void PageNavigator::edgeCancel()
     onEdgeCancel(touch.route);
 }
 
+// _ModalScope's IgnorePointer over the page `item` is in: while the route is popped and while
+// any user gesture runs. A page's scroller is told so itself (layout()), and has the edge
+// strip in its arena; what it scrolls is left to it.
+bool PageNavigator::ignoresPointers(const QQuickItem *item) const
+{
+    for (const auto &r : m_routes) {
+        if (r->removed || (item != r->page && !r->page->isAncestorOf(item)))
+            continue;
+        if (r->controller.status() != Status::Reverse && !linear())
+            return false;
+        const PlatformScroller *s = r->scroller;
+        const QQuickItem *target = s ? s->target() : nullptr;
+        return item != s && item != target && !(target && target->isAncestorOf(item));
+    }
+    return false;
+}
+
 // Called for the pointer events of every item inside the navigator, before the item gets
 // them. The events pass on unchanged (false) until the edge drag wins; then the navigator
 // takes the exclusive grab, which cancels the touch for the item that had it, and gets the
 // rest of the touch in touchEvent() or the mouse handlers.
-bool PageNavigator::childMouseEventFilter(QQuickItem *, QEvent *event)
+// A press on a page that ignores pointers is filtered without being accepted: Qt Quick then
+// skips the item and goes on to the next one below. A touch that began before stays.
+bool PageNavigator::childMouseEventFilter(QQuickItem *item, QEvent *event)
 {
+    const auto letThrough = [this, item, event] {
+        if (!static_cast<QPointerEvent *>(event)->isBeginEvent() || !ignoresPointers(item))
+            return false;
+        event->ignore();
+        return true;
+    };
     switch (event->type()) {
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd:
-        return filterEdgeTouch(static_cast<QTouchEvent *>(event));
+        return filterEdgeTouch(static_cast<QTouchEvent *>(event)) || letThrough();
     case QEvent::TouchCancel:
         edgeCancel();
         return false;
     case QEvent::MouseButtonPress:
     case QEvent::MouseMove:
     case QEvent::MouseButtonRelease:
-        return filterEdgeMouse(static_cast<QMouseEvent *>(event));
+        return filterEdgeMouse(static_cast<QMouseEvent *>(event)) || letThrough();
     default:
         return false;
     }

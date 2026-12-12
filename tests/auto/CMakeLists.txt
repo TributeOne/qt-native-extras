@@ -136,6 +136,12 @@ if(NOT IOS AND NOT ANDROID)
         NativeExtras::Core)
     add_test(NAME flingstart COMMAND NativeExtrasFlingStartTest -platform offscreen)
 
+    # Presses while pages move: a popped page lets them through; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasLeavingPageTest leavingpagetest.cpp)
+    target_link_libraries(NativeExtrasLeavingPageTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
+    add_test(NAME leavingpage COMMAND NativeExtrasLeavingPageTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)
