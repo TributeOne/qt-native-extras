@@ -65,7 +65,12 @@ class WindowPointerFilter;
 //   grabber, so the content's grabber gets its ungrab (a Button: canceled, no click). It
 //   leaves a touch whose grabber keeps its grab (keepTouchGrab, keepMouseGrab) or is an
 //   input handler, as Flickable does. If nothing in the content took the press, the drag
-//   is alone and wins at the first move.
+//   is alone and wins at the first move. When an item in the content holds the touch and
+//   the drag would win only because the tap gave up (the travel passed the slop, but not
+//   vertically), the move still reaches that item first and the drag decides at the
+//   touch's next event, before Qt Quick delivers it: an item that keeps its grab by then
+//   keeps the touch; any other loses it then, one event later than the slop (at a release,
+//   too: canceled, no click). Vertical travel past the slop wins at once.
 // - An empty item below the content takes a press the content did not take, so it stops
 //   in the scrollable (Flutter hit-tests a Scrollable as opaque).
 // - A press while a fling runs in range reaches nothing and holds the fling.
@@ -88,6 +93,14 @@ class WindowPointerFilter;
 //           preventStealing: true          // keeps its grab: the list never scrolls from here
 //           PlatformScroller.pressAtOnce: true
 //       }
+//
+//   A control with its own horizontal gesture in a row (a Slider, an item swiped
+//   sideways) needs the mark too: without it the press is held, and the vertical drag
+//   wins once the tap gives up, before the control has seen the touch. A marked Slider
+//   keeps its grab from the move that passes its own drag threshold (QQuickSlider), which
+//   reaches it before the drag decides, as above. If one move passes the vertical slop
+//   while also passing the control's threshold (a diagonal swipe), the list wins here;
+//   Flutter's control would win with its deeper horizontal recognizer.
 //
 //   The item counts while it is visible and enabled and lies inside the target; whether
 //   another item above it under the finger takes the press is not checked. An item that
@@ -248,7 +261,9 @@ private:
     // coordinates, timestamps in ms (the test mode calls these directly). pointerDown
     // returns false if the touch is not taken (contentIgnored), so it may go further down.
     bool pointerDown(QPointF pos, double timestamp);
-    void pointerMove(QPointF pos, double timestamp);
+    // deferLastMember (pressThrough): the vertical drag does not win on this move only
+    // because the tap gave up; the decision falls at the touch's next event, see eventFilter
+    void pointerMove(QPointF pos, double timestamp, bool deferLastMember = false);
     void pointerUp(QPointF pos, double timestamp);
     void pointerCancel(double timestamp);
     // the trackpad's drag after unpacking the wheel event's phase (the test mode calls these
@@ -303,6 +318,10 @@ private:
     // sends the held press to the window, past this item; false if this item is gone
     bool replayPress();
     void stealTouch(QPointerEvent *event, const QEventPoint &point);
+    // a grabber in the content that keeps the touch from the scroller, as with Flickable: an
+    // input handler, or an item with keepTouchGrab or keepMouseGrab; false for none, this
+    // item and its catcher
+    bool keepsGrab(const QObject *grabber) const;
     // the content's grabber keeps the touch: the scroller leaves it until it ends
     void leaveTouch(double timestamp);
     void cancelFilteredTouch();
@@ -399,6 +418,7 @@ private:
         bool tap = false, edge = false;    // competing recognizers still in the arena
         bool stripOnly = false;            // in the edge strip outside this item: edge drag only
         bool filtered = false;             // pressThrough: followed through the window filter
+        bool lastMemberDeferred = false; // pressThrough: the drag's win waited one event
         const QPointingDevice *device = nullptr;
         QVariantList samples;
     } m_touch;
@@ -430,7 +450,8 @@ class PlatformScrollerAttached : public QObject
     Q_OBJECT
     QML_ANONYMOUS
     // a finger's press inside this item is not held for the press timeout in the
-    // pressThrough mode of a scroller whose target contains the item (a drag handle). The
+    // pressThrough mode of a scroller whose target contains the item (a drag handle, or a
+    // control with its own horizontal gesture such as a Slider). The
     // scroller only checks that the press lies inside a marked item that is visible,
     // enabled and inside its target; which item then takes the press is up to Qt Quick's
     // delivery. So the marker may be any Item, also one that takes no input, such as a

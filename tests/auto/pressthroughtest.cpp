@@ -97,6 +97,12 @@ Item {
             y: 5
             width: 240
             height: 50
+
+            property var pressLog: []
+            property int moves: 0
+
+            onPressedChanged: pressLog.push(pressed)
+            onMoved: moves++
         }
         MouseArea {
             objectName: "handle"
@@ -291,6 +297,11 @@ private slots:
     void pressAtOnceGoesThroughAtOnce();
     void pressAtOnceOffWaits();
     void pressAtOnceWithoutKeptGrabIsStolen();
+    void pressAtOnceSliderFollowsFastSwipe();
+    void pressAtOnceSliderLosesVerticalSwipe();
+    void horizontalSwipeStealsOneMoveLater();
+    void horizontalSwipeReleasedBeforeDecision();
+    void unmarkedSliderLosesFastSwipe();
     void pressBesideHandleIsHeld();
     void pressAtOnceHiddenOrDisabled_data();
     void pressAtOnceHiddenOrDisabled();
@@ -940,6 +951,129 @@ void PressThroughTest::pressAtOnceWithoutKeptGrabIsStolen()
     QCOMPARE(count(b, "clicks"), 0);
     QCOMPARE(count(b, "cancels"), 1);
     QVERIFY(contentY(m_list) > 0.0);
+}
+
+// A marked slider and a fast horizontal swipe whose first move passes the touch slop and
+// the slider's own drag threshold at once. The slider keeps its grab only from the move it
+// handles (QQuickSlider::touchEvent), so that move must reach it before the scroller
+// decides: the slider follows the finger and the list does not scroll.
+void PressThroughTest::pressAtOnceSliderFollowsFastSwipe()
+{
+    QQuickItem *slider = rowItem(m_list, 2, "slider");
+    QVERIFY(slider);
+    setPressAtOnce(slider, true);
+    const QPoint start(345, 150);
+    touchPress(start);
+    QVERIFY(!held());
+    QVERIFY(pressed(slider));
+    QPoint p = start;
+    double value = slider->property("value").toDouble();
+    QCOMPARE(value, 0.0);
+    for (int i = 0; i < 6; ++i) {
+        p = touchDrag(p, QPoint(35, 0), 1);
+        const double now = slider->property("value").toDouble();
+        QVERIFY2(now > value, qPrintable(QString("move %1: %2").arg(i).arg(now)));
+        value = now;
+    }
+    QVERIFY(value > 0.8);
+    QCOMPARE(count(slider, "moves"), 6);
+    QCOMPARE(pressLog(slider), (QVariantList { true }));
+    QVERIFY(!dragging(m_scroller));
+    QCOMPARE(contentY(m_list), 0.0);
+    touchRelease(p);
+    QCOMPARE(pressLog(slider), (QVariantList { true, false }));
+    QCOMPARE(slider->property("value").toDouble(), value);
+    QCOMPARE(contentY(m_list), 0.0);
+    QVERIFY(!tracking(m_scroller));
+}
+
+// The same marked slider and a vertical swipe: the vertical travel passes the slop while
+// the slider's threshold is not passed, so the list wins at once and the slider loses its
+// press without a value change.
+void PressThroughTest::pressAtOnceSliderLosesVerticalSwipe()
+{
+    QQuickItem *slider = rowItem(m_list, 2, "slider");
+    QVERIFY(slider);
+    setPressAtOnce(slider, true);
+    const QPoint start(450, 150);
+    touchPress(start);
+    QVERIFY(pressed(slider));
+    QPoint p = touchDrag(start, QPoint(0, -12), 1); // within the slop
+    QVERIFY(!dragging(m_scroller));
+    QVERIFY(pressed(slider));
+    p = touchDrag(p, QPoint(0, -12), 1); // 24 lp vertically: past the slop
+    QVERIFY(dragging(m_scroller));
+    QVERIFY(!pressed(slider));
+    p = touchDrag(p, QPoint(0, -12), 4);
+    touchRelease(p);
+    QCOMPARE(pressLog(slider), (QVariantList { true, false }));
+    QCOMPARE(slider->property("value").toDouble(), 0.0);
+    QCOMPARE(count(slider, "moves"), 0);
+    QVERIFY(contentY(m_list) > 0.0);
+}
+
+// A row control that does not keep its grab, pressed after the press timeout, and a
+// horizontal swipe: the move on which the tap gives up still reaches the button; the
+// vertical drag, the last member left, takes the touch on the next move.
+void PressThroughTest::horizontalSwipeStealsOneMoveLater()
+{
+    QQuickItem *b = button(2);
+    touchPress(onButton(2));
+    QTRY_VERIFY(pressed(b));
+    QPoint p = touchDrag(onButton(2), QPoint(30, 0), 1); // past the slop, horizontally
+    QVERIFY(!dragging(m_scroller));
+    QVERIFY(pressed(b));
+    QCOMPARE(count(b, "cancels"), 0);
+    p = touchDrag(p, QPoint(30, 0), 1);
+    QVERIFY(dragging(m_scroller));
+    QVERIFY(!pressed(b));
+    QCOMPARE(count(b, "cancels"), 1);
+    p = touchDrag(p, QPoint(30, 0), 2);
+    touchRelease(p);
+    QCOMPARE(pressLog(b), (QVariantList { true, false }));
+    QCOMPARE(count(b, "clicks"), 0);
+    QCOMPARE(count(b, "cancels"), 1);
+    QCOMPARE(contentY(m_list), 0.0);
+}
+
+// The finger lifts right after the move on which the tap gave up: the decision falls at the
+// release, before Qt Quick delivers it. The button does not keep its grab, so the drag
+// still takes the touch: canceled, no click, as when the drag won on the move itself.
+void PressThroughTest::horizontalSwipeReleasedBeforeDecision()
+{
+    QQuickItem *b = button(2);
+    touchPress(onButton(2));
+    QTRY_VERIFY(pressed(b));
+    const QPoint p = touchDrag(onButton(2), QPoint(30, 0), 1);
+    QVERIFY(pressed(b));
+    touchRelease(p);
+    QCOMPARE(pressLog(b), (QVariantList { true, false }));
+    QCOMPARE(count(b, "clicks"), 0);
+    QCOMPARE(count(b, "cancels"), 1);
+    QCOMPARE(contentY(m_list), 0.0);
+    QVERIFY(!tracking(m_scroller));
+}
+
+// The documented deviation (docs/flutter-reference.md 7.1): an unmarked slider's press is
+// held, and a fast horizontal swipe within the hold lets the vertical drag win once the tap
+// gives up. In Flutter the slider's own horizontal drag recognizer would win at its slop.
+void PressThroughTest::unmarkedSliderLosesFastSwipe()
+{
+    QQuickItem *slider = rowItem(m_list, 2, "slider");
+    QVERIFY(slider);
+    const QPoint start(345, 150);
+    touchPress(start);
+    QVERIFY(held());
+    const QPoint end = touchDrag(start, QPoint(35, 0), 6);
+    QVERIFY(dragging(m_scroller));
+    QVERIFY(!held());
+    QVERIFY(!pressed(slider));
+    touchRelease(end);
+    QTest::qWait(int(flutter::kPressTimeoutMs * 1.5)); // nothing replayed later
+    QVERIFY(pressLog(slider).isEmpty());
+    QCOMPARE(slider->property("value").toDouble(), 0.0);
+    QCOMPARE(count(slider, "moves"), 0);
+    QCOMPARE(contentY(m_list), 0.0);
 }
 
 void PressThroughTest::pressBesideHandleIsHeld()

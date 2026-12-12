@@ -652,7 +652,7 @@ void PlatformScroller::startEdgeDrag(QPointF scene, double timestamp)
         emit edgeDragStarted(scene.x(), scene.y(), timestamp);
 }
 
-void PlatformScroller::pointerMove(QPointF pos, double timestamp)
+void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLastMember)
 {
     if (m_touch.state == Touch::None || m_touch.state == Touch::Done)
         return;
@@ -713,8 +713,19 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp)
         return;
     }
     // vertical drag: only the vertical travel counts; or it is the last one left
-    if (std::abs(m_touch.pendingY) > kTouchSlop || (!m_touch.tap && !m_touch.edge))
-        startDrag(timestamp); // DragStartBehavior.start: the travel so far is dropped
+    // (DragStartBehavior.start: the travel so far is dropped)
+    if (std::abs(m_touch.pendingY) > kTouchSlop) {
+        startDrag(timestamp);
+    } else if (!m_touch.tap && !m_touch.edge) {
+        // pressThrough: the content's grabber may take the touch itself on this move (a
+        // slider keeps its grab only from the move that passes its own threshold), which
+        // stands in for its own recognizer that Flutter would have in the arena; once per
+        // touch, so the drag wins at the next event at the latest
+        if (deferLastMember && !m_touch.lastMemberDeferred)
+            m_touch.lastMemberDeferred = true;
+        else
+            startDrag(timestamp);
+    }
 }
 
 void PlatformScroller::pointerUp(QPointF pos, double timestamp)
@@ -1263,36 +1274,48 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
     const double timestamp = point->timestamp();
     const QPointF pos = mapFromScene(point->position());
     switch (point->state()) {
-    case QEventPoint::Updated:
+    case QEventPoint::Updated: {
         if (m_touch.state != Touch::Possible) {
             pointerMove(pos, timestamp); // nothing for a touch left to the content (Done)
             return false;
         }
+        // an item in the content holds the touch: the drag's win as the last member left
+        // waits for that item's answer to this move
+        bool deferLastMember = false;
         if (!m_heldPress) {
             QObject *grabber = pe->exclusiveGrabber(*point);
             if (grabber && grabber != this && grabber != m_catcher) {
-                // like Flickable: an input handler's grab, or an item that keeps its grab
-                auto *item = qobject_cast<QQuickItem *>(grabber);
-                if (!item || item->keepTouchGrab() || item->keepMouseGrab()) {
+                if (keepsGrab(grabber)) {
                     leaveTouch(timestamp);
                     return false;
                 }
+                deferLastMember = true;
             } else if (m_touch.tap && pe->passiveGrabbers(*point).isEmpty()) {
                 m_touch.tap = false; // the content took nothing: the drag is alone
             }
         }
-        pointerMove(pos, timestamp);
+        pointerMove(pos, timestamp, deferLastMember);
         if (m_touch.state == Touch::Dragging || m_touch.state == Touch::Edge)
             stealTouch(pe, *point);
         return false;
+    }
     case QEventPoint::Released:
         // a press still held reaches the content first, then this release follows it
         if (m_heldPress && !replayPress())
             return false;
-        if (m_touch.state == Touch::Done)
+        if (m_touch.state == Touch::Done) {
             m_touch.state = Touch::None;
-        else
-            pointerUp(pos, timestamp);
+            return false;
+        }
+        // the drag's win waited for the grabber's answer to the last move: a grabber that
+        // kept its grab gets its release, any other loses the touch as it would have on
+        // that move (no click), and the drag ends at once
+        if (m_touch.state == Touch::Possible && m_touch.lastMemberDeferred
+            && !keepsGrab(pe->exclusiveGrabber(*point))) {
+            startDrag(timestamp);
+            stealTouch(pe, *point);
+        }
+        pointerUp(pos, timestamp);
         return false;
     default:
         return false;
@@ -1386,6 +1409,14 @@ void PlatformScroller::stealTouch(QPointerEvent *event, const QEventPoint &point
     // the content's grabber gets its ungrab (a Button: canceled, no click)
     if (event->exclusiveGrabber(point) != this)
         event->setExclusiveGrabber(point, this);
+}
+
+bool PlatformScroller::keepsGrab(const QObject *grabber) const
+{
+    if (!grabber || grabber == this || grabber == m_catcher)
+        return false;
+    const auto *item = qobject_cast<const QQuickItem *>(grabber);
+    return !item || item->keepTouchGrab() || item->keepMouseGrab();
 }
 
 void PlatformScroller::leaveTouch(double timestamp)
