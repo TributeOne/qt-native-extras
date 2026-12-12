@@ -121,6 +121,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Physics)
     add_test(NAME shortcontent COMMAND NativeExtrasShortContentTest -platform offscreen)
 
+    # The finger's exact position and time behind Qt's rounded touches, and the scroller by
+    # them; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasExactTouchTest exacttouchtest.cpp)
+    target_link_libraries(NativeExtrasExactTouchTest PRIVATE
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Physics NativeExtras::Core)
+    add_test(NAME exacttouch COMMAND NativeExtrasExactTouchTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)

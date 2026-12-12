@@ -3,18 +3,21 @@
 # the opt-in request for the display's high refresh rate.
 # touchactivity.cpp has no user but refreshrate_ios.mm and its test.
 if(IOS)
-    set(platform_sources framelog_ios.mm refreshrate_ios.mm refreshrate_p.h)
+    set(platform_sources framelog_ios.mm refreshrate_ios.mm refreshrate_p.h
+        touchprecision_ios.mm)
 else()
-    set(platform_sources framelog_stub.cpp refreshrate_stub.cpp)
+    set(platform_sources framelog_stub.cpp refreshrate_stub.cpp touchprecision_stub.cpp)
 endif()
 
 nativeextras_add_module(Core
     SOURCES frameclock.h frameclock.cpp framelog.h framelog.cpp framelog_p.h refreshrate.h
         touchactivity_p.h touchactivity.cpp
+        touchprecision_p.h touchprecision.cpp
         ${platform_sources}
 )
 
 if(IOS)
-    nativeextras_ios_backend(NativeExtrasCore framelog_ios.mm refreshrate_ios.mm)
+    nativeextras_ios_backend(NativeExtrasCore framelog_ios.mm refreshrate_ios.mm
+        touchprecision_ios.mm)
     target_link_libraries(NativeExtrasCore PRIVATE "-framework UIKit" "-framework QuartzCore")
 endif()

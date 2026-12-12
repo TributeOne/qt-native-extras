@@ -314,7 +314,8 @@ private slots:
 
 private:
     // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp, trackpadtest.cpp,
-    // topedgetest.cpp, scrollerlifetimetest.cpp, shortcontenttest.cpp); not part of the library
+    // topedgetest.cpp, scrollerlifetimetest.cpp, shortcontenttest.cpp,
+    // exacttouchtest.cpp); not part of the library
     friend class PhysicsTest;
     friend class RouteTest;
     friend class PressThroughTest;
@@ -322,6 +323,7 @@ private:
     friend class TopEdgeTest;
     friend class ScrollerLifetimeTest;
     friend class ShortContentTest;
+    friend class ExactTouchTest;
     friend class PressCatcher;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
@@ -392,6 +394,13 @@ private:
     bool rejectTouch();
     void startEdgeDrag(QPointF scene, double timestamp);
     void addSample(QPointF scene, double timestamp);
+    // what Qt's event lost of the finger's position and time (TouchPrecision): the offset to
+    // add in window coordinates, and the time in ms; nothing to add for a mouse
+    struct Finger {
+        QPointF offset;
+        double timestamp;
+    };
+    Finger finger(const QEventPoint &point) const;
     void syncSize();
     bool inEdgeStrip(QPointF pos) const;
 

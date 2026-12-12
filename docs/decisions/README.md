@@ -33,6 +33,7 @@ before changing it.
 | [0025](0025-system-volume-through-the-volume-view.md) | The system's volume is set through the system's volume view |
 | [0026](0026-keyboard-as-an-inset.md) | The keyboard is an inset the app pads with; Qt's window scroll can be turned off |
 | [0027](0027-touch-rate-with-the-refresh-rate.md) | The high refresh rate includes the rate of touches |
+| [0028](0028-exact-touch-positions.md) | Exact touch positions come from a gesture recognizer of our own |
 
 ## Adding a record
 

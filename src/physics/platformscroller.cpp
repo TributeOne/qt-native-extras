@@ -12,6 +12,7 @@
 #include "frameclock.h"
 #include "framelog.h"
 #include "pressrival_p.h"
+#include "touchprecision_p.h"
 
 #include <QCoreApplication>
 #include <QLineF>
@@ -101,6 +102,7 @@ PlatformScroller::PlatformScroller(QQuickItem *parent) : QQuickItem(parent)
 {
     setAcceptTouchEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
+    TouchPrecision::instance()->start();
 }
 
 PlatformScroller::~PlatformScroller()
@@ -860,6 +862,13 @@ void PlatformScroller::addSample(QPointF scene, double timestamp)
     m_touch.samples.append(QVariantMap { { "t", timestamp }, { "x", scene.x() }, { "y", scene.y() } });
 }
 
+PlatformScroller::Finger PlatformScroller::finger(const QEventPoint &point) const
+{
+    if (const auto exact = TouchPrecision::instance()->find(point, window()))
+        return { exact->offset, exact->timestamp };
+    return { QPointF(), double(point.timestamp()) };
+}
+
 bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
 {
     if (!m_target || m_touch.state != Touch::None)
@@ -1110,9 +1119,10 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
             break;
         // from the global position: the same as position() when Qt delivers, and also
         // right for the test's synthetic events, whose position() Qt cannot set
-        const QPointF pos = mapFromGlobal(point.globalPosition());
+        const Finger exact = finger(point);
+        const QPointF pos = mapFromGlobal(point.globalPosition() + exact.offset);
         if (m_touch.state == Touch::None) {
-            if (point.state() == QEventPoint::Pressed && pointerDown(pos, point.timestamp())) {
+            if (point.state() == QEventPoint::Pressed && pointerDown(pos, exact.timestamp)) {
                 m_touch.id = point.id();
                 taken = true;
             }
@@ -1121,9 +1131,9 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
         if (point.id() != m_touch.id)
             continue;
         if (point.state() == QEventPoint::Updated)
-            pointerMove(pos, point.timestamp());
+            pointerMove(pos, exact.timestamp);
         else if (point.state() == QEventPoint::Released)
-            pointerUp(pos, point.timestamp());
+            pointerUp(pos, exact.timestamp);
     }
     // a touch the content ignores goes on to the items below (barrier, lower page)
     event->setAccepted(taken);
@@ -1669,8 +1679,9 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
         return false;
     if (!point)
         return false;
-    const double timestamp = point->timestamp();
-    const QPointF pos = mapFromScene(point->position());
+    const Finger exact = mouse ? Finger { QPointF(), double(point->timestamp()) } : finger(*point);
+    const double timestamp = exact.timestamp;
+    const QPointF pos = mapFromScene(point->position() + exact.offset);
     switch (point->state()) {
     case QEventPoint::Updated: {
         if (m_touch.state != Touch::Possible) {
@@ -1741,11 +1752,12 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
     }
     if (!press)
         return false;
-    const QPointF pos = mapFromScene(press->scenePosition());
+    const Finger exact = finger(*press);
+    const QPointF pos = mapFromScene(press->scenePosition() + exact.offset);
     if (!QQuickItem::contains(pos))
         return false; // the edge strip outside this item: as without pressThrough
     std::unique_ptr<QPointerEvent> copy = std::move(m_pendingPress);
-    if (!pointerDown(pos, press->timestamp())) {
+    if (!pointerDown(pos, exact.timestamp)) {
         // the content ignores pointers: the press stops here, the rows and what lies below
         // the list do not get it (Flutter's IgnorePointer over the page); nothing is held
         event->accept();

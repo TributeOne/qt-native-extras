@@ -323,6 +323,7 @@ if (animateForward) {
 12. Curves: for exact parity, port the bisection with error bound 0.001. Qt's `Easing.Bezier` yields slightly different values. ThreePointCubic consists of two scaled cubics, split at x = 0.198.
 13. During a back swipe, all positions are linear in `value` both while dragging and during the settle animation. The push/pop curves do not apply there.
 14. Barrier: alpha 0x18 · ease(value), above the lower page and below the top page. Also draw the shadow at the left edge of the top page (5 % of width, outside the page).
+15. Qt's iOS plugin rounds touch positions to whole points and their times to whole ms (quiview.mm:446 in Qt 6.11.3); Flutter gets both as UIKit reports them. The port takes the exact values from a recorder of its own ([decision 0028](decisions/0028-exact-touch-positions.md)). Replayed with 15 recorded finger drags at 120 Hz, the mean deviation of a step from its neighbors at 1 to 4 lp per frame was 16 % with exact positions, the same as the finger's own, and 25 % with rounded ones; above 12 lp per frame both gave 6 %. The fling velocities matched the tracker's exactly, and were up to 5.9 % off with rounded positions; one of ten flings was lost, because 18.67 lp of travel became 18 (the rule asks for more than 18).
 
 ### 7.1 Presses through to the content (`PlatformScroller.pressThrough`)
 
