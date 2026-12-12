@@ -68,6 +68,13 @@ Window {
             }
         },
         PageEntry {
+            title: qsTr("Keyboard")
+            description: qsTr("Keyboard: the inset, Qt's window scroll on or off")
+            page: Component {
+                KeyboardPage {}
+            }
+        },
+        PageEntry {
             title: qsTr("Track list")
             description: qsTr("Rows of different heights, a header that grows, a menu")
             page: Component {

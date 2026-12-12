@@ -9,7 +9,7 @@ UiScenario {
 
     function showsRows(ctx: ScenarioContext) {
         ctx.waitFound("startPage");
-        ctx.waitUntil(() => ctx.findAll("pageRow").length === 7, "seven rows on the start page");
+        ctx.waitUntil(() => ctx.findAll("pageRow").length === 8, "eight rows on the start page");
     }
 
     name: "start"

@@ -71,9 +71,10 @@ Item {
                 row: 5
                 pageName: "mediaPage"
             },
+            KeyboardScenario {},
             PageScenario {
                 name: "tracklist"
-                row: 6
+                row: 7
                 pageName: "trackListPage"
             }
         ]
