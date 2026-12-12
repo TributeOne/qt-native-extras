@@ -89,7 +89,7 @@ if(NOT IOS AND NOT ANDROID)
     # with Qt Quick Controls as rows; runs on the offscreen platform.
     qt_add_executable(NativeExtrasPressThroughTest pressthroughtest.cpp)
     target_link_libraries(NativeExtrasPressThroughTest PRIVATE
-        Qt6::Test Qt6::Quick NativeExtras::Physics)
+        Qt6::Test Qt6::Quick NativeExtras::Physics NativeExtras::Navigation)
     add_test(NAME pressthrough COMMAND NativeExtrasPressThroughTest -platform offscreen)
 
     # PlatformScroller's trackpad scrolling under wheel events with phases, as Qt's macOS

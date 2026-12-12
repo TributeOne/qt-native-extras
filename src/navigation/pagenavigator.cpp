@@ -871,6 +871,13 @@ bool PageNavigator::childMouseEventFilter(QQuickItem *, QEvent *event)
     }
 }
 
+// The filter takes a touch only for the back swipe of a page without a scroller, so it
+// competes for the touches that begin in that page's edge strip
+bool PageNavigator::mayTakePressAt(QPointF scenePos) const
+{
+    return edgeRouteAt(mapFromScene(scenePos)) != nullptr;
+}
+
 // from the global position, like PlatformScroller: the same as scenePosition() when Qt
 // delivers, and also right for events a test sends to the window itself
 QPointF PageNavigator::edgeScenePosition(const QEventPoint &point) const

@@ -50,6 +50,18 @@ class WindowPointerFilter;
 // With `pressThrough` the content's own items (buttons, delegates with handlers) get the
 // presses and give their own feedback; the scroller takes a touch only when its drag wins,
 // as Flickable steals from its children:
+// - A press where nothing would take it goes to the drag at once, as in Flutter, whose drag
+//   recognizer is then alone in the arena: the drag wins at the touch down, the first move
+//   counts in full, and the content never sees the touch. "Nothing" follows Qt Quick's own
+//   choice of who is offered a press: no visible and enabled item of the list under the
+//   finger accepts touch or mouse buttons or has an enabled pointer handler (one attached
+//   from outside is the item's all the same). A Text counts only on a link. An item that
+//   accepts presses and then ignores them counts, and so does one with any handler, a
+//   HoverHandler too: Qt makes such an item accept the mouse.
+//   No rival may surround the list either: an ancestor with a child event filter (a
+//   SwipeView, a MouseArea, the overlay of a Drawer or a Popup) or a pointer handler other
+//   than HoverHandler and WheelHandler. Qt Quick 3D scenes in the list are not looked into.
+//   In the edge strip the edge drag still competes. In every other case the press is held:
 // - A finger's press that reaches the layer (nothing above it in the window took it) is
 //   held for Flutter's kPressTimeout (100 ms): accepted by the layer, then sent to the
 //   window again, past every PlatformScroller, when the timeout ends or the finger lifts
@@ -75,9 +87,9 @@ class WindowPointerFilter;
 //   in the scrollable (Flutter hit-tests a Scrollable as opaque).
 // - A press while a fling runs in range reaches nothing and holds the fling.
 // - While it drags or flings, the target's vertical ScrollIndicator and ScrollBar are
-//   active, so their style shows them. A ScrollBar works out `active` again itself when it
-//   is hovered or pressed or no longer is (Qt 6.11), so then it may hide while the list
-//   still scrolls.
+//   active, so their style shows them (a drag from its first movement on). A ScrollBar
+//   works out `active` again itself when it is hovered or pressed or no longer is (Qt 6.11),
+//   so then it may hide while the list still scrolls.
 // - The content's long press counts from the replayed press, with Qt's press-and-hold
 //   interval (QStyleHints), not Flutter's kLongPressTimeout: that is the control's.
 //
@@ -390,7 +402,12 @@ private:
     // a touch press at scenePos lies in a marked item (PlatformScroller.pressAtOnce) that
     // counts for this scroller
     bool pressesAtOnce(QPointF scenePos) const;
+    // whether anything could take a press at scenePos besides the drag: an item or a pointer
+    // handler in the target, or a rival around it (see the class comment)
+    bool pressIsContested(QPointF scenePos) const;
     void syncIndicators();
+    // the running drag moves the content: the indicators show from here on
+    void dragMoves();
 
     // Clamping (Flutter's Android behavior)
     bool clamping() const;
@@ -413,6 +430,7 @@ private:
     std::unique_ptr<QPointerEvent> m_heldPress;    // the press held for the press timeout
     QBasicTimer m_pressTimer;
     bool m_indicatorsActive = false;
+    bool m_dragMoved = false; // the running drag has moved the content
     QPointer<QQuickItem> m_content; // goes with the target, which this item may outlive
     QMetaProperty m_contentY, m_originY, m_contentHeight, m_topMargin, m_bottomMargin;
     bool m_hasMargins = false;

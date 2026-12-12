@@ -11,6 +11,7 @@
 
 #include "frameclock.h"
 #include "framelog.h"
+#include "pressrival_p.h"
 
 #include <QCoreApplication>
 #include <QLineF>
@@ -19,6 +20,8 @@
 #include <QQuickWindow>
 #include <QTouchEvent>
 #include <QWheelEvent>
+
+#include <algorithm>
 
 namespace NativeExtras {
 
@@ -660,6 +663,7 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
     const bool wasDrag = m_activity == Activity::Drag;
     m_activity = activity;
     m_ignorePointer = ignorePointer;
+    m_dragMoved = false;
     if (activity != Activity::Ballistic) {
         m_sim.reset();
         stopClock();
@@ -849,10 +853,10 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
         return true;
     }
     // hit test: a tappable child joins the arena unless the content ignores pointers. With
-    // pressThrough the press goes to the content, which may take it: its recognizers are
-    // in the arena until the first move shows whether anything took it.
+    // pressThrough the press goes to the content if something there could take it: its
+    // recognizers are in the arena until the first move shows whether anything took it.
     if (m_pressThrough) {
-        m_touch.tap = !m_ignorePointer && m_content;
+        m_touch.tap = !m_ignorePointer && m_content && pressIsContested(scene);
     } else if (m_tapEnabled && !m_ignorePointer && m_content) {
         const QPointF c = mapToItem(m_content, pos);
         m_touch.tap = m_content->childAt(c.x(), c.y()) != nullptr;
@@ -913,6 +917,7 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
         m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
         const double offset = m_drag ? m_drag->update(delta.y(), timestamp) : 0.0;
         if (offset != 0.0) {
+            dragMoves();
             FrameLog::note(FrameLog::Drag);
             const double p = pixels();
             if (clamping()) { // applyPhysicsToUserOffset is the identity there
@@ -1264,6 +1269,7 @@ void PlatformScroller::trackpadUpdate(double dy, double timestamp)
     const double offset = m_drag ? m_drag->update(dy, timestamp) : 0.0;
     if (offset == 0.0)
         return;
+    dragMoves();
     FrameLog::note(FrameLog::Drag);
     const double p = pixels();
     if (clamping()) {
@@ -1451,6 +1457,90 @@ void PlatformScroller::syncCatcher()
 bool PlatformScroller::catchesPress() const
 {
     return m_pressThrough && m_touch.filtered && m_touch.state == Touch::Possible;
+}
+
+namespace {
+
+// A pointer handler that can take a press. Its QObject parent is the item whose events it
+// gets, also when it was attached from outside (QQuickPointerHandler::setParentItem).
+bool isPressHandler(const QObject *object)
+{
+    return object->inherits("QQuickPointerHandler") && !object->inherits("QQuickHoverHandler")
+            && !object->inherits("QQuickWheelHandler") && object->property("enabled").toBool();
+}
+
+// Whether the item itself could take a press at pos. What it accepts is all the public API
+// tells; where that is not the whole answer, the item counts as taking it. So does an item
+// with any pointer handler at all, also one that takes no press: Qt makes it accept every
+// mouse button (QQuickItemPrivate::addPointerHandler), as if it were a MouseArea.
+bool takesPress(const QQuickItem *item, QPointF pos)
+{
+    const Qt::MouseButtons buttons = item->acceptedMouseButtons();
+    if (!item->acceptTouchEvents() && !buttons)
+        return false;
+    if (item->inherits("QQuickMouseArea"))
+        return item->property("enabled").toBool(); // its own, not the item's
+    // a Text accepts the left button for its links only (QQuickText::mousePressEvent)
+    if (item->inherits("QQuickText") && !item->acceptTouchEvents() && buttons == Qt::LeftButton) {
+        QString link;
+        const bool asked = QMetaObject::invokeMethod(const_cast<QQuickItem *>(item), "linkAt",
+                                                     Q_RETURN_ARG(QString, link),
+                                                     Q_ARG(qreal, pos.x()), Q_ARG(qreal, pos.y()));
+        return !asked || !link.isEmpty();
+    }
+    return true;
+}
+
+// Whether a press at scenePos would reach a pointer handler of the item, or the item itself
+// where `itself`, or anything inside it. The same conditions as Qt Quick's choice of the
+// targets of a press (QQuickDeliveryAgentPrivate::eventTargets and pointerTargets, Qt 6.11.3),
+// but for the ones that need private API, which leave an item in here that Qt would skip.
+bool hasPressTarget(const QQuickItem *item, QPointF scenePos, const QList<const QQuickItem *> &skip,
+                    bool itself = true)
+{
+    if (!item->isVisible() || !item->isEnabled() || skip.contains(item))
+        return false;
+    const QPointF pos = item->mapFromScene(scenePos);
+    const bool inside = item->contains(pos);
+    if (itself && inside && takesPress(item, pos))
+        return true;
+    const QObjectList &objects = item->children();
+    for (const QObject *object : objects) {
+        if (!isPressHandler(object))
+            continue;
+        const qreal margin = object->property("margin").toReal();
+        if (inside || (margin > 0 && QRectF(QPointF(0, 0), item->size())
+                                             .adjusted(-margin, -margin, margin, margin)
+                                             .contains(pos))) {
+            return true;
+        }
+    }
+    if (item->clip() && !inside)
+        return false;
+    const QList<QQuickItem *> children = item->childItems();
+    return std::any_of(children.begin(), children.end(), [&](const QQuickItem *child) {
+        return hasPressTarget(child, scenePos, skip);
+    });
+}
+
+} // namespace
+
+bool PlatformScroller::pressIsContested(QPointF scenePos) const
+{
+    // the Flickable accepts presses itself, but is not interactive: only what is in it counts
+    if (hasPressTarget(m_target, scenePos, { this, m_catcher }, false))
+        return true;
+    for (const QQuickItem *item = m_target->parentItem(); item; item = item->parentItem()) {
+        if (item->filtersChildMouseEvents()) {
+            const auto *rival = qobject_cast<const PressRival *>(item);
+            if (!rival || rival->mayTakePressAt(scenePos))
+                return true;
+        }
+        const QObjectList &objects = item->children();
+        if (std::any_of(objects.begin(), objects.end(), isPressHandler))
+            return true;
+    }
+    return false;
 }
 
 bool PlatformScroller::pressesAtOnce(QPointF scenePos) const
@@ -1700,7 +1790,10 @@ void PlatformScroller::cancelFilteredTouch()
 // value set here stays.
 void PlatformScroller::syncIndicators()
 {
-    const bool active = m_pressThrough && scrolling() && m_target;
+    // a drag that won at the touch down may never move: a tap shows no indicator
+    const bool active = m_pressThrough && m_target
+            && (m_activity == Activity::Ballistic
+                || (m_activity == Activity::Drag && m_dragMoved));
     if (active == m_indicatorsActive)
         return;
     m_indicatorsActive = active;
@@ -1712,6 +1805,14 @@ void PlatformScroller::syncIndicators()
             child->setProperty("active", active);
         }
     }
+}
+
+void PlatformScroller::dragMoves()
+{
+    if (m_dragMoved)
+        return;
+    m_dragMoved = true;
+    syncIndicators();
 }
 
 // ---------------------------------------------------------------- pressAtOnce

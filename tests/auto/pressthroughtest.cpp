@@ -5,6 +5,7 @@
 // PlatformScroller.pressAtOnce gets its press at once. Runs offscreen.
 #include "flutterphysics.h"
 #include "platformscroller.h"
+#include "pressrival_p.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -25,6 +26,7 @@
 
 // the scene sets PlatformScroller.pressAtOnce in QML
 Q_IMPORT_QML_PLUGIN(NativeExtras_PhysicsPlugin)
+Q_IMPORT_QML_PLUGIN(NativeExtras_NavigationPlugin)
 
 namespace NativeExtras {
 
@@ -262,6 +264,17 @@ Drawer {
 }
 )";
 
+// an ancestor that takes touches from its children only at its left edge
+class StripFilter : public QQuickItem, public PressRival
+{
+    Q_OBJECT
+    Q_INTERFACES(NativeExtras::PressRival)
+
+public:
+    StripFilter() { setFiltersChildMouseEvents(true); }
+    bool mayTakePressAt(QPointF scenePos) const override { return mapFromScene(scenePos).x() < 20; }
+};
+
 class PressThroughTest : public QObject
 {
     Q_OBJECT
@@ -282,6 +295,18 @@ private slots:
     void touchDuringFlingStopsIt();
     void touchNestedButton();
     void touchBlankRowStaysInList();
+    void blankDragKeepsFirstMove();
+    void blankDragInSmallSteps();
+    void blankMouseDragKeepsFirstMove();
+    void blankTapMovesNothing();
+    void blankPressOrTaker_data();
+    void blankPressOrTaker();
+    void handlerFromOutsideIsTapped();
+    void blankPressUnderRival_data();
+    void blankPressUnderRival();
+    void blankPressUnderRivalInParts();
+    void blankPressInNavigator();
+    void blankPressInEdgeStrip();
     void keptGrabIsNotStolen();
     void indicatorWhileScrolling();
     void mouseTapIsImmediate();
@@ -302,7 +327,7 @@ private slots:
     void horizontalSwipeStealsOneMoveLater();
     void horizontalSwipeReleasedBeforeDecision();
     void unmarkedSliderLosesFastSwipe();
-    void pressBesideHandleIsHeld();
+    void pressBesideHandleGoesToTheDrag();
     void pressAtOnceHiddenOrDisabled_data();
     void pressAtOnceHiddenOrDisabled();
     void pressAtOnceDestroyed();
@@ -313,6 +338,7 @@ private slots:
     void pressAtOnceOnMarkerItem_data();
     void pressAtOnceOnMarkerItem();
     void drawerRowPressIsHeld();
+    void drawerBlankPressIsHeld();
     void drawerListDragScrolls();
     void drawerDragToCloseOutsideList();
     void drawerPressAtOnceHandle();
@@ -663,6 +689,248 @@ void PressThroughTest::touchBlankRowStaysInList()
     touchMove(onButton(2, 330) + QPoint(0, -2));
     QVERIFY(dragging(m_scroller));
     touchRelease(onButton(2, 330) + QPoint(0, -2));
+}
+
+// Nothing under the finger takes a press: the drag is alone in the arena and wins at the
+// touch down, so the first move counts in full (Flutter: gestures/arena.dart, _resolveByDefault)
+void PressThroughTest::blankDragKeepsFirstMove()
+{
+    touchPress(onButton(2, 330));
+    QVERIFY(!held());
+    QVERIFY(dragging(m_scroller));
+    QCOMPARE(contentY(m_list), 0.0);
+    touchMove(onButton(2, 330) + QPoint(0, -40));
+    QCOMPARE(contentY(m_list), 40.0);
+    touchRelease(onButton(2, 330) + QPoint(0, -40));
+}
+
+// the same with a slow finger: no 18 lp of slop are lost, only what iOS's own start
+// threshold takes from the first move (ScrollDragController)
+void PressThroughTest::blankDragInSmallSteps()
+{
+    QPoint p = onButton(2, 330);
+    touchPress(p);
+    for (int i = 0; i < 5; ++i)
+        touchMove(p += QPoint(0, -4));
+    QVERIFY(std::abs(contentY(m_list) - (flutter::kDragStartMotionThreshold / 3.0 + 4 * 4)) < 1e-6);
+    touchRelease(p);
+}
+
+void PressThroughTest::blankMouseDragKeepsFirstMove()
+{
+    const QPoint p = onButton(2, 330);
+    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, p);
+    QVERIFY(dragging(m_scroller));
+    QTest::mouseMove(m_view.get(), p + QPoint(0, -40));
+    QCOMPARE(contentY(m_list), 40.0);
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, p + QPoint(0, -40));
+}
+
+// the drag that won at the touch down shows no scroll indicator before it moves
+void PressThroughTest::blankTapMovesNothing()
+{
+    QQuickItem *indicator = nullptr;
+    for (QQuickItem *child : m_list->childItems()) {
+        if (child->inherits("QQuickScrollIndicator"))
+            indicator = child;
+    }
+    QVERIFY(indicator);
+    QSignalSpy active(indicator, SIGNAL(activeChanged()));
+    QVERIFY(active.isValid());
+    QObject *below = m_root->property("below").value<QObject *>();
+    const QPoint p = onButton(2, 330);
+    touchPress(p);
+    QTest::qWait(int(flutter::kPressTimeoutMs * 1.5));
+    touchRelease(p);
+    QCOMPARE(contentY(m_list), 0.0);
+    QVERIFY(!tracking(m_scroller));
+    QVERIFY(!m_scroller->scrolling());
+    QCOMPARE(active.size(), 0);
+    QCOMPARE(count(below, "presses"), 0);
+    touchPress(p);
+    touchMove(p + QPoint(0, -40));
+    QVERIFY(indicator->property("active").toBool());
+    touchRelease(p + QPoint(0, -40));
+}
+
+// What Qt Quick would offer the press to keeps the slop of before; anything else leaves the
+// drag alone. The object is put over the blank strip of row 2 (x 325 to 335).
+void PressThroughTest::blankPressOrTaker_data()
+{
+    QTest::addColumn<QByteArray>("qml");
+    QTest::addColumn<bool>("taker");
+    const auto inItem = [](const QByteArray &body) {
+        return "Item { x: 324; width: 12; height: 60; " + body + " }";
+    };
+    const QByteArray at = " { x: 324; width: 12; height: 60";
+    QTest::newRow("MouseArea") << "MouseArea" + at + " }" << true;
+    QTest::newRow("MouseArea deep inside")
+            << inItem("Item { anchors.fill: parent; MouseArea { anchors.fill: parent } }") << true;
+    QTest::newRow("MouseArea outside its parent")
+            << QByteArray("Item { MouseArea { x: 324; width: 12; height: 60 } }") << true;
+    QTest::newRow("MouseArea clipped away")
+            << QByteArray("Item { width: 10; height: 60; clip: true; "
+                          "MouseArea { x: 324; width: 12; height: 60 } }") << false;
+    QTest::newRow("Button") << "Button" + at + " }" << true;
+    QTest::newRow("TextField") << "TextField" + at + " }" << true;
+    QTest::newRow("Slider") << "Slider" + at + " }" << true;
+    QTest::newRow("horizontal list")
+            << "ListView" + at + "; orientation: ListView.Horizontal }" << true;
+    QTest::newRow("MultiPointTouchArea") << "MultiPointTouchArea" + at + " }" << true;
+    QTest::newRow("TapHandler") << inItem("TapHandler {}") << true;
+    QTest::newRow("DragHandler") << inItem("DragHandler {}") << true;
+    QTest::newRow("PointHandler") << inItem("PointHandler {}") << true;
+    QTest::newRow("handler with a margin")
+            << QByteArray("Item { x: 300; width: 10; height: 60; TapHandler { margin: 30 } }")
+            << true;
+    // attached to the row from outside: the row is its parent all the same
+    QTest::newRow("handler from outside") << QByteArray("TapHandler {}") << true;
+    QTest::newRow("handler on a Text") << "Text" + at + "; text: 'a'; TapHandler {} }" << true;
+    QTest::newRow("link in a Text")
+            << "Text" + at + "; text: '<a href=\"b\">aaaa</a>'; font.pixelSize: 30; "
+                             "verticalAlignment: Text.AlignVCenter }" << true;
+    // not takers, but not told apart from one: Qt makes an item with a handler accept the
+    // mouse, so these keep the slop
+    QTest::newRow("unclear: HoverHandler") << inItem("HoverHandler {}") << true;
+    QTest::newRow("unclear: WheelHandler") << inItem("WheelHandler {}") << true;
+    QTest::newRow("unclear: disabled TapHandler")
+            << inItem("TapHandler { enabled: false }") << true;
+    QTest::newRow("plain Item") << inItem("") << false;
+    QTest::newRow("Text") << "Text" + at + "; text: 'a' }" << false;
+    QTest::newRow("Label") << "Label" + at + "; text: 'a' }" << false;
+    QTest::newRow("Rectangle") << "Rectangle" + at + " }" << false;
+    QTest::newRow("invisible MouseArea") << "MouseArea" + at + "; visible: false }" << false;
+    QTest::newRow("disabled MouseArea") << "MouseArea" + at + "; enabled: false }" << false;
+    QTest::newRow("disabled Button") << "Button" + at + "; enabled: false }" << false;
+}
+
+void PressThroughTest::blankPressOrTaker()
+{
+    QFETCH(QByteArray, qml);
+    QFETCH(bool, taker);
+    QQuickItem *row = button(2)->parentItem();
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\nimport QtQuick.Controls.Basic\n" + qml, QUrl("taker.qml"));
+    std::unique_ptr<QObject> object(component.createWithInitialProperties(
+            { { "parent", QVariant::fromValue(row) } }));
+    QVERIFY2(object, qPrintable(component.errorString()));
+    const QPoint p = onButton(2, 330);
+    touchPress(p);
+    QCOMPARE(held(), taker);
+    QCOMPARE(dragging(m_scroller), !taker);
+    touchMove(p + QPoint(0, -40));
+    QVERIFY(dragging(m_scroller));
+    QCOMPARE(contentY(m_list), taker ? 0.0 : 40.0);
+    touchRelease(p + QPoint(0, -40));
+}
+
+// a handler that other code attached to the row, in QML or in C++, still gets its tap
+void PressThroughTest::handlerFromOutsideIsTapped()
+{
+    QQuickItem *row = button(2)->parentItem();
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\n"
+                      "TapHandler { property int taps: 0; onTapped: taps++ }", QUrl("tap.qml"));
+    std::unique_ptr<QObject> handler(component.create());
+    QVERIFY2(handler, qPrintable(component.errorString()));
+    QVERIFY(handler->setProperty("parent", QVariant::fromValue(row)));
+    touchPress(onButton(2, 330));
+    QVERIFY(held());
+    touchRelease(onButton(2, 330));
+    QCOMPARE(count(handler.get(), "taps"), 1);
+    QCOMPARE(contentY(m_list), 0.0);
+}
+
+// An item around the list that may take the touch competes as before, wherever the press is
+void PressThroughTest::blankPressUnderRival_data()
+{
+    QTest::addColumn<QByteArray>("around"); // the list goes into its property `place`
+    QTest::addColumn<bool>("rival");
+    QTest::newRow("plain Item")
+            << QByteArray("Item { property Item place: this; width: 600; height: 600 }") << false;
+    QTest::newRow("Page")
+            << QByteArray("Page { property Item place: contentItem; width: 600; height: 600 }")
+            << false;
+    QTest::newRow("SwipeView")
+            << QByteArray("SwipeView { property Item place: first; width: 600; height: 600; "
+                          "Item { id: first } Item {} }") << true;
+    QTest::newRow("DragHandler")
+            << QByteArray("Item { property Item place: this; width: 600; height: 600; "
+                          "DragHandler { yAxis.enabled: false } }") << true;
+    QTest::newRow("HoverHandler")
+            << QByteArray("Item { property Item place: this; width: 600; height: 600; "
+                          "HoverHandler {} }") << false;
+}
+
+void PressThroughTest::blankPressUnderRival()
+{
+    QFETCH(QByteArray, around);
+    QFETCH(bool, rival);
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\nimport QtQuick.Controls.Basic\n" + around,
+                      QUrl("around.qml"));
+    std::unique_ptr<QQuickItem> outer(qobject_cast<QQuickItem *>(
+            component.createWithInitialProperties({ { "parent", QVariant::fromValue(m_root) } })));
+    QVERIFY2(outer, qPrintable(component.errorString()));
+    auto *place = outer->property("place").value<QQuickItem *>();
+    QVERIFY(place);
+    m_list->setParentItem(place);
+    const QPoint p = onButton(2, 330);
+    touchPress(p);
+    QCOMPARE(held(), rival);
+    QCOMPARE(dragging(m_scroller), !rival);
+    touchRelease(p);
+    m_list->setParentItem(m_root);
+}
+
+// A filtering ancestor that says where it may take a press (PressRival) competes only there
+void PressThroughTest::blankPressUnderRivalInParts()
+{
+    StripFilter filter;
+    filter.setParentItem(m_root);
+    filter.setSize(QSizeF(600, 600));
+    m_list->setParentItem(&filter);
+    touchPress(onButton(2, 330));
+    QVERIFY(!held());
+    QVERIFY(dragging(m_scroller));
+    touchRelease(onButton(2, 330));
+    touchPress(onButton(2, 10)); // blank as well, in the filter's strip
+    QVERIFY(held());
+    touchRelease(onButton(2, 10));
+    m_list->setParentItem(m_root);
+}
+
+// PageNavigator filters the events of its pages for the back swipe only, and its first page
+// has none
+void PressThroughTest::blankPressInNavigator()
+{
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\nimport NativeExtras.Navigation\n"
+                      "PageNavigator { width: 600; height: 600; initialPage: Item {} }",
+                      QUrl("navigator.qml"));
+    std::unique_ptr<QQuickItem> navigator(qobject_cast<QQuickItem *>(
+            component.createWithInitialProperties({ { "parent", QVariant::fromValue(m_root) } })));
+    QVERIFY2(navigator, qPrintable(component.errorString()));
+    m_list->setParentItem(navigator.get());
+    m_list->setZ(1); // over the navigator's own page
+    touchPress(onButton(2, 330));
+    QVERIFY(!held());
+    QVERIFY(dragging(m_scroller));
+    touchRelease(onButton(2, 330));
+    m_list->setParentItem(m_root);
+}
+
+// the scroller's own edge strip: the back swipe and the scroll compete there as before
+void PressThroughTest::blankPressInEdgeStrip()
+{
+    m_scroller->setEdgeGesture(true, 20);
+    QSignalSpy started(m_scroller, &PlatformScroller::edgeDragStarted);
+    const QPoint p = onButton(2, 10); // left of the button
+    touchPress(p);
+    QVERIFY(!dragging(m_scroller));
+    touchRelease(touchDrag(p, QPoint(8, 0), 5));
+    QCOMPARE(started.size(), 1);
+    QCOMPARE(contentY(m_list), 0.0);
 }
 
 // a control that keeps its grab (a slider after its own drag threshold) keeps the touch
@@ -1076,7 +1344,7 @@ void PressThroughTest::unmarkedSliderLosesFastSwipe()
     QCOMPARE(contentY(m_list), 0.0);
 }
 
-void PressThroughTest::pressBesideHandleIsHeld()
+void PressThroughTest::pressBesideHandleGoesToTheDrag()
 {
     QQuickItem *b = button(2);
     touchPress(onButton(2));
@@ -1087,8 +1355,8 @@ void PressThroughTest::pressBesideHandleIsHeld()
     QCOMPARE(count(b, "clicks"), 1);
     // the blank strip right next to the handle
     touchPress(onButton(2, 582));
-    QVERIFY(held());
-    QTRY_VERIFY(!held()); // replayed after the timeout
+    QVERIFY(!held());
+    QVERIFY(dragging(m_scroller));
     touchRelease(onButton(2, 582));
     QVERIFY(pressLog(handle(2)).isEmpty());
 }
@@ -1109,7 +1377,7 @@ void PressThroughTest::pressAtOnceHiddenOrDisabled()
     else
         h->setEnabled(false);
     touchPress(onHandle(2));
-    QVERIFY(held());
+    QVERIFY(dragging(m_scroller)); // nothing there takes a press: the list has the touch
     QTest::qWait(int(flutter::kPressTimeoutMs * 1.5));
     touchRelease(onHandle(2));
     QVERIFY(pressLog(h).isEmpty());
@@ -1178,12 +1446,12 @@ void PressThroughTest::pressAtOnceInRecycledDelegate()
     QVERIFY(!held());
     QVERIFY(pressed(h51));
     touchRelease(onHandle(51));
-    // no rows at all: a press where a handle was is held as usual
+    // no rows at all: a press where a handle was goes to the drag like any blank spot
     m_list->setProperty("model", 0);
     m_list->setProperty("contentY", 0.0);
     QTRY_VERIFY(!handle(1) && !handle(51));
     touchPress(onHandle(1));
-    QVERIFY(held());
+    QVERIFY(dragging(m_scroller));
     touchRelease(onHandle(1));
     // the other list of the scene has rows with handles too
     const auto inList = [this] {
@@ -1507,6 +1775,17 @@ void PressThroughTest::drawerRowPressIsHeld()
     touchPress(inDrawer(3));
     touchRelease(inDrawer(3));
     QCOMPARE(count(rowItem(m_drawerList, 3, "button"), "clicks"), 1);
+    QVERIFY(m_drawer->property("opened").toBool());
+}
+
+// the sheet may want the touch to close itself: a blank spot in its list waits as before
+void PressThroughTest::drawerBlankPressIsHeld()
+{
+    openDrawer();
+    touchPress(inDrawer(2, 450));
+    QVERIFY(held());
+    QVERIFY(!dragging(m_scroller));
+    touchRelease(inDrawer(2, 450));
     QVERIFY(m_drawer->property("opened").toBool());
 }
 

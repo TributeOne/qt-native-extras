@@ -10,6 +10,7 @@
 #pragma once
 
 #include "flutterroute.h"
+#include "pressrival_p.h"
 
 #include <QColor>
 #include <QEventPoint>
@@ -102,9 +103,10 @@ class PlatformScroller;
 // transition is SlideTransition, its progress moves the top page like a finger in the edge
 // strip that has travelled that fraction of the width. In both cases the system decides
 // between pop and cancel, not the velocity rule above.
-class PageNavigator : public QQuickItem
+class PageNavigator : public QQuickItem, public PressRival
 {
     Q_OBJECT
+    Q_INTERFACES(NativeExtras::PressRival)
     QML_ELEMENT
     Q_PROPERTY(QQmlComponent *initialPage READ initialPage WRITE setInitialPage NOTIFY initialPageChanged)
     Q_PROPERTY(QVariantMap initialProperties MEMBER m_initialProperties NOTIFY initialPageChanged)
@@ -175,6 +177,7 @@ protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
     // the edge strip of pages without a scroller (see above)
     bool childMouseEventFilter(QQuickItem *item, QEvent *event) override;
+    bool mayTakePressAt(QPointF scenePos) const override;
     void touchEvent(QTouchEvent *event) override;
     void touchUngrabEvent() override;
     void mouseMoveEvent(QMouseEvent *event) override;
