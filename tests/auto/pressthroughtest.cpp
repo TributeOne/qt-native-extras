@@ -7,7 +7,9 @@
 #include "platformscroller.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QPointingDevice>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -17,7 +19,9 @@
 #include <QStyleHints>
 #include <QTest>
 
+#include <limits>
 #include <memory>
+#include <vector>
 
 // the scene sets PlatformScroller.pressAtOnce in QML
 Q_IMPORT_QML_PLUGIN(NativeExtras_PhysicsPlugin)
@@ -168,6 +172,85 @@ Item {
 }
 )";
 
+// A bottom sheet: a modal Drawer from the bottom edge, 400 high, opened by the app only
+// (dragMargin 0), with a clear background and a MouseArea over its whole area below the
+// content, as app sheets keep presses in the sheet. Its first 60 are a grip strip above a
+// list of rows like kScene's (button x 20 to 320, handle x 584 to 600).
+static const char *const kDrawerScene = R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import NativeExtras.Physics
+
+Drawer {
+    id: drawer
+
+    property alias list: list
+
+    edge: Qt.BottomEdge
+    width: 600
+    height: 400
+    modal: true
+    dragMargin: 0
+    topPadding: 0
+    leftPadding: 0
+    rightPadding: 0
+    bottomPadding: 0
+    background: Item {}
+
+    MouseArea {
+        anchors.fill: parent
+    }
+    ListView {
+        id: list
+
+        y: 60
+        width: 600
+        height: 340
+        model: 100
+        delegate: Item {
+            id: row
+
+            required property int index
+
+            width: 600
+            height: 60
+
+            Button {
+                objectName: "button"
+                x: 20
+                y: 5
+                width: 300
+                height: 50
+                text: "Row " + row.index
+
+                property var pressLog: []
+                property int clicks: 0
+                property int cancels: 0
+
+                onPressedChanged: pressLog.push(pressed)
+                onClicked: clicks++
+                onCanceled: cancels++
+            }
+            MouseArea {
+                objectName: "handle"
+                x: 584
+                y: 5
+                width: 16
+                height: 50
+                preventStealing: true
+                PlatformScroller.pressAtOnce: true
+
+                property var pressLog: []
+                property int cancels: 0
+
+                onPressedChanged: pressLog.push(pressed)
+                onCanceled: cancels++
+            }
+        }
+    }
+}
+)";
+
 class PressThroughTest : public QObject
 {
     Q_OBJECT
@@ -208,6 +291,18 @@ private slots:
     void pressAtOnceInRecycledDelegate();
     void pressAtOnceOutsideTarget();
     void pressAtOnceMouseAndOldMode();
+    void pressAtOnceOnMarkerItem_data();
+    void pressAtOnceOnMarkerItem();
+    void drawerRowPressIsHeld();
+    void drawerListDragScrolls();
+    void drawerDragToCloseOutsideList();
+    void drawerPressAtOnceHandle();
+    void overlayMadeAfterScroller_data();
+    void overlayMadeAfterScroller();
+    void pointerFilterRemovedWithLastScroller();
+    void pointerFilterRemovedWhenPressThroughOff();
+    void scrollerChangesWindow();
+    void benchmarkPointerFilter();
 
 private:
     QQuickItem *rowItem(QQuickItem *list, int index, const char *name) const;
@@ -256,6 +351,25 @@ private:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         return PlatformScrollerAttached::marked().contains(attached);
     }
+    // opens kDrawerScene in the window, with a scroller on its list
+    void openDrawer();
+    // the center of the button (x 100) or the handle (x 592) of the drawer's row index
+    QPoint inDrawer(int index, int x = 100) const
+    {
+        return QPoint(x, int(260 + index * 60 + 30 - contentY(m_drawerList)));
+    }
+    // the scrollers' event filter on the application is installed: an event to any object
+    // passes through it
+    static bool pointerFilterInstalled()
+    {
+        QObject object;
+        QEvent event(QEvent::User);
+        const quint64 before = PlatformScroller::pointerFilterCalls();
+        QCoreApplication::sendEvent(&object, &event);
+        return PlatformScroller::pointerFilterCalls() != before;
+    }
+    // a touch press on row index's button in view is held, then a drag steals it
+    void pressHeldThenStolen(QQuickView *view, PlatformScroller *scroller, int index);
     // the scroller holds a touch press for the press timeout
     bool held() const { return m_scroller->m_heldPress != nullptr; }
     void touchPress(QPoint p) { QTest::touchEvent(m_view.get(), m_touch).press(0, p); }
@@ -281,6 +395,8 @@ private:
     QQuickItem *m_list = nullptr;
     PlatformScroller *m_scroller = nullptr;
     QPointingDevice *m_touch = nullptr;
+    QObject *m_drawer = nullptr;
+    QQuickItem *m_drawerList = nullptr;
 };
 
 void PressThroughTest::initTestCase()
@@ -305,6 +421,9 @@ void PressThroughTest::init()
 
 void PressThroughTest::cleanup()
 {
+    delete m_drawer;
+    m_drawer = nullptr;
+    m_drawerList = nullptr;
     delete m_root;
     m_root = nullptr;
     m_view.reset();
@@ -325,7 +444,9 @@ QQuickItem *PressThroughTest::rowItem(QQuickItem *list, int index, const char *n
     QQuickItem *row = nullptr;
     QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row),
                               Q_ARG(int, index));
-    return row ? row->findChild<QQuickItem *>(QLatin1String(name)) : nullptr;
+    if (!row || !name)
+        return row;
+    return row->findChild<QQuickItem *>(QLatin1String(name));
 }
 
 QPoint PressThroughTest::touchDrag(QPoint from, QPoint step, int n)
@@ -932,6 +1053,408 @@ void PressThroughTest::pressAtOnceMouseAndOldMode()
     touchRelease(end);
     QVERIFY(contentY(m_list) > 0.0);
     QCOMPARE(pressLog(h).size(), 2);
+}
+
+void PressThroughTest::pressAtOnceOnMarkerItem_data()
+{
+    QTest::addColumn<QByteArray>("qml");
+    // a handle over row 2's slider (x 340 to 580), marked with a plain Item that fills it
+    const QByteArray head = "import QtQuick\n"
+                            "import NativeExtras.Physics\n"
+                            "Item {\n"
+                            "    property alias area: area\n"
+                            "    property alias marker: marker\n"
+                            "    x: 340; y: 5; width: 240; height: 50; z: 1\n"
+                            "    MouseArea {\n"
+                            "        id: area\n"
+                            "        property var pressLog: []\n"
+                            "        property int moves: 0\n"
+                            "        anchors.fill: parent\n"
+                            "        preventStealing: true\n"
+                            "        onPressedChanged: pressLog.push(pressed)\n"
+                            "        onPositionChanged: moves++\n";
+    const QByteArray marker = "Item { id: marker; anchors.fill: parent; "
+                              "PlatformScroller.pressAtOnce: true }\n";
+    QTest::newRow("child") << head + "        " + marker + "    }\n}\n";
+    QTest::newRow("sibling above") << head + "    }\n    " + marker + "}\n";
+}
+
+// the marker takes no input itself: the press goes to what Qt Quick delivers it to, here
+// the MouseArea below or around it, and it goes there at once
+void PressThroughTest::pressAtOnceOnMarkerItem()
+{
+    QFETCH(QByteArray, qml);
+    QQuickItem *row = button(2)->parentItem();
+    QQmlComponent component(m_view->engine());
+    component.setData(qml, QUrl("marker.qml"));
+    std::unique_ptr<QQuickItem> handle(qobject_cast<QQuickItem *>(
+            component.createWithInitialProperties({ { "parent", QVariant::fromValue(row) } })));
+    QVERIFY2(handle, qPrintable(component.errorString()));
+    auto *area = handle->property("area").value<QQuickItem *>();
+    auto *marker = handle->property("marker").value<QQuickItem *>();
+    QVERIFY(area && marker);
+    QCOMPARE(marker->acceptedMouseButtons(), Qt::NoButton);
+    QVERIFY(!marker->acceptTouchEvents());
+    QVERIFY(marked().contains(marker));
+    const QPoint start(460, int(2 * 60 + 30 - contentY(m_list)));
+    touchPress(start);
+    QVERIFY(!held());
+    QVERIFY(pressed(area)); // at once
+    QVERIFY(!pressed(rowItem(m_list, 2, "slider"))); // below the handle
+    const QPoint end = touchDrag(start, QPoint(0, -10), 4); // 40 lp
+    QVERIFY(count(area, "moves") >= 4);
+    QVERIFY(pressed(area));
+    QVERIFY(!dragging(m_scroller));
+    QCOMPARE(contentY(m_list), 0.0);
+    touchRelease(end);
+    QCOMPARE(pressLog(area), (QVariantList { true, false }));
+    QCOMPARE(contentY(m_list), 0.0);
+}
+
+// ---------------------------------------------------------------- the application filter
+
+void PressThroughTest::pressHeldThenStolen(QQuickView *view, PlatformScroller *scroller,
+                                           int index)
+{
+    m_list->setProperty("contentY", 0.0);
+    QQuickItem *b = button(index);
+    QVERIFY(b);
+    const int clicks = count(b, "clicks"), cancels = count(b, "cancels");
+    const QPoint p = onButton(index);
+    QTest::touchEvent(view, m_touch).press(0, p);
+    QVERIFY(scroller->m_heldPress != nullptr);
+    QVERIFY(!pressed(b));
+    QTRY_VERIFY(pressed(b));
+    QTest::touchEvent(view, m_touch).release(0, p);
+    QCOMPARE(count(b, "clicks"), clicks + 1);
+    QTest::touchEvent(view, m_touch).press(0, p);
+    QTRY_VERIFY(pressed(b));
+    QPoint q = p;
+    for (int i = 0; i < 12; ++i) {
+        QTest::qWait(8);
+        q += QPoint(0, -12);
+        QTest::touchEvent(view, m_touch).move(0, q);
+    }
+    QVERIFY(dragging(scroller));
+    QCOMPARE(count(b, "cancels"), cancels + 1);
+    QTest::touchEvent(view, m_touch).release(0, q);
+    QVERIFY(contentY(m_list) > 0.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!flinging(scroller), 10000);
+}
+
+void PressThroughTest::pointerFilterRemovedWithLastScroller()
+{
+    QVERIFY(pointerFilterInstalled());
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 1);
+    delete m_scroller;
+    m_scroller = nullptr;
+    QVERIFY(!pointerFilterInstalled());
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 0);
+    m_scroller = addScroller(m_list);
+    QVERIFY(pointerFilterInstalled());
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 1);
+    pressHeldThenStolen(m_view.get(), m_scroller, 2);
+}
+
+void PressThroughTest::pointerFilterRemovedWhenPressThroughOff()
+{
+    m_scroller->setPressThrough(false);
+    QVERIFY(!pointerFilterInstalled());
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 0);
+    m_scroller->setPressThrough(true);
+    QVERIFY(pointerFilterInstalled());
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 1);
+    pressHeldThenStolen(m_view.get(), m_scroller, 2);
+}
+
+// the list moves to another window, that window is destroyed, the list comes back
+void PressThroughTest::scrollerChangesWindow()
+{
+    auto other = std::make_unique<QQuickView>();
+    other->resize(600, 600);
+    other->show();
+    QVERIFY(QTest::qWaitForWindowExposed(other.get()));
+    m_list->setParentItem(other->contentItem());
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 1);
+    pressHeldThenStolen(other.get(), m_scroller, 2);
+    // the first window no longer reaches the list
+    QTest::touchEvent(m_view.get(), m_touch).press(0, onButton(4));
+    QVERIFY(!tracking(m_scroller));
+    QTest::touchEvent(m_view.get(), m_touch).release(0, onButton(4));
+
+    const QPointer<QQuickItem> list = m_list;
+    other.reset(); // the list stays, without a window
+    QVERIFY(list);
+    QVERIFY(!m_list->window());
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 0);
+    QVERIFY(!pointerFilterInstalled());
+    m_list->setParentItem(m_root);
+    QCOMPARE(PlatformScroller::pointerFilterScrollers(), 1);
+    pressHeldThenStolen(m_view.get(), m_scroller, 2);
+}
+
+// What the application filter costs per event, in ns. The pointer events go to an empty
+// window, so that Qt Quick's own delivery adds little; the scrollers on it are bare
+// (pressThrough, no target), which is the filter's path for a mouse move with or without a
+// target. For stable numbers under load, every round measures each case once, in turn, with
+// a fixed count of events, and each case keeps its best round of 15 (after a warm-up), so
+// that load from elsewhere hits all cases alike and one-off stalls drop out. It prints the
+// numbers and checks no timing, so it cannot fail on a slow machine.
+void PressThroughTest::benchmarkPointerFilter()
+{
+    constexpr int kEvents = 20000;
+    constexpr int kRounds = 15;
+    const auto timePerEvent = [](QObject *receiver, QEvent *event) {
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < kEvents; ++i)
+            QCoreApplication::sendEvent(receiver, event);
+        return double(timer.nsecsElapsed()) / kEvents;
+    };
+    using Scrollers = std::vector<std::unique_ptr<PlatformScroller>>;
+    const auto addBare = [](QQuickItem *parent, int n) {
+        Scrollers scrollers;
+        for (int i = 0; i < n; ++i) {
+            scrollers.push_back(std::make_unique<PlatformScroller>());
+            scrollers.back()->setParentItem(parent);
+        }
+        return scrollers;
+    };
+    const auto enable = [](Scrollers &scrollers, int n) {
+        for (int i = 0; i < int(scrollers.size()); ++i)
+            scrollers[i]->setPressThrough(i < n);
+    };
+
+    m_scroller->setPressThrough(false);
+    QQuickView target, other;
+    target.resize(600, 600);
+    Scrollers onTarget = addBare(target.contentItem(), 20);
+    Scrollers onOther = addBare(other.contentItem(), 20);
+    QObject plain;
+    QEvent user(QEvent::User);
+    QMouseEvent move(QEvent::MouseMove, QPointF(300, 300), QPointF(300, 300), Qt::NoButton,
+                     Qt::NoButton, Qt::NoModifier, QPointingDevice::primaryPointingDevice());
+
+    struct Case {
+        const char *name;
+        int onTarget, onOther;
+        bool pointer;
+        double best = std::numeric_limits<double>::max();
+    };
+    Case cases[] = {
+        { "User event to a QObject, filter not installed", 0, 0, false },
+        { "User event to a QObject, filter installed", 1, 0, false },
+        { "MouseMove to a window, filter not installed", 0, 0, true },
+        { "MouseMove to a window with 1 scroller", 1, 0, true },
+        { "MouseMove to a window with 20 scrollers", 20, 0, true },
+        { "MouseMove to a window, 20 scrollers on another window", 0, 20, true },
+    };
+    for (int round = -1; round < kRounds; ++round) { // round -1: warm-up
+        for (Case &c : cases) {
+            enable(onTarget, c.onTarget);
+            enable(onOther, c.onOther);
+            QCOMPARE(PlatformScroller::pointerFilterScrollers(), c.onTarget + c.onOther);
+            const double ns = c.pointer ? timePerEvent(&target, &move)
+                                        : timePerEvent(&plain, &user);
+            if (round >= 0)
+                c.best = std::min(c.best, ns);
+        }
+    }
+    enable(onTarget, 0);
+    enable(onOther, 0);
+    m_scroller->setPressThrough(true);
+    for (const Case &c : cases)
+        qInfo("BENCH %-55s %7.1f ns", c.name, c.best);
+}
+
+// ---------------------------------------------------------------- in a Drawer
+
+void PressThroughTest::openDrawer()
+{
+    QQmlComponent component(m_view->engine());
+    component.setData(kDrawerScene, QUrl("drawer.qml"));
+    m_drawer = component.createWithInitialProperties(
+            { { "parent", QVariant::fromValue(m_root) } });
+    QVERIFY2(m_drawer, qPrintable(component.errorString()));
+    m_drawerList = m_drawer->property("list").value<QQuickItem *>();
+    QVERIFY(m_drawerList);
+    // before the drawer first opens, so without a window yet, as an app makes it
+    m_scroller = addScroller(m_drawerList); // the main list's scroller stays
+    QMetaObject::invokeMethod(m_drawer, "open");
+    QTRY_VERIFY(m_drawer->property("opened").toBool());
+    QCOMPARE(m_drawer->property("position").toDouble(), 1.0);
+    QTRY_VERIFY(rowItem(m_drawerList, 2, "button"));
+}
+
+// a row of the sheet's list gets its press after the press timeout, as anywhere else
+void PressThroughTest::drawerRowPressIsHeld()
+{
+    openDrawer();
+    QQuickItem *b = rowItem(m_drawerList, 2, "button");
+    touchPress(inDrawer(2));
+    QVERIFY(held());
+    QVERIFY(!pressed(b));
+    QTest::qWait(int(flutter::kPressTimeoutMs / 2));
+    QVERIFY(!pressed(b));
+    QTRY_VERIFY(pressed(b));
+    touchRelease(inDrawer(2));
+    QCOMPARE(pressLog(b), (QVariantList { true, false }));
+    QCOMPARE(count(b, "clicks"), 1);
+    // a quick tap: the press goes first at the lift
+    touchPress(inDrawer(3));
+    touchRelease(inDrawer(3));
+    QCOMPARE(count(rowItem(m_drawerList, 3, "button"), "clicks"), 1);
+    QVERIFY(m_drawer->property("opened").toBool());
+}
+
+// the list scrolls; the sheet neither moves nor closes
+void PressThroughTest::drawerListDragScrolls()
+{
+    openDrawer();
+    // the row may be destroyed once the list has scrolled far
+    const QPointer<QQuickItem> b = rowItem(m_drawerList, 3, "button");
+    QVERIFY(b);
+    for (const int dy : { -12, 12 }) {
+        const QPoint start(100, dy < 0 ? 480 : 300); // on a row's button
+        touchPress(start);
+        const QPoint end = touchDrag(start, QPoint(0, dy), 10);
+        QVERIFY(dragging(m_scroller));
+        QCOMPARE(m_drawer->property("position").toDouble(), 1.0);
+        touchRelease(end);
+        if (dy < 0)
+            QVERIFY(contentY(m_drawerList) > 0.0);
+        QTRY_VERIFY_WITH_TIMEOUT(!flinging(m_scroller), 10000);
+        QCOMPARE(m_drawer->property("position").toDouble(), 1.0);
+        QVERIFY(m_drawer->property("opened").toBool());
+    }
+    QVERIFY(!b || count(b, "clicks") == 0);
+}
+
+// drag-to-close still works from the grip above the list
+void PressThroughTest::drawerDragToCloseOutsideList()
+{
+    openDrawer();
+    const QPoint start(300, 230);
+    touchPress(start);
+    QPoint p = touchDrag(start, QPoint(0, 15), 4);
+    QTRY_VERIFY(m_drawer->property("position").toDouble() < 1.0);
+    p = touchDrag(p, QPoint(0, 15), 12);
+    QVERIFY(!tracking(m_scroller));
+    touchRelease(p);
+    QTRY_VERIFY(!m_drawer->property("visible").toBool());
+    QCOMPARE(m_drawer->property("position").toDouble(), 0.0);
+}
+
+void PressThroughTest::drawerPressAtOnceHandle()
+{
+    openDrawer();
+    QQuickItem *h = rowItem(m_drawerList, 2, "handle");
+    const QPoint start = inDrawer(2, 592);
+    touchPress(start);
+    QVERIFY(!held());
+    QVERIFY(pressed(h));
+    const QPoint end = touchDrag(start, QPoint(0, -10), 4);
+    QVERIFY(pressed(h));
+    QVERIFY(!dragging(m_scroller));
+    QCOMPARE(contentY(m_drawerList), 0.0);
+    QCOMPARE(m_drawer->property("position").toDouble(), 1.0);
+    touchRelease(end);
+    QCOMPARE(pressLog(h), (QVariantList { true, false }));
+    QCOMPARE(count(h, "cancels"), 0);
+}
+
+// A list in a window before its first popup: the popup's overlay comes later and puts its own
+// filter on the window, which Qt runs first and which delivers every touch itself while a
+// popup is open (qquickoverlay.cpp, QQuickOverlay::eventFilter). The scroller still holds the
+// press and follows the touch. The overlay is visible, so its filter delivers, while a popup
+// is open and also while the window has a Drawer at all, closed or not (a sheet a page
+// keeps; QQuickOverlayPrivate::addPopup/removePopup).
+void PressThroughTest::overlayMadeAfterScroller_data()
+{
+    QTest::addColumn<QByteArray>("popupQml");
+    QTest::addColumn<bool>("open");
+    QTest::newRow("open popup")
+            << QByteArray("import QtQuick.Controls.Basic\n"
+                          "Popup { x: 400; y: 400; width: 100; height: 100; "
+                          "closePolicy: Popup.NoAutoClose }")
+            << true;
+    QTest::newRow("closed drawer")
+            << QByteArray("import QtQuick.Controls.Basic\n"
+                          "Drawer { edge: Qt.BottomEdge; width: 600; height: 300; dragMargin: 0 }")
+            << false;
+}
+
+void PressThroughTest::overlayMadeAfterScroller()
+{
+    QFETCH(QByteArray, popupQml);
+    QFETCH(bool, open);
+    QQuickView view;
+    view.resize(600, 600);
+    QQmlComponent component(view.engine());
+    component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+
+ListView {
+    width: 600
+    height: 600
+    model: 100
+    delegate: Button {
+        required property int index
+
+        width: 300
+        height: 60
+        text: index
+
+        property int clicks: 0
+        property int cancels: 0
+
+        onClicked: clicks++
+        onCanceled: cancels++
+    }
+}
+)", QUrl("later.qml"));
+    std::unique_ptr<QQuickItem> list(qobject_cast<QQuickItem *>(component.create()));
+    QVERIFY2(list, qPrintable(component.errorString()));
+    list->setParentItem(view.contentItem());
+    PlatformScroller *scroller = addScroller(list.get());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    // the window's first popup, away from the rows used below
+    QQmlComponent popupComponent(view.engine());
+    popupComponent.setData(popupQml, QUrl("popup.qml"));
+    std::unique_ptr<QObject> popup(popupComponent.createWithInitialProperties(
+            { { "parent", QVariant::fromValue(list.get()) } }));
+    QVERIFY2(popup, qPrintable(popupComponent.errorString()));
+    if (open) {
+        QMetaObject::invokeMethod(popup.get(), "open");
+        QTRY_VERIFY(popup->property("opened").toBool());
+    }
+
+    QQuickItem *b = rowItem(list.get(), 2, nullptr);
+    QVERIFY(b);
+    const QPoint p(100, 150);
+    QTest::touchEvent(&view, m_touch).press(0, p);
+    QVERIFY(scroller->m_heldPress != nullptr);
+    QVERIFY(!pressed(b));
+    QTRY_VERIFY(pressed(b));
+    QTest::touchEvent(&view, m_touch).release(0, p);
+    QCOMPARE(count(b, "clicks"), 1);
+
+    QTest::touchEvent(&view, m_touch).press(0, p);
+    QTRY_VERIFY(pressed(b));
+    QPoint q = p;
+    for (int i = 0; i < 12; ++i) {
+        QTest::qWait(8);
+        q += QPoint(0, -12);
+        QTest::touchEvent(&view, m_touch).move(0, q);
+    }
+    QVERIFY(dragging(scroller));
+    QCOMPARE(count(b, "cancels"), 1);
+    QTest::touchEvent(&view, m_touch).release(0, q);
+    QCOMPARE(count(b, "clicks"), 1);
+    QVERIFY(contentY(list.get()) > 0.0);
+    popup.reset();
 }
 
 } // namespace NativeExtras

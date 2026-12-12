@@ -175,7 +175,8 @@ Things to know:
   with `PlatformScroller.pressAtOnce: true`, and a finger's press on it is not held for
   the 100 ms. A `MouseArea` with `preventStealing: true` then keeps the touch, so the list
   never scrolls from the handle; an item that does not keep its grab still loses the touch
-  to a vertical drag.
+  to a vertical drag. The mark may sit on any item over the handle, also a plain `Item`
+  that takes no input: the scroller only looks at where the press lies.
 - `PlatformScroller.physics` is `PlatformScroller.Platform` unless set: Android's behavior
   on Android, the iOS one everywhere else, desktop included. Set `Bouncing` or `Clamping`
   to have one of them on every platform. With `Clamping`, a list that does not fill the

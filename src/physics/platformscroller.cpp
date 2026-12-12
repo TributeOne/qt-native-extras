@@ -1053,8 +1053,95 @@ void PlatformScroller::trackpadMomentum(double timestamp)
 // reaches it at all (a popup or a page above it takes the press first). A touch press it
 // gets is held: accepted, so the content does not see it, and sent to the window again
 // past every scroller when the press timeout ends or the finger lifts. A mouse press goes
-// on to the content at once. The touch's moves come through the window filter, which feeds
-// the arena and takes the touch from the content's grabber when the drag wins.
+// on to the content at once. The touch's moves come through the window filter (an event
+// filter on the application, see WindowPointerFilter), which feeds the arena and takes the
+// touch from the content's grabber when the drag wins.
+
+// The window's pointer events reach the scrollers in the pressThrough mode through one event
+// filter on the application, not through filters on the window: Qt runs a window's filters
+// last installed first, and a filter installed after a scroller's that delivers the touch
+// itself and consumes it would hide the touch from the scroller (no press held, no moves
+// followed). Qt Quick Controls' overlay does that while a popup is open; it puts its filter
+// on the window when the window's first popup is made (QQuickOverlay::eventFilter). The
+// application's filters run before every filter on an object. It returns at the type check
+// for every other event of the application.
+class WindowPointerFilter : public QObject
+{
+public:
+    static void add(PlatformScroller *scroller)
+    {
+        WindowPointerFilter *filter = instance();
+        if (!filter)
+            return;
+        if (filter->m_scrollers.isEmpty())
+            QCoreApplication::instance()->installEventFilter(filter);
+        filter->m_scrollers.append(scroller);
+    }
+
+    static void remove(PlatformScroller *scroller)
+    {
+        WindowPointerFilter *filter = s_instance;
+        if (!filter || !filter->m_scrollers.removeOne(scroller))
+            return;
+        if (filter->m_scrollers.isEmpty())
+            QCoreApplication::instance()->removeEventFilter(filter);
+    }
+
+    // for the tests (PlatformScroller's friends): how often the filter ran, and the
+    // scrollers it serves
+    static inline quint64 s_calls = 0;
+    static qsizetype scrollerCount() { return s_instance ? s_instance->m_scrollers.size() : 0; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        ++s_calls;
+        switch (event->type()) {
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::TouchCancel:
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseMove:
+        case QEvent::MouseButtonRelease:
+            break;
+        default:
+            return false;
+        }
+        if (!watched->isWindowType())
+            return false;
+        // a copy: a scroller may go away while one of them replays its press
+        const QList<QPointer<PlatformScroller>> scrollers = m_scrollers;
+        for (const QPointer<PlatformScroller> &scroller : scrollers) {
+            if (scroller && scroller->m_filterWindow == watched)
+                scroller->eventFilter(watched, event);
+        }
+        return false;
+    }
+
+private:
+    explicit WindowPointerFilter(QObject *parent) : QObject(parent) { }
+
+    static WindowPointerFilter *instance()
+    {
+        if (!s_instance && QCoreApplication::instance())
+            s_instance = new WindowPointerFilter(QCoreApplication::instance());
+        return s_instance;
+    }
+
+    static inline QPointer<WindowPointerFilter> s_instance;
+    QList<QPointer<PlatformScroller>> m_scrollers;
+};
+
+quint64 PlatformScroller::pointerFilterCalls()
+{
+    return WindowPointerFilter::s_calls;
+}
+
+qsizetype PlatformScroller::pointerFilterScrollers()
+{
+    return WindowPointerFilter::scrollerCount();
+}
 
 void PlatformScroller::setFilterWindow(QQuickWindow *window)
 {
@@ -1064,10 +1151,10 @@ void PlatformScroller::setFilterWindow(QQuickWindow *window)
     m_heldPress.reset();
     m_pendingPress.reset();
     if (m_filterWindow)
-        m_filterWindow->removeEventFilter(this);
+        WindowPointerFilter::remove(this);
     m_filterWindow = window;
     if (window)
-        window->installEventFilter(this);
+        WindowPointerFilter::add(this);
 }
 
 void PlatformScroller::itemChange(ItemChange change, const ItemChangeData &value)
@@ -1113,9 +1200,9 @@ bool PlatformScroller::pressesAtOnce(QPointF scenePos) const
     return false;
 }
 
-// Runs for every event the window gets, at the rate of the touch events: it allocates
-// nothing but the copy of a touch press inside this item, and returns early for anything
-// this scroller does not follow. It never consumes an event.
+// Called by WindowPointerFilter for every pointer event the window gets, before the window's
+// own filters: it allocates nothing but the copy of a touch press inside this item, and
+// returns early for anything this scroller does not follow. It never consumes an event.
 bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
 {
     bool mouse = false;

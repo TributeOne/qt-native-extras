@@ -26,6 +26,7 @@ namespace NativeExtras {
 class PlatformScrollerAttached;
 class PressCatcher;
 class StretchTransform;
+class WindowPointerFilter;
 
 // Scrolls a Flickable/ListView like a Flutter Scrollable, with one of two behaviors
 // (`physics`, see flutterphysics.h):
@@ -57,7 +58,9 @@ class StretchTransform;
 //   are down is not held, and one that lands while a press is held sends that press first.
 // - A mouse press goes on to the content at once (the mouse drag is kept, see
 //   docs/flutter-reference.md section 7.1); if the drag wins, the content loses it.
-// - An event filter on the window follows the touch from there: it feeds the moves to the
+// - A filter on the window's events follows the touch from there (an event filter on the
+//   application, so that it runs before every filter on the window, such as the one of
+//   Qt Quick Controls' overlay while a popup is open): it feeds the moves to the
 //   arena and, when the vertical or the edge drag wins, makes this item the exclusive
 //   grabber, so the content's grabber gets its ungrab (a Button: canceled, no click). It
 //   leaves a touch whose grabber keeps its grab (keepTouchGrab, keepMouseGrab) or is an
@@ -238,6 +241,7 @@ private:
     friend class PressThroughTest;
     friend class TrackpadTest;
     friend class PressCatcher;
+    friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
 
     // the touch sequence after unpacking the Qt event; positions in this item's
@@ -289,6 +293,10 @@ private:
 
     // pressThrough
     void setFilterWindow(QQuickWindow *window);
+    // for the tests: calls of the application's event filter so far, and the scrollers it
+    // serves (WindowPointerFilter)
+    static quint64 pointerFilterCalls();
+    static qsizetype pointerFilterScrollers();
     void syncCatcher();
     // a touch event reaching this item; false: handled as without pressThrough
     bool pressThroughTouch(QTouchEvent *event);
@@ -319,7 +327,7 @@ private:
     void stretchTick(double frameTime);
 
     QPointer<QQuickItem> m_target;
-    QPointer<QQuickWindow> m_filterWindow;        // where the event filter sits
+    QPointer<QQuickWindow> m_filterWindow;        // the window whose pointer events are followed
     PressCatcher *m_catcher = nullptr;
     std::unique_ptr<QPointerEvent> m_pendingPress; // copy of a touch press before delivery
     std::unique_ptr<QPointerEvent> m_heldPress;    // the press held for the press timeout
@@ -422,7 +430,11 @@ class PlatformScrollerAttached : public QObject
     Q_OBJECT
     QML_ANONYMOUS
     // a finger's press inside this item is not held for the press timeout in the
-    // pressThrough mode of a scroller whose target contains the item (a drag handle)
+    // pressThrough mode of a scroller whose target contains the item (a drag handle). The
+    // scroller only checks that the press lies inside a marked item that is visible,
+    // enabled and inside its target; which item then takes the press is up to Qt Quick's
+    // delivery. So the marker may be any Item, also one that takes no input, such as a
+    // plain child or sibling filling the handle. Stacking is not checked.
     Q_PROPERTY(bool pressAtOnce READ pressAtOnce WRITE setPressAtOnce NOTIFY pressAtOnceChanged
                        FINAL)
 

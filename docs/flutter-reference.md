@@ -346,6 +346,19 @@ The port in `pressThrough` mode:
 - The arena is the one in section 3.1: the content's recognizers give up beyond the 18 lp touch slop, then the drag is alone. If nothing in the content took the press, the drag is alone at the first move.
 - While the page ignores pointers (`contentIgnored`: the route is popped or a back swipe runs, ModalRoute's IgnorePointer), a press over the content stops at the scroller: it is neither held nor replayed, and neither the rows nor anything below the list get it. Scrolling under `contentIgnored` is as without `pressThrough` (only the edge strip takes the touch).
 
+How the scroller sees the window's events: the scrollers in this mode follow the window's pointer events through one event filter on the application, not through filters on the window. Qt runs a window's filters last installed first, and Qt Quick Controls' overlay puts a filter on the window when the window's first popup is made which, while the overlay is visible (a popup is open, or the window has any Drawer, even a closed one), delivers every touch itself and consumes it (qquickoverlay.cpp in Qt 6.11.3: the filter installed at 370, the delivery and `return true` at 632-712, the visibility at 321, 330 and 465). A scroller whose window filter was older saw no touch then: no press held, no moves followed. The application's filters run before every object's filters, and this one returns at its type check for every event that is not a touch or a mouse press, move or release. Measured by `benchmarkPointerFilter` (tests/auto/pressthroughtest.cpp): Apple M3, macOS 15.7.7, Qt 6.11.3, Release build, offscreen, the best of 15 interleaved rounds of 20000 events, five runs within 10 % of each other while the machine had a load average of about 31:
+
+| Event | ns per event |
+|---|---|
+| a QEvent::User to a QObject, filter not installed | 12.5 |
+| the same, filter installed | 14.0 |
+| a MouseMove to an empty window, filter not installed | 64.2 |
+| the same, 1 scroller on that window | 72.1 |
+| the same, 20 scrollers on that window | 163.4 |
+| the same, 20 scrollers on another window | 86.5 |
+
+So the filter adds about 1.5 ns to every other event of the application, and a pointer event about 8 ns for the first scroller on its window and 5 ns for each further one (the scroller's own check, which its window filter did before); scrollers on other windows cost about 1 ns each.
+
 What the port does differently, on purpose or for lack of an equivalent:
 - **The mouse.** A mouse press reaches the content at once, without the timeout, and a mouse drag still scrolls; when it wins, the content's press is canceled, so a row looks pressed until the slop is passed. Flutter does not scroll by mouse drag on the desktop (`ScrollBehavior.dragDevices` leaves out the mouse, widgets/scroll_configuration.dart:29-37, 120). Open question: whether the mouse drag stays on macOS.
 - **Long press.** The content's long press is counted by Qt from the replayed press, so 100 ms after the touch down, with Qt's press-and-hold interval (`QStyleHints::mousePressAndHoldInterval`), not Flutter's `kLongPressTimeout` of 500 ms (gestures/constants.dart:29). It belongs to the control and its style, not to the scroller.
@@ -391,7 +404,7 @@ The port: a finger's press that lies inside an item marked with the attached pro
 What the port does differently:
 - **When the handle wins.** Flutter's handle wins at the 18 lp slop. A `MouseArea` with `preventStealing: true` takes the press at once and keeps its grab, so the scroller leaves the touch at the first move (as for any grabber that keeps its grab), and the list never scrolls from the handle even before the slop. For the user the result is the same; starting the item's drag on the press is up to the app.
 - **An item that does not keep its grab.** It gets the press at once, then the scroller's vertical rule decides as for a mouse press: the scroller steals the touch when its drag passes the slop vertically. Flutter's handle wins at the slop in any direction.
-- **Stacking.** The scroller checks only that the press lies inside the marked item, not whether another item above it under the finger takes the press.
+- **Stacking.** The scroller checks only that the press lies inside the marked item, not whether another item above it under the finger takes the press. The other way round, the marker need not take the press itself: any Item works, also a plain one that accepts no input, as a child or a sibling filling the handle; Qt Quick's delivery decides who gets the press.
 
 ## 8. Reference script
 
