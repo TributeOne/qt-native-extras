@@ -14,10 +14,12 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QGuiApplication>
+#include <QScreen>
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
+#include <algorithm>
 #include <atomic>
 
 // 120 Hz on ProMotion devices. Qt 6.11 drives QQuickWindow updates from a CADisplayLink
@@ -138,6 +140,13 @@ void setHighRefreshRateEnabled(bool enabled)
 bool isHighRefreshRateEnabled()
 {
     return g_enabled.load();
+}
+
+double frameInterval(const QScreen *screen)
+{
+    // the screen's highest rate; Qt's display link gets 60 Hz of it unless it was asked for more
+    const double rate = screen ? screen->refreshRate() : 60.0;
+    return 1000.0 / (isHighRefreshRateEnabled() ? rate : std::min(rate, 60.0));
 }
 
 NSArray<CADisplayLink *> *knownDisplayLinks()

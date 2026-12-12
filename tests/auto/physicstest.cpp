@@ -840,7 +840,8 @@ public:
     }
 
     // live-fling: a fling of 3000 lp/s from 1000 on the real frame clock (FrameClock,
-    // sub-ms), logged per frame; writes the CSV and quits when the fling has ended
+    // sub-ms): where it starts, as time 0, then every frame, the first one a refresh later;
+    // writes the CSV and quits when the fling has ended
     static bool liveFling(PlatformScroller *s, double min, const QString &outPath)
     {
         auto *out = new QString(QStringLiteral("# scenario=live-fling min=0 max=%1 viewport=%2 dpr=%3 offset=%4\n"
@@ -851,6 +852,7 @@ public:
         s->m_frameLog = [out, min](double t, double p) {
             *out += QString::number(t, 'g', 10) + ',' + QString::number(p - min, 'g', 10) + '\n';
         };
+        s->m_frameLog(0.0, s->pixels());
         s->goBallistic(3000);
         QObject::connect(s, &PlatformScroller::scrollingChanged, s, [s, out, outPath] {
             s->m_frameLog = {};
@@ -868,8 +870,8 @@ public:
 
 
     // clamping-live-fling: a fling of 5000 lp/s from 400 lp before the end on the real
-    // frame clock, which runs into the bottom edge and stretches the content. Logged per
-    // frame: the fling as "t_ms,pixels", then after "# stretch" the stretch's animation as
+    // frame clock, which runs into the bottom edge and stretches the content. Logged from its
+    // start (time 0) and per frame: the fling as "t_ms,pixels", then after "# stretch" the stretch's animation as
     // "t_ms,stretch" with its own t = 0 at the frame of the impact. Quits when that is done.
     static bool clampingLiveFling(PlatformScroller *s, double min, const QString &outPath)
     {
@@ -897,6 +899,7 @@ public:
                 QTextStream(stdout) << *out;
             QCoreApplication::exit(0);
         };
+        s->m_frameLog(0.0, s->pixels());
         s->goBallistic(5000);
         return true;
     }

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "frameclock.h"
 
+#include "refreshrate.h"
+
+#include <QWindow>
+
 namespace NativeExtras {
 
 FrameClock::FrameClock()
@@ -50,6 +54,11 @@ bool FrameClock::isSubscribed(QObject *owner) const
         if (s.owner == owner)
             return true;
     return false;
+}
+
+double FrameClock::startTime(double firstTick, const QWindow *window)
+{
+    return firstTick - frameInterval(window ? window->screen() : nullptr);
 }
 
 void FrameClock::updateCurrentTime(int)

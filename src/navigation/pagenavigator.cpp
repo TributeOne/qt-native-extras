@@ -1020,7 +1020,7 @@ void PageNavigator::frameTick(double frameTime)
         if (r->removed || !r->controller.isAnimating() || r->tickerSerial != r->controller.simulationSerial())
             continue;
         if (qIsNaN(r->tickerStart))
-            r->tickerStart = frameTime;
+            r->tickerStart = m_testMode ? frameTime : FrameClock::startTime(frameTime, window());
         // for the frame log: the drop after a back swipe, else push or pop
         FrameLog::note(linear() ? FrameLog::Settle
                        : r->controller.status() == Status::Reverse ? FrameLog::Pop : FrameLog::Push);

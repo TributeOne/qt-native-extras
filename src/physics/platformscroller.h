@@ -324,6 +324,7 @@ private:
     friend class ScrollerLifetimeTest;
     friend class ShortContentTest;
     friend class ExactTouchTest;
+    friend class FlingStartTest;
     friend class PressCatcher;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };

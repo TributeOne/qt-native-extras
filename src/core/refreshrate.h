@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
+class QScreen;
+
 namespace NativeExtras {
 
 // The display's high refresh rate (120 Hz on ProMotion iPhones and iPads) for Qt's
@@ -34,5 +36,9 @@ namespace NativeExtras {
 // Call from the main thread.
 void setHighRefreshRateEnabled(bool enabled);
 bool isHighRefreshRateEnabled();
+
+// The time from one frame of Qt to the next on this screen, in ms, as far as the settings
+// say: iOS may still run the display slower, for instance in Low Power Mode.
+double frameInterval(const QScreen *screen);
 
 } // namespace NativeExtras

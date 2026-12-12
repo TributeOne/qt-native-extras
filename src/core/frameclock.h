@@ -7,6 +7,8 @@
 #include <QPointer>
 #include <functional>
 
+class QWindow;
+
 namespace NativeExtras {
 
 // One clock for all Flutter-style animations (PlatformScroller's flings, PageNavigator's
@@ -38,6 +40,13 @@ public:
     // inside a tick: the current frame's time (ms, any origin); outside: the last frame's
     bool inFrame() const { return m_inFrame; }
     double frameTime() const { return m_frameTime; }
+
+    // The time 0 of an animation that was started outside a tick, for its first tick. The
+    // clock ticks after a frame was taken, and what a tick changes is shown by the next one;
+    // Flutter's ticks before its frame. The frame just taken showed where the animation
+    // starts, so that was time 0. Counted from the tick itself it would be shown twice, and
+    // whatever a finger lets go of would stand still for a frame.
+    static double startTime(double firstTick, const QWindow *window);
 
     int duration() const override { return -1; }
 

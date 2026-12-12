@@ -128,6 +128,14 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Physics NativeExtras::Core)
     add_test(NAME exacttouch COMMAND NativeExtrasExactTouchTest -platform offscreen)
 
+    # The frames around the lift of a finger: a fling, the stretch at an edge and a page go on
+    # without a standing frame; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasFlingStartTest flingstarttest.cpp)
+    target_link_libraries(NativeExtrasFlingStartTest PRIVATE
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Navigation NativeExtras::Physics
+        NativeExtras::Core)
+    add_test(NAME flingstart COMMAND NativeExtrasFlingStartTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)

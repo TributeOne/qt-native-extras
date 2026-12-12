@@ -656,7 +656,7 @@ void PlatformScroller::stretchTick(double frameTime)
         return;
     }
     if (qIsNaN(m_stretchStart))
-        m_stretchStart = frameTime;
+        m_stretchStart = m_testMode ? frameTime : FrameClock::startTime(frameTime, window());
     // Flutter's elapsed time is a Duration: whole microseconds
     const double elapsedUs = std::round((frameTime - m_stretchStart) * 1000.0);
     FrameLog::note(FrameLog::Fling);
@@ -813,8 +813,9 @@ void PlatformScroller::frameTick(double frameTime)
         stopClock();
         return;
     }
+    // the tests' frames by hand are the reference's, whose first one is time 0
     if (qIsNaN(m_simStart))
-        m_simStart = frameTime;
+        m_simStart = m_testMode ? frameTime : FrameClock::startTime(frameTime, window());
     // Flutter's elapsed time is a Duration: whole microseconds
     const double elapsedUs = std::round((frameTime - m_simStart) * 1000.0);
     const double t = elapsedUs / 1e6;

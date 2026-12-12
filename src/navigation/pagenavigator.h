@@ -186,6 +186,7 @@ protected:
 
 private:
     friend class RouteTest; // tests/auto/routetest.cpp; not part of the library
+    friend class FlingStartTest; // tests/auto/flingstarttest.cpp
     friend class SystemBack; // systemback_p.h
     using Status = flutter::AnimationStatus;
 
