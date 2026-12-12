@@ -29,6 +29,18 @@ The navigation files above also hold a port of Flutter's page transition on Andr
 transition of `MaterialPageRoute` (`FadeForwardsPageTransitionsBuilder`) and its predictive
 back transition (`PredictiveBackPageTransitionsBuilder`).
 
+The software keyboard's inset follows the Flutter engine (version 3.47.9): how its iOS
+embedding animates the inset along with the keyboard
+(`shell/platform/darwin/ios/framework/Source/FlutterKeyboardInsetManager.mm`). Derived from
+it, with a header saying so:
+
+- `src/shell/keyboardinset_p.h`, `src/shell/keyboardinset.cpp`
+- `tools/keyboard_ref.py`
+
+The engine carries the same license with the copyright line "Copyright 2013 The Flutter
+Authors. All rights reserved." These files also hold a port of the engine's
+`third_party/spring_animation`, see the next section.
+
 Flutter is distributed under the following license:
 
 ```
@@ -57,6 +69,38 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## spring_animation (React Native)
+
+`src/shell/keyboardinset_p.h`, `src/shell/keyboardinset.cpp` and `tools/keyboard_ref.py`
+port the spring curve of the Flutter engine's `third_party/spring_animation`
+(`spring_animation.mm`), which is derived from React Native's
+`Libraries/Animated/animations/SpringAnimation.js`. It is distributed under the following
+license:
+
+```
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Qt

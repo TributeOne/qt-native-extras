@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The automated tests: the host app of the comparison tests, and the Qt Test programs of
 # the media session, the audio session, the background task, the scroller's presses, its
-# trackpad scrolling, its edges under a ListView's own fixups, and its end in mid-work.
+# trackpad scrolling, its edges under a ListView's own fixups and its end in mid-work, and
+# the keyboard's inset.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -112,4 +113,12 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Physics)
     add_test(NAME scrollerlifetime
         COMMAND NativeExtrasScrollerLifetimeTest -platform offscreen)
+
+    # Keyboard's inset: the port of Flutter's iOS keyboard following against
+    # tools/keyboard_ref.py, and the singleton on the frame clock; runs on the offscreen
+    # platform.
+    qt_add_executable(NativeExtrasKeyboardTest keyboardtest.cpp)
+    target_link_libraries(NativeExtrasKeyboardTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Shell NativeExtras::Core)
+    add_test(NAME keyboard COMMAND NativeExtrasKeyboardTest -platform offscreen)
 endif()

@@ -31,6 +31,7 @@ before changing it.
 | [0023](0023-gallery-scenarios-through-qt-quick-uitest.md) | The gallery is driven through scenarios, with qt-quick-uitest |
 | [0024](0024-app-led-audio-session-and-background-time.md) | An app can lead the audio session, and ask for background time |
 | [0025](0025-system-volume-through-the-volume-view.md) | The system's volume is set through the system's volume view |
+| [0026](0026-keyboard-as-an-inset.md) | The keyboard is an inset the app pads with; Qt's window scroll can be turned off |
 
 ## Adding a record
 

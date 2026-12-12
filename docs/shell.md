@@ -325,6 +325,38 @@ with its test backend), not yet next to the system's bars on an iPhone with iOS 
 
 See [decision 0016](decisions/0016-system-scroll-edge-effect.md).
 
+## Keyboard
+
+`Keyboard` (a singleton) gives the software keyboard as an inset of the window, as Flutter
+does with `MediaQuery.viewInsets.bottom`: the page stays where it is, and content that has
+to stay above the keyboard pads itself with `Keyboard.inset`
+([decision 0026](decisions/0026-keyboard-as-an-inset.md)).
+
+```qml
+Component.onCompleted: Keyboard.followsCursor = false
+ListView { anchors.fill: parent; bottomMargin: Keyboard.inset }
+```
+
+| Property | |
+|---|---|
+| `inset` | The height of the part of the window the keyboard covers, in logical pixels. On iOS it moves frame by frame with the keyboard's own animation; only a docked keyboard has one |
+| `targetInset` | The value `inset` moves to |
+| `visible` | Whether a keyboard is shown (also a floating one, which has no inset) |
+| `animationDuration` | The duration of the keyboard's last animation in ms, as the system reports it |
+| `followsCursor` | `true` (the default): Qt's own way on iOS, the whole window moves up for the text cursor. `false`: the window stays; set it before the first text field gets focus |
+
+On iOS the inset is a port of the Flutter engine's keyboard handling: a hidden view is
+animated inside the keyboard notification, where UIKit gives it the keyboard's curve, and
+the spring of that animation is evaluated at each frame of the frame clock, one display
+period ahead (the frame that tick prepares). On other platforms the inset follows
+`QInputMethod::keyboardRectangle` without animation.
+
+Qt 6.11 has no switch for its window scroll. `followsCursor: false` takes Qt's keyboard
+gesture recognizer off the window, which is what Qt's scroll depends on; Qt's gesture that
+hides the keyboard by dragging into it goes with it. Switched off while Qt has the window
+moved, it takes effect once the keyboard has hidden. If a later Qt moves the window anyway,
+a warning is logged once. The adjustment for Slide Over on iPad is not ported.
+
 ## Constraints of the native backend
 
 These come from the experiment the backend was taken from
