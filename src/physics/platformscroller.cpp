@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's scroll gestures and gesture arena (drag start, slop,
-// overscroll friction, fling) and of its Android scroll position (edges, stretch overscroll).
+// overscroll friction, fling), of its Android scroll position (edges, stretch overscroll) and
+// of its trackpad scrolling on macOS (pan-zoom drags, the fast deceleration rate).
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -11,6 +12,7 @@
 #include "frameclock.h"
 #include "framelog.h"
 
+#include <QCoreApplication>
 #include <QLineF>
 #include <QMatrix4x4>
 #include <QOperatingSystemVersion>
@@ -55,6 +57,43 @@ private:
     double m_origin = 0.0;
 };
 
+// pressThrough: a press sent to the window again after the press timeout. It goes past every
+// PlatformScroller (none holds it, none copies it) to the content under it.
+static bool s_replaying = false;
+
+// pressThrough: an empty item below the target's content that takes a press the content
+// did not take, so that it stops in the scrollable instead of going on to what lies below
+// it (Flutter's Scrollable hit-tests as opaque). It then holds the grab and does nothing.
+class PressCatcher : public QQuickItem
+{
+public:
+    explicit PressCatcher(PlatformScroller *scroller) : m_scroller(scroller)
+    {
+        setParent(scroller);
+        setAcceptTouchEvents(true);
+        setAcceptedMouseButtons(Qt::LeftButton);
+        setZ(-1);
+    }
+
+protected:
+    void touchEvent(QTouchEvent *event) override
+    {
+        bool pressed = false;
+        for (const QEventPoint &point : event->points())
+            pressed = pressed || point.state() == QEventPoint::Pressed;
+        event->setAccepted(!pressed || m_scroller->catchesPress());
+    }
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        event->setAccepted(m_scroller->catchesPress());
+    }
+    void mouseMoveEvent(QMouseEvent *event) override { event->accept(); }
+    void mouseReleaseEvent(QMouseEvent *event) override { event->accept(); }
+
+private:
+    PlatformScroller *m_scroller;
+};
+
 PlatformScroller::PlatformScroller(QQuickItem *parent) : QQuickItem(parent)
 {
     setAcceptTouchEvents(true);
@@ -65,6 +104,7 @@ PlatformScroller::~PlatformScroller()
 {
     stopClock();
     FrameClock::instance()->unsubscribe(&m_stretchClock);
+    setFilterWindow(nullptr);
 }
 
 void PlatformScroller::startClock()
@@ -93,7 +133,20 @@ void PlatformScroller::setHitShift(qreal shift)
     m_hitShift = shift;
     if (m_target)
         setX(shift);
+    syncCatcher();
     emit hitShiftChanged();
+}
+
+void PlatformScroller::setPressThrough(bool on)
+{
+    if (on == m_pressThrough)
+        return;
+    cancelTouch(); // a running touch was taken under the other rules
+    m_pressThrough = on;
+    setFilterWindow(on ? window() : nullptr);
+    syncCatcher();
+    syncIndicators();
+    emit pressThroughChanged();
 }
 
 void PlatformScroller::setEdgeGesture(bool enabled, qreal width, QQuickItem *reference)
@@ -138,6 +191,8 @@ bool PlatformScroller::contains(const QPointF &point) const
 
 void PlatformScroller::cancelTouch()
 {
+    m_pressTimer.stop();
+    m_heldPress.reset();
     if (m_touch.state == Touch::None)
         return;
     pointerCancel(m_touch.lastTimestamp);
@@ -179,7 +234,7 @@ void PlatformScroller::setTarget(QQuickItem *target)
         setZ(1);
         connect(target, &QQuickItem::widthChanged, this, &PlatformScroller::syncSize);
         connect(target, &QQuickItem::heightChanged, this, &PlatformScroller::syncSize);
-        syncSize();
+        syncSize(); // and the catcher, which moves to the new target
         const QMetaObject &me = staticMetaObject;
         const QMetaMethod dims = me.method(me.indexOfSlot("onDimensionsChanged()"));
         for (const QMetaProperty &p : { m_contentHeight, m_bottomMargin })
@@ -200,6 +255,7 @@ void PlatformScroller::syncSize()
 {
     if (m_target)
         setSize(m_target->size());
+    syncCatcher();
 }
 
 // The top margin (bar insets) is part of the scrolled content in Flutter's terms (padding):
@@ -398,8 +454,10 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
     }
     if (activity != Activity::Drag)
         m_drag.reset();
-    if (wasScrolling != scrolling())
+    if (wasScrolling != scrolling()) {
         emit scrollingChanged();
+        syncIndicators();
+    }
     // ScrollPosition.beginActivity: leaving a scrolling activity for one that is not sends
     // a ScrollEndNotification; only a drag's carries the finger's velocity
     if (clamping() && wasScrolling && !scrolling()) {
@@ -440,11 +498,16 @@ void PlatformScroller::endDrag(double timestamp)
                                             : m_tracker.estimate(timestamp);
     const double fingerVelocity = verticalFlingVelocity(
             estimate, clamp ? kMinFlingVelocity : kBouncingMinFlingVelocity);
-    const double velocity = m_drag ? m_drag->endVelocity(-fingerVelocity) : 0.0;
-    m_dragEndVelocity = fingerVelocity;
     m_touch.state = Touch::None;
     setKeepTouchGrab(false);
     setKeepMouseGrab(false);
+    finishDrag(fingerVelocity);
+}
+
+void PlatformScroller::finishDrag(double fingerVelocity)
+{
+    const double velocity = m_drag ? m_drag->endVelocity(-fingerVelocity) : 0.0;
+    m_dragEndVelocity = fingerVelocity;
     goBallistic(velocity);
 }
 
@@ -457,7 +520,7 @@ void PlatformScroller::goBallistic(double velocity, double startFrame)
     if (clamping())
         sim = createClampingBallisticSimulation(p, lo, hi, velocity, devicePixelRatio());
     else if (const auto bouncing
-             = createBallisticSimulation(p, lo, hi, velocity, devicePixelRatio()))
+             = createBallisticSimulation(p, lo, hi, velocity, devicePixelRatio(), rate()))
         sim = *bouncing;
     if (!sim) {
         setActivity(Activity::Idle, false);
@@ -551,8 +614,12 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
         startEdgeDrag(scene, timestamp);
         return true;
     }
-    // hit test: a tappable child joins the arena unless the content ignores pointers
-    if (m_tapEnabled && !m_ignorePointer && m_content) {
+    // hit test: a tappable child joins the arena unless the content ignores pointers. With
+    // pressThrough the press goes to the content, which may take it: its recognizers are
+    // in the arena until the first move shows whether anything took it.
+    if (m_pressThrough) {
+        m_touch.tap = !m_ignorePointer && m_content;
+    } else if (m_tapEnabled && !m_ignorePointer && m_content) {
         const QPointF c = mapToItem(m_content, pos);
         m_touch.tap = m_content->childAt(c.x(), c.y()) != nullptr;
     }
@@ -561,6 +628,10 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     m_tracker.addPosition(timestamp, pos.x(), pos.y());
     m_plainTracker.reset();
     m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
+    // a touch: iOS's physics again, and a trackpad gesture still running is left
+    m_fastRate = false;
+    if (m_pan.state == Pan::Dragging)
+        m_pan.state = Pan::Lost;
     hold(); // onDown comes before the arena decides
     // alone in the arena: accepted at once, nothing to drop
     if (!m_touch.tap && !m_touch.edge)
@@ -672,7 +743,7 @@ void PlatformScroller::pointerUp(QPointF pos, double timestamp)
     const bool tap = m_touch.tap;
     rejectTouch();
     m_touch.state = Touch::None;
-    if (tap && m_content) {
+    if (tap && m_content && !m_pressThrough) { // with pressThrough the content saw the tap
         const QPointF c = mapToItem(m_content, m_touch.down);
         if (m_testMode)
             ++m_testTaps;
@@ -716,6 +787,8 @@ void PlatformScroller::rejectTouch()
 
 void PlatformScroller::touchEvent(QTouchEvent *event)
 {
+    if (m_pressThrough && pressThroughTouch(event))
+        return;
     if (event->type() == QEvent::TouchCancel) {
         pointerCancel(m_touch.lastTimestamp);
         event->accept();
@@ -746,12 +819,33 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
 
 void PlatformScroller::touchUngrabEvent()
 {
+    if (m_touch.filtered) {
+        // dropped by this item itself before a replay, or after the touch ended: nothing
+        if (!s_replaying && m_touch.state != Touch::None && m_touch.id != m_mouseTouchId)
+            cancelFilteredTouch();
+        return;
+    }
     pointerCancel(m_touch.lastTimestamp);
 }
 
 // the mouse drags like a finger (handy on macOS); trackpads send wheel events
 void PlatformScroller::mousePressEvent(QMouseEvent *event)
 {
+    if (m_pressThrough && QQuickItem::contains(event->position())) {
+        if (m_touch.state != Touch::None || !pointerDown(event->position(), event->timestamp())) {
+            // taken by nobody: the content ignores pointers (IgnorePointer over the page),
+            // or another touch runs (one at a time)
+            event->accept();
+            return;
+        }
+        m_touch.id = m_mouseTouchId;
+        m_touch.device = event->pointingDevice();
+        m_touch.filtered = true;
+        // no press timeout for the mouse: the press goes on to the content at once, unless
+        // the drag won at once or the content ignores pointers
+        event->setAccepted(m_touch.state != Touch::Possible || !m_touch.tap);
+        return;
+    }
     if (m_touch.state != Touch::None || !pointerDown(event->position(), event->timestamp())) {
         event->ignore();
         return;
@@ -762,24 +856,93 @@ void PlatformScroller::mousePressEvent(QMouseEvent *event)
 
 void PlatformScroller::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_touch.filtered) // the window filter has seen it
+        return;
     if (m_touch.id == m_mouseTouchId)
         pointerMove(event->position(), event->timestamp());
 }
 
 void PlatformScroller::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (m_touch.filtered)
+        return;
     if (m_touch.id == m_mouseTouchId)
         pointerUp(event->position(), event->timestamp());
 }
 
 void PlatformScroller::mouseUngrabEvent()
 {
+    if (m_touch.filtered) {
+        if (m_touch.state != Touch::None && m_touch.id == m_mouseTouchId)
+            cancelFilteredTouch();
+        return;
+    }
     if (m_touch.id == m_mouseTouchId)
         pointerCancel(m_touch.lastTimestamp);
 }
 
-// wheel and trackpad: plain scrolling inside the range, no Flutter physics
+// The phases Qt's macOS backend reports for a trackpad (qnsview_mouse.mm, scrollWheel:):
+// ScrollBegin for NSEventPhaseMayBegin or Began (a MayBegin's Began comes as ScrollUpdate),
+// ScrollUpdate while the fingers move, ScrollEnd when they lift or the gesture is canceled.
+// A gesture with momentum ends differently: if Qt finds the momentum's first event already
+// queued at the lift, it drops the lift and reports the momentum's start as ScrollUpdate,
+// then ScrollMomentum events, then ScrollEnd; if it does not, ScrollEnd at the lift, then
+// ScrollBegin for the momentum's start, ScrollMomentum events and ScrollEnd. Flutter's
+// engine turns the same NSEvents into PointerPanZoomStart, -Update and -End and drops the
+// momentum (FlutterViewController.mm:604-622), and the framework flings itself.
 void PlatformScroller::wheelEvent(QWheelEvent *event)
+{
+    // Qt's timestamps are whole ms (NSEvent.timestamp * 1000)
+    const double timestamp = double(event->timestamp());
+    switch (event->phase()) {
+    case Qt::ScrollBegin:
+        // one pointer at a time, and nothing while the route ignores pointers
+        if (m_touch.state != Touch::None || !m_target || m_contentIgnored) {
+            m_pan = Pan();
+            m_pan.state = Pan::Lost;
+            event->ignore();
+            return;
+        }
+        trackpadBegin(timestamp);
+        event->accept();
+        return;
+    case Qt::ScrollUpdate:
+        if (m_pan.state == Pan::Dragging) {
+            // pixelDelta is NSEvent.scrollingDeltaY, which already follows the system's
+            // scroll direction, as the pan of Flutter's events does (inverted() not needed)
+            trackpadUpdate(event->pixelDelta().y(), timestamp);
+            event->accept();
+            return;
+        }
+        if (m_pan.state == Pan::Lifted) {
+            event->accept();
+            return;
+        }
+        if (m_pan.state == Pan::Lost) {
+            event->ignore();
+            return;
+        }
+        break; // outside a gesture that began here: as a mouse wheel
+    case Qt::ScrollMomentum:
+        if (m_pan.state == Pan::Dragging)
+            trackpadMomentum(timestamp);
+        event->accept(); // the OS's momentum is dropped: the scroller flings itself
+        return;
+    case Qt::ScrollEnd:
+        if (m_pan.state == Pan::Dragging)
+            trackpadEnd(timestamp);
+        event->setAccepted(m_pan.state != Pan::Lost);
+        m_pan = Pan();
+        return;
+    case Qt::NoScrollPhase:
+        break;
+    }
+    plainWheel(event);
+}
+
+// ScrollPositionWithSingleContext.pointerScroll (scroll_position_with_single_context.dart
+// :210-235): within the range, no animation
+void PlatformScroller::plainWheel(QWheelEvent *event)
 {
     if (m_touch.state != Touch::None || !m_target || m_contentIgnored) {
         event->ignore();
@@ -787,10 +950,368 @@ void PlatformScroller::wheelEvent(QWheelEvent *event)
     }
     const double delta = !event->pixelDelta().isNull() ? event->pixelDelta().y()
                                                        : event->angleDelta().y() / 120.0 * 60.0;
+    if (m_pan.state == Pan::Dragging)
+        m_pan.state = Pan::Lost;
     setActivity(Activity::Idle, false);
     FrameLog::note(FrameLog::Drag);
     setPixels(std::clamp(pixels() - delta, minExtent(), maxExtent()));
     event->accept();
+}
+
+// PointerPanZoomStartEvent: the vertical drag recognizer is the only one that takes a
+// pan-zoom (a tap's does not, recognizer.dart:226, monodrag.dart:441-448), so it is alone
+// in the arena, which closes with the start event (gestures/binding.dart:529-530) and gives
+// it the win (arena.dart:254-255): onDown (the hold), then onStart without a slop
+// (monodrag.dart:796-815). The tracker takes the pan from the start, which is (0, 0)
+// (monodrag.dart:656-667).
+void PlatformScroller::trackpadBegin(double timestamp)
+{
+    std::optional<Pan::Held> held;
+    if (m_activity == Activity::Ballistic && m_sim)
+        held = Pan::Held { *m_sim, m_simStart, m_simLastT, m_ignorePointer, m_fastRate };
+    m_pan = Pan();
+    m_pan.state = Pan::Dragging;
+    m_pan.held = std::move(held);
+    m_panTracker.reset();
+    m_panTracker.addPosition(timestamp, 0.0, 0.0);
+    m_plainTracker.reset();
+    m_plainTracker.addPosition(timestamp, 0.0, 0.0);
+    hold();
+    // the physics of macOS from here on (widgets/scroll_configuration.dart:230-232, 249-250)
+    m_fastRate = true;
+    // ScrollPositionWithSingleContext.drag: the same carried momentum and start threshold
+    // as a touch's drag (both rates), but a trackpad's drag does not ignore pointers
+    // (scroll_activity.dart:538)
+    const bool clamp = clamping();
+    const double carried = clamp ? 0.0 : carriedMomentum(m_heldVelocity);
+    m_heldVelocity = 0.0;
+    setActivity(Activity::Drag, false);
+    m_drag.emplace(timestamp, carried, !clamp);
+}
+
+// PointerPanZoomUpdateEvent: panDelta is the update's delta (monodrag.dart:672-676)
+void PlatformScroller::trackpadUpdate(double dy, double timestamp)
+{
+    m_pan.moved = true;
+    m_pan.y += dy;
+    m_panTracker.addPosition(timestamp, 0.0, m_pan.y);
+    m_plainTracker.addPosition(timestamp, 0.0, m_pan.y);
+    const double offset = m_drag ? m_drag->update(dy, timestamp) : 0.0;
+    if (offset == 0.0)
+        return;
+    FrameLog::note(FrameLog::Drag);
+    const double p = pixels();
+    if (clamping()) {
+        clampedMove(p - offset, 0.0, true);
+    } else {
+        setPixels(p - applyPhysicsToUserOffset(p, minExtent(), maxExtent(), viewport(), offset,
+                                               rate()));
+    }
+}
+
+// PointerPanZoomEndEvent: DragGestureRecognizer._checkEnd (monodrag.dart:875-900) with the
+// physics' fling limits (widgets/scrollable.dart:799-801), then ScrollDragController.end
+void PlatformScroller::trackpadEnd(double timestamp)
+{
+    m_pan = Pan();
+    if (m_activity != Activity::Drag)
+        return; // a touch or a wheel took over
+    const bool clamp = clamping();
+    const VelocityEstimate estimate = clamp ? m_plainTracker.estimate(timestamp)
+                                            : m_panTracker.estimate(timestamp);
+    const double maxVelocity = !clamp && rate() == DecelerationRate::Fast ? kMaxFlingVelocityFast
+                                                                          : kMaxFlingVelocity;
+    finishDrag(verticalFlingVelocity(
+            estimate, clamp ? kMinFlingVelocity : kBouncingMinFlingVelocity, maxVelocity));
+}
+
+void PlatformScroller::trackpadMomentum(double timestamp)
+{
+    if (!m_pan.moved && m_pan.held) {
+        // the ScrollBegin was the start of the momentum of the gesture before, which has
+        // flung already: its fling goes on with its own time base, as if it was not held
+        Pan::Held held = std::move(*m_pan.held);
+        m_pan = Pan();
+        m_pan.state = Pan::Lifted;
+        m_fastRate = held.fast;
+        setActivity(Activity::Ballistic, held.ignorePointer);
+        m_sim = std::move(held.sim);
+        m_simStart = held.start;
+        m_simLastT = held.lastT;
+        m_heldVelocity = 0.0;
+        if (!m_testMode)
+            startClock();
+        return;
+    }
+    trackpadEnd(timestamp);
+    m_pan.state = Pan::Lifted;
+}
+
+// ---------------------------------------------------------------- pressThrough
+//
+// The scroller stays the hit target over the content, so Qt Quick decides whether a press
+// reaches it at all (a popup or a page above it takes the press first). A touch press it
+// gets is held: accepted, so the content does not see it, and sent to the window again
+// past every scroller when the press timeout ends or the finger lifts. A mouse press goes
+// on to the content at once. The touch's moves come through the window filter, which feeds
+// the arena and takes the touch from the content's grabber when the drag wins.
+
+void PlatformScroller::setFilterWindow(QQuickWindow *window)
+{
+    if (window == m_filterWindow)
+        return;
+    m_pressTimer.stop();
+    m_heldPress.reset();
+    m_pendingPress.reset();
+    if (m_filterWindow)
+        m_filterWindow->removeEventFilter(this);
+    m_filterWindow = window;
+    if (window)
+        window->installEventFilter(this);
+}
+
+void PlatformScroller::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickItem::itemChange(change, value);
+    if (change == ItemSceneChange && m_pressThrough) {
+        cancelTouch();
+        setFilterWindow(value.window);
+    }
+}
+
+void PlatformScroller::syncCatcher()
+{
+    if (!m_pressThrough || !m_target) {
+        if (m_catcher)
+            m_catcher->setVisible(false);
+        return;
+    }
+    if (!m_catcher)
+        m_catcher = new PressCatcher(this);
+    m_catcher->setParentItem(m_target); // below the content item, which has z 0
+    m_catcher->setVisible(true);
+    m_catcher->setPosition(QPointF(m_hitShift, 0));
+    m_catcher->setSize(m_target->size());
+}
+
+bool PlatformScroller::catchesPress() const
+{
+    return m_pressThrough && m_touch.filtered && m_touch.state == Touch::Possible;
+}
+
+// Runs for every event the window gets, at the rate of the touch events: it allocates
+// nothing but the copy of a touch press inside this item, and returns early for anything
+// this scroller does not follow. It never consumes an event.
+bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
+{
+    bool mouse = false;
+    switch (event->type()) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+    case QEvent::TouchCancel:
+        break;
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonRelease:
+        mouse = true;
+        break;
+    default:
+        return false;
+    }
+    if (watched != m_filterWindow || s_replaying)
+        return false;
+    // the copy of the last press: still here, so this item was not hit by it
+    m_pendingPress.reset();
+    auto *pe = static_cast<QPointerEvent *>(event);
+    // a mouse event made from a touch: the touch itself is followed
+    if (mouse && pe->pointingDevice()->type() != QInputDevice::DeviceType::Mouse)
+        return false;
+    if (!m_touch.filtered || m_touch.state == Touch::None) {
+        // a lone finger's press inside this item is copied before Qt Quick delivers it, so
+        // pressThroughTouch() can hold it if the press reaches this item
+        if (event->type() == QEvent::TouchBegin && pe->pointCount() == 1 && isVisible()
+            && QQuickItem::contains(mapFromScene(pe->point(0).scenePosition()))) {
+            m_pendingPress.reset(pe->clone());
+        }
+        return false;
+    }
+    if (mouse != (m_touch.id == m_mouseTouchId) || pe->pointingDevice() != m_touch.device)
+        return false;
+    if (event->type() == QEvent::TouchCancel) {
+        cancelFilteredTouch();
+        return false;
+    }
+    const QEventPoint *point = nullptr;
+    for (const QEventPoint &p : pe->points()) {
+        if (mouse || p.id() == m_touch.id) {
+            point = &p;
+            break;
+        }
+    }
+    // another finger: the held press goes first, so its events keep their order
+    if (m_heldPress && pe->pointCount() > 1 && !replayPress())
+        return false;
+    if (!point)
+        return false;
+    const double timestamp = point->timestamp();
+    const QPointF pos = mapFromScene(point->scenePosition());
+    switch (point->state()) {
+    case QEventPoint::Updated:
+        if (m_touch.state != Touch::Possible) {
+            pointerMove(pos, timestamp); // nothing for a touch left to the content (Done)
+            return false;
+        }
+        if (!m_heldPress) {
+            QObject *grabber = pe->exclusiveGrabber(*point);
+            if (grabber && grabber != this && grabber != m_catcher) {
+                // like Flickable: an input handler's grab, or an item that keeps its grab
+                auto *item = qobject_cast<QQuickItem *>(grabber);
+                if (!item || item->keepTouchGrab() || item->keepMouseGrab()) {
+                    leaveTouch(timestamp);
+                    return false;
+                }
+            } else if (m_touch.tap && pe->passiveGrabbers(*point).isEmpty()) {
+                m_touch.tap = false; // the content took nothing: the drag is alone
+            }
+        }
+        pointerMove(pos, timestamp);
+        if (m_touch.state == Touch::Dragging || m_touch.state == Touch::Edge)
+            stealTouch(pe, *point);
+        return false;
+    case QEventPoint::Released:
+        // a press still held reaches the content first, then this release follows it
+        if (m_heldPress && !replayPress())
+            return false;
+        if (m_touch.state == Touch::Done)
+            m_touch.state = Touch::None;
+        else
+            pointerUp(pos, timestamp);
+        return false;
+    default:
+        return false;
+    }
+}
+
+bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
+{
+    if (s_replaying) { // a replayed press goes on to the content
+        event->ignore();
+        return true;
+    }
+    if (m_touch.filtered && m_touch.state != Touch::None) {
+        event->accept(); // the window filter follows this touch; this item is its grabber
+        return true;
+    }
+    const QEventPoint *press = nullptr;
+    for (const QEventPoint &p : event->points()) {
+        if (p.state() == QEventPoint::Pressed)
+            press = &p;
+    }
+    if (!press)
+        return false;
+    const QPointF pos = mapFromScene(press->scenePosition());
+    if (!QQuickItem::contains(pos))
+        return false; // the edge strip outside this item: as without pressThrough
+    std::unique_ptr<QPointerEvent> copy = std::move(m_pendingPress);
+    if (!pointerDown(pos, press->timestamp())) {
+        // the content ignores pointers: the press stops here, the rows and what lies below
+        // the list do not get it (Flutter's IgnorePointer over the page); nothing is held
+        event->accept();
+        return true;
+    }
+    m_touch.id = press->id();
+    m_touch.device = event->pointingDevice();
+    m_touch.filtered = true;
+    if (m_touch.state != Touch::Possible || !m_touch.tap) {
+        // the drag won at touch down, or the content ignores pointers (a fling runs): the
+        // content never sees this touch
+        event->accept();
+        return true;
+    }
+    if (copy && event->type() == QEvent::TouchBegin && copy->point(0).id() == press->id()) {
+        // held until the press timeout or the lift; accepted, so the content does not get
+        // it now, and this item holds the grab
+        m_heldPress = std::move(copy);
+        m_pressTimer.start(int(kPressTimeoutMs), this);
+        event->accept();
+        return true;
+    }
+    event->ignore(); // a finger that joins others: no timeout
+    return true;
+}
+
+void PlatformScroller::timerEvent(QTimerEvent *event)
+{
+    if (event->timerId() == m_pressTimer.timerId())
+        replayPress();
+    else
+        QQuickItem::timerEvent(event);
+}
+
+// Flutter's tap recognizer sends its tap down when the deadline passes or when the arena
+// is swept at the up (recognizer.dart:690-691, tap.dart:343-353, arena.dart:157-178)
+bool PlatformScroller::replayPress()
+{
+    m_pressTimer.stop();
+    const std::unique_ptr<QPointerEvent> press = std::move(m_heldPress);
+    QQuickWindow *window = m_filterWindow;
+    if (!press || !window)
+        return true;
+    const QPointer<PlatformScroller> self(this);
+    s_replaying = true;
+    // this item's grab from holding the press goes first, so the content can take it
+    const QEventPoint &point = press->point(0);
+    if (press->exclusiveGrabber(point) == this)
+        press->setExclusiveGrabber(point, nullptr);
+    QCoreApplication::sendEvent(window, press.get());
+    s_replaying = false;
+    return !self.isNull();
+}
+
+void PlatformScroller::stealTouch(QPointerEvent *event, const QEventPoint &point)
+{
+    // a held press is dropped: the content never saw the touch, and this item holds it
+    m_pressTimer.stop();
+    m_heldPress.reset();
+    // the content's grabber gets its ungrab (a Button: canceled, no click)
+    if (event->exclusiveGrabber(point) != this)
+        event->setExclusiveGrabber(point, this);
+}
+
+void PlatformScroller::leaveTouch(double timestamp)
+{
+    pointerCancel(timestamp);
+    m_touch.state = Touch::Done; // until the finger lifts: one finger at a time
+}
+
+void PlatformScroller::cancelFilteredTouch()
+{
+    m_pressTimer.stop();
+    m_heldPress.reset();
+    pointerCancel(m_touch.lastTimestamp);
+    m_touch.state = Touch::None;
+}
+
+// Qt Quick Controls show a Flickable's scroll indicator and scroll bar while it moves; the
+// target does not move by itself here, so the scroller sets them active while it drags or
+// flings (a spring back included). Their style fades them. They update `active` only when
+// the Flickable's moving changes (a scroll bar also on its own press and hover), so the
+// value set here stays.
+void PlatformScroller::syncIndicators()
+{
+    const bool active = m_pressThrough && scrolling() && m_target;
+    if (active == m_indicatorsActive)
+        return;
+    m_indicatorsActive = active;
+    if (!m_target)
+        return;
+    for (QQuickItem *child : m_target->childItems()) {
+        if ((child->inherits("QQuickScrollIndicator") || child->inherits("QQuickScrollBar"))
+            && child->property("orientation").toInt() == Qt::Vertical) {
+            child->setProperty("active", active);
+        }
+    }
 }
 
 } // namespace NativeExtras

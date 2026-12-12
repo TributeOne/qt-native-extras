@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The automated tests: the host app of the comparison tests, and the Qt Test programs of
-# the media session, the audio session and the background task.
+# the media session, the audio session, the background task, the scroller's presses and its
+# trackpad scrolling.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -82,4 +83,18 @@ if(NOT IOS AND NOT ANDROID)
     target_link_libraries(NativeExtrasBackgroundTaskTest PRIVATE
         Qt6::Test NativeExtras::Background)
     add_test(NAME backgroundtask COMMAND NativeExtrasBackgroundTaskTest)
+
+    # PlatformScroller's pressThrough mode under real touch and mouse events in a window,
+    # with Qt Quick Controls as rows; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasPressThroughTest pressthroughtest.cpp)
+    target_link_libraries(NativeExtrasPressThroughTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics)
+    add_test(NAME pressthrough COMMAND NativeExtrasPressThroughTest -platform offscreen)
+
+    # PlatformScroller's trackpad scrolling under wheel events with phases, as Qt's macOS
+    # backend reports them; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasTrackpadTest trackpadtest.cpp)
+    target_link_libraries(NativeExtrasTrackpadTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics)
+    add_test(NAME trackpad COMMAND NativeExtrasTrackpadTest -platform offscreen)
 endif()

@@ -18,7 +18,8 @@ Ported files (line numbers: see docs/flutter-reference.md):
   physics/tolerance.dart             Tolerance
   gestures/constants.dart            kTouchSlop, kMinFlingVelocity, kMaxFlingVelocity
   gestures/monodrag.dart             isFlingGesture/considerFling (clamping), slop
-  gestures/velocity_tracker.dart     IOSScrollViewFlingVelocityTracker, VelocityTracker (LSQ)
+  gestures/velocity_tracker.dart     IOSScrollViewFlingVelocityTracker, MacOSScrollViewFlingVelocityTracker,
+                                     VelocityTracker (LSQ)
   gestures/lsq_solver.dart           LeastSquaresSolver
   cupertino/route.dart               CupertinoPageTransition, back gesture, shadow, barrier color
   animation/curves.dart              Cubic, ThreePointCubic, FlippedCurve, curve constants
@@ -46,6 +47,11 @@ Android scrolling (the commands clamping-fling, clamping-drag and stretch; the b
 Cross-checked (2026-12-01) with `flutter test` against the real SDK classes and a default
 MaterialApp with a ListView in a widget test: positions deviate by at most 1.4e-10 lp, the
 stretch by at most 6.4e-17 (docs/flutter-reference.md, section 16.3).
+
+macOS trackpad scrolling (--rate fast of overdrag and fling, the macos_* columns of velocity) uses
+BouncingScrollPhysics(decelerationRate: fast) and MacOSScrollViewFlingVelocityTracker, as
+widgets/scroll_configuration.dart:217-218, 230-232, 249-250 choose them on macOS; the drag is a
+pan-zoom (docs/flutter-reference.md, section 18). Not cross-checked with `flutter test`.
 
 Usage: python3 tools/flutter_ref.py <cmd> [options]   (--help per command)
 Output: CSV on stdout (first column t_ms), summary on stderr.
@@ -531,11 +537,16 @@ class DragController:
 
 
 # ---------------------------------------------------------------- Velocity tracker
-def ios_velocity_estimate(samples):
+IOS_TRACKER_WEIGHTS = (0.6, 0.35, 0.05)     # velocity_tracker.dart:366-369
+MACOS_TRACKER_WEIGHTS = (0.15, 0.65, 0.2)   # velocity_tracker.dart:436-439
+
+
+def ios_velocity_estimate(samples, weights=IOS_TRACKER_WEIGHTS):
     """IOSScrollViewFlingVelocityTracker.getVelocityEstimate, velocity_tracker.dart:295-397.
 
     samples: list of (t_s, pos) in order; only the last 20 count.
     The caller must apply the 40 ms stopwatch rule (line 350) (wall clock since the last sample).
+    weights: of the pairs from old to new (MacOSScrollViewFlingVelocityTracker differs only in them).
     Returns (velocity_px_s, offset_px).
     """
     buf = samples[-20:]
@@ -548,8 +559,15 @@ def ios_velocity_estimate(samples):
         dt_us = round((buf[e][0] - buf[s][0]) * 1e6)
         return (buf[e][1] - buf[s][1]) * 1000 / (dt_us / 1000) if dt_us > 0 else 0.0
 
-    v = vel_at(-2) * 0.6 + vel_at(-1) * 0.35 + vel_at(0) * 0.05
+    v = vel_at(-2) * weights[0] + vel_at(-1) * weights[1] + vel_at(0) * weights[2]
     return v, buf[-1][1] - buf[0][1]
+
+
+def macos_velocity_estimate(samples):
+    """MacOSScrollViewFlingVelocityTracker.getVelocityEstimate, velocity_tracker.dart:416-470:
+    the iOS rule with the weights 0.15/0.65/0.2. For a trackpad the samples are the pan of the
+    pan-zoom events, (0, 0) at the start (monodrag.dart:656-667)."""
+    return ios_velocity_estimate(samples, MACOS_TRACKER_WEIGHTS)
 
 
 def lsq_velocity_estimate(samples):
@@ -1094,8 +1112,11 @@ def cmd_velocity(a):
         samples.append((float(t) / 1000.0, float(p)))
     vi, oi = ios_velocity_estimate(samples)
     vl, ol = lsq_velocity_estimate(samples)
-    out([(samples[-1][0] * 1000.0, vi, oi, gesture_fling_velocity(vi, oi), vl, ol)],
-        ["t_ms", "ios_v", "ios_offset", "scroll_fling_v_ios", "lsq_v", "lsq_offset"])
+    vm, om = macos_velocity_estimate(samples)
+    out([(samples[-1][0] * 1000.0, vi, oi, gesture_fling_velocity(vi, oi), vl, ol,
+          vm, om, gesture_fling_velocity(vm, om, "fast"))],
+        ["t_ms", "ios_v", "ios_offset", "scroll_fling_v_ios", "lsq_v", "lsq_offset",
+         "macos_v", "macos_offset", "scroll_fling_v_macos"])
 
 
 CLAMPING_HEADER = ["t_ms", "pixels", "velocity", "phase", "stretch"]
@@ -1190,6 +1211,32 @@ def cmd_stretch(a):
     peak = max(rows, key=lambda r: abs(r[1]))
     info(f"# {what}; peak {peak[1]:.6f} at {peak[0]:.0f} ms (scale {peak[2]:.6f} from the "
          f"{stretch_scale(peak[1])[1]}), at rest after {rows[-1][0]:.0f} ms")
+
+
+def _selftest_fast(check):
+    """The fast deceleration rate and the tracker of macOS (trackpad scrolling)."""
+    s = FAST_SPRING
+    check("Fast spring 0.3/75/1.3 is overdamped", s.damping ** 2 - 4 * s.mass * s.stiffness > 0, f"c={s.damping:.4f}")
+    fr = FrictionSimulation(FRICTION_DRAG, 0.0, 3000.0, constant_deceleration=CONSTANT_DECELERATION["fast"])
+    check("Fast fling 3000: stops where dx = 0, before the normal one",
+          abs(fr.dx(fr._final_time - 1e-9)) < 1e-3 and fr.x(fr._final_time + 1.0) == fr.final_x
+          and fr.final_x < 3000 / -math.log(FRICTION_DRAG), f"{fr.final_x:.2f} lp at {fr._final_time*1000:.1f} ms")
+    neg = FrictionSimulation(FRICTION_DRAG, 0.0, -3000.0, constant_deceleration=CONSTANT_DECELERATION["fast"])
+    check("Fast fling: the deceleration follows the velocity's sign", abs(neg.final_x + fr.final_x) < 1e-9)
+    rows, sim = run_ballistic(4900, 0, 5000, 3000, 0.001, rate="fast")
+    check("Fast fling past the edge ends exactly at max with the fast spring",
+          rows[-1][1] == 5000.0 and sim.spring is FAST_SPRING)
+    g = 0.26 * (1 - 100 / 932) ** 2
+    check("Fast friction 0.26*(1-100/932)^2 at 100 lp overscroll",
+          abs(apply_physics_to_user_offset(-100, 0, 5000, 932, 1.0, "fast") - g) < 1e-12)
+    check("Fast rate eases back 1:1", apply_physics_to_user_offset(-100, 0, 5000, 932, -5.0, "fast") == -5.0)
+    check("Fast fling v is clamped at 64000", gesture_fling_velocity(-90000, -100, "fast") == 64000.0)
+    smp = [(i * 0.008, i * 10.0) for i in range(10)]
+    check("macOS tracker, constant motion 1250 lp/s", abs(macos_velocity_estimate(smp)[0] - 1250) < 1e-6)
+    # pair velocities 1000, 2000, 4000 lp/s (old to new): 0.15/0.65/0.2 against 0.6/0.35/0.05
+    smp = [(0.0, 0.0), (0.010, 10.0), (0.020, 30.0), (0.030, 70.0)]
+    check("macOS tracker weights 0.15/0.65/0.2", abs(macos_velocity_estimate(smp)[0] - 2250.0) < 1e-9
+          and abs(ios_velocity_estimate(smp)[0] - 1500.0) < 1e-9)
 
 
 def _selftest_clamping(check):
@@ -1489,6 +1536,7 @@ def cmd_selftest(_a):
     check("iOS tracker, constant motion 1250 lp/s", abs(ios_velocity_estimate(smp)[0] - 1250) < 1e-6)
     check("LSQ tracker, constant motion 1250 lp/s", abs(lsq_velocity_estimate(smp)[0] - 1250) < 1e-6)
     check("Fling v is clamped", gesture_fling_velocity(-20000, -100) == 8000.0)
+    _selftest_fast(check)
     _selftest_clamping(check)
     _selftest_android_route(check)
     info("SELFTEST " + ("PASSED" if ok else "FAILED"))

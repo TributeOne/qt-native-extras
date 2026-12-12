@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's scroll physics: on iOS BouncingScrollPhysics
-// with its friction and spring simulations and velocity tracking, on Android
+// with its friction and spring simulations and velocity tracking (and the fast deceleration
+// rate and velocity tracker of macOS, for trackpad scrolling), on Android
 // ClampingScrollPhysics with its fling simulation, the plain velocity tracker and the
 // stretch of the StretchingOverscrollIndicator.
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
@@ -17,7 +18,8 @@
 #include <variant>
 
 // Port of Flutter 3.41.7's iOS scroll physics (BouncingScrollPhysics, decelerationRate
-// normal) and, in the last part of this file, of its Android scroll behavior, following
+// normal, and the fast rate macOS uses) and, in the last part of this file, of its Android
+// scroll behavior, following
 // docs/flutter-reference.md and tools/flutter_ref.py line by line. No Qt in
 // here: PlatformScroller feeds it touch deltas and frame times and writes the result back.
 // Units: logical pixels, seconds for simulations, milliseconds for event timestamps.
@@ -28,6 +30,9 @@ namespace flutter {
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
 constexpr double kTouchSlop = 18.0;                 // gestures/constants.dart:65
+// kPressTimeout, in ms: a tap recognizer's deadline before it sends tap down while the
+// arena is undecided (gestures/constants.dart:14, tap.dart:212, recognizer.dart:690-691)
+constexpr double kPressTimeoutMs = 100.0;
 constexpr double kMinFlingVelocity = 50.0;          // gestures/constants.dart:90
 constexpr double kMaxFlingVelocity = 8000.0;        // gestures/constants.dart:95
 constexpr double kBouncingMinFlingVelocity = kMinFlingVelocity * 2.0; // scroll_physics.dart:777
@@ -36,6 +41,13 @@ constexpr double kDragStartMotionThreshold = 3.5;   // scroll_physics.dart:801
 constexpr double kFrictionBase = 0.52;              // scroll_physics.dart:703-706 (normal)
 constexpr double kFrictionDrag = 0.135;             // scroll_simulation.dart:53
 constexpr double kMaxSpringTransferVelocity = 5000.0; // scroll_simulation.dart:81
+
+// ScrollDecelerationRate (scroll_physics.dart:33-42): normal is iOS's, fast the one of
+// BouncingScrollPhysics on macOS (widgets/scroll_configuration.dart:230-232, 249-250)
+enum class DecelerationRate { Normal, Fast };
+constexpr double kFrictionBaseFast = 0.26;          // scroll_physics.dart:704
+constexpr double kConstantDecelerationFast = 1400.0; // scroll_physics.dart:765 (normal: 0)
+constexpr double kMaxFlingVelocityFast = kMaxFlingVelocity * 8.0; // scroll_physics.dart:805
 
 // ScrollDragController (scroll_activity.dart:302-319), in ms
 constexpr double kMomentumRetainStationaryMs = 20.0;
@@ -55,14 +67,16 @@ struct Tolerance {
 };
 Tolerance toleranceFor(double devicePixelRatio);
 
-// physics/friction_simulation.dart:35-165 (constantDeceleration 0 on iOS)
+// physics/friction_simulation.dart:35-165 (constantDeceleration 0 on iOS, 1400 with the fast
+// rate)
 class FrictionSimulation
 {
 public:
-    FrictionSimulation(double drag, double position, double velocity);
+    FrictionSimulation(double drag, double position, double velocity,
+                       double constantDeceleration = 0.0);
     double x(double t) const;
     double dx(double t) const;
-    double finalX() const { return m_x - m_v / m_dragLog; }
+    double finalX() const; // friction_simulation.dart:137-142
     double timeAtX(double x) const;
     bool isDone(double t) const { return std::abs(dx(t)) < tolerance.velocity; }
     Tolerance tolerance;
@@ -72,6 +86,7 @@ private:
     double m_dragLog;
     double m_x;
     double m_v;
+    double m_constantDeceleration; // times the sign of the velocity (:50)
     double m_finalTime = kInf; // must be inf while the constructor runs Newton on dx
 };
 
@@ -106,7 +121,8 @@ class BouncingScrollSimulation
 {
 public:
     BouncingScrollSimulation(double position, double velocity, double leading, double trailing,
-                             const SpringDescription &spring, const Tolerance &tolerance);
+                             const SpringDescription &spring, const Tolerance &tolerance,
+                             double constantDeceleration = 0.0);
     double x(double t) const;
     double dx(double t) const;
     bool isDone(double t) const;
@@ -123,17 +139,21 @@ private:
 };
 
 extern const SpringDescription kDefaultSpring; // scroll_physics.dart:411-415: 0.5, 100, ratio 1.1
+extern const SpringDescription kFastSpring;    // scroll_physics.dart:810-813: 0.3, 75, ratio 1.3
 
 inline bool outOfRange(double pixels, double min, double max) { return pixels < min || pixels > max; }
 
 // BouncingScrollPhysics.applyPhysicsToUserOffset (scroll_physics.dart:701-748)
-double applyPhysicsToUserOffset(double pixels, double min, double max, double viewport, double offset);
+double applyPhysicsToUserOffset(double pixels, double min, double max, double viewport,
+                                double offset, DecelerationRate rate = DecelerationRate::Normal);
 // BouncingScrollPhysics.carriedMomentum (scroll_physics.dart:793-796)
 double carriedMomentum(double existingVelocity);
 // BouncingScrollPhysics.createBallisticSimulation (scroll_physics.dart:754-771);
 // empty when Flutter would go idle
-std::optional<BouncingScrollSimulation> createBallisticSimulation(double pixels, double min, double max,
-                                                                  double velocity, double devicePixelRatio);
+std::optional<BouncingScrollSimulation>
+createBallisticSimulation(double pixels, double min, double max, double velocity,
+                          double devicePixelRatio,
+                          DecelerationRate rate = DecelerationRate::Normal);
 
 // ScrollDragController.update/end (scroll_activity.dart:334-442): start threshold and
 // carried momentum. Timestamps in ms. startThreshold false: physics without a
@@ -155,7 +175,8 @@ private:
     std::optional<double> m_offsetSinceLastStop; // empty = threshold already broken
 };
 
-// IOSScrollViewFlingVelocityTracker (velocity_tracker.dart:295-397), both axes
+// IOSScrollViewFlingVelocityTracker (velocity_tracker.dart:295-397), both axes; with other
+// weights MacOSScrollViewFlingVelocityTracker (:416-470)
 struct VelocityEstimate {
     double vx = 0, vy = 0;           // lp/s, finger direction
     double offsetX = 0, offsetY = 0; // newest minus oldest sample
@@ -164,6 +185,14 @@ struct VelocityEstimate {
 class IOSVelocityTracker
 {
 public:
+    // of the velocities between the samples, from the oldest pair of the last four samples
+    // to the newest
+    struct Weights {
+        double oldest, middle, newest;
+    };
+    static constexpr Weights kIOSWeights { 0.6, 0.35, 0.05 }; // velocity_tracker.dart:366-369
+
+    explicit IOSVelocityTracker(Weights weights = kIOSWeights) : m_weights(weights) {}
     void reset();
     void addPosition(double timestampMs, double x, double y);
     // nowMs stands in for Flutter's stopwatch since the last sample (the 40 ms rule)
@@ -174,16 +203,28 @@ public:
 private:
     struct Sample { double t, x, y; };
     void velocityAt(int k, double &vx, double &vy) const;
+    Weights m_weights;
     std::array<Sample, kTrackerSamples> m_samples {};
     int m_index = 0;
     int m_count = 0;
 };
 
+// The tracker of a Scrollable on macOS (widgets/scroll_configuration.dart:217-218): the iOS
+// rule with other weights (velocity_tracker.dart:416-440)
+class MacOSVelocityTracker : public IOSVelocityTracker
+{
+public:
+    static constexpr Weights kMacOSWeights { 0.15, 0.65, 0.2 }; // velocity_tracker.dart:436-439
+    MacOSVelocityTracker() : IOSVelocityTracker(kMacOSWeights) {}
+};
+
 // VerticalDragGestureRecognizer.isFlingGesture/considerFling (monodrag.dart:942-962):
-// primary (vertical) finger velocity, 0 if not a fling, else clamped. minFlingVelocity is
-// the physics' (Bouncing 100, Clamping 50); distance and maximum are the same for both.
+// primary (vertical) finger velocity, 0 if not a fling, else clamped. minFlingVelocity and
+// maxFlingVelocity are the physics' (Bouncing 100, Clamping 50; the fast rate 64000, else
+// 8000, widgets/scrollable.dart:799-801); the distance is the same for all.
 double verticalFlingVelocity(const VelocityEstimate &estimate,
-                             double minFlingVelocity = kBouncingMinFlingVelocity);
+                             double minFlingVelocity = kBouncingMinFlingVelocity,
+                             double maxFlingVelocity = kMaxFlingVelocity);
 
 // ---------------------------------------------------------------- Android
 //

@@ -13,6 +13,10 @@ one run of events and frames that the CSV describes; it is replayed with flutter
 ClampingScrollable, and position and stretch are compared frame by frame (the stretch as a
 distance: times the viewport).
 
+The scenarios named trackpad-* are a trackpad's drag on macOS (pan-zoom, no slop) and the
+fast deceleration rate; they are compared with flutter_ref's --rate fast and its macOS
+tracker.
+
 Usage:
   python3 tools/compare_physics.py [--app build-macos/tests/auto/NativeExtrasTestHost.app/Contents/MacOS/NativeExtrasTestHost]
                                    [--dpr 3] [--csv-dir DIR] [--keep DIR] [--limit 0.01]
@@ -93,7 +97,7 @@ def diff(app, refrows):
     return dp, dt, len(app), len(refrows)
 
 
-def drag_reference(m, samples, start):
+def drag_reference(m, samples, start, rate="normal"):
     """Drag with arbitrary event times: kTouchSlop (if a tap competes in the arena), start threshold, friction."""
     lo, hi, vp = 0.0, float(m["max"]), float(m["viewport"])
     slop = m.get("tap_member") == "1"
@@ -110,7 +114,7 @@ def drag_reference(m, samples, start):
         else:
             d = ctrl.update(delta, t1 / 1000.0)
             if d != 0.0:
-                pixels -= fr.apply_physics_to_user_offset(pixels, lo, hi, vp, d)
+                pixels -= fr.apply_physics_to_user_offset(pixels, lo, hi, vp, d, rate)
         rows.append((t1, pixels))
     return rows
 
@@ -178,7 +182,36 @@ def compare(name, m, blocks, checks):
             note += f" time offset {dt:.3g} ms"
         res.append((part, dp, note.strip()))
 
-    if name.startswith("overdrag"):
+    if name.startswith("trackpad-overdrag"):
+        rows, err = ref_positions("overdrag", *scroll_args(m), "--rate", "fast", "--pixels",
+                                  m["start_pixels"], "--drag", m["drag"])
+        dp, dt, na, nr = diff(blocks[0], rows)
+        add("drag", dp, dt, na, nr, f"end app {blocks[0][-1][1]:.4f}")
+    elif name.startswith("trackpad-fling") or name.startswith("trackpad-release"):
+        app = blocks[0]
+        rows, err = ref_positions("fling", *scroll_args(m), "--rate", "fast", "--pixels", app[0][1],
+                                  "--velocity", m["velocity"], "--dpr", dpr, "--dt-ms", "1", "--raw")
+        dp, dt, na, nr = diff(app, rows)
+        add("ballistic", dp, dt, na, nr, f"end t={app[-1][0]:.0f} ms at {app[-1][1]:.4f}")
+    elif name.startswith("trackpad-velocity"):
+        samples = [tuple(float(x) for x in s.split(":")) for s in m["samples"].split(",")]
+        drag = blocks[0]
+        dp, dt, na, nr = diff(drag, drag_reference(m, samples, drag[0][1], "fast"))
+        add("drag", dp, dt, na, nr)
+        header, rows, _ = ref("velocity", "--samples", m["samples"])
+        r = dict(zip(header, (float(x) for x in rows[0])))
+        stopped = math.floor(float(m["lift_ms"]) - samples[-1][0]) > 40   # _assumePointerMoveStoppedMilliseconds
+        rv = 0.0 if stopped else r["macos_v"]
+        add("tracker v (lp/s)", abs(float(m["macos_v"]) - rv),
+            extra=f"app {float(m['macos_v']):.4f}, ref {rv:.4f}, offset app {float(m['macos_offset']):.1f}"
+                  f" / ref {r['macos_offset']:.1f}" + (" (40 ms rule)" if stopped else ""))
+        ev = 0.0 if stopped else r["scroll_fling_v_macos"]
+        add("fling-v (lp/s)", abs(float(m["fling_v"]) - ev), extra=f"app {float(m['fling_v']):.4f}, ref {ev:.4f}")
+        rows, _ = ref_positions("fling", *scroll_args(m), "--rate", "fast", "--pixels", m["drag_end_pixels"],
+                                "--velocity", ev, "--dpr", dpr, "--dt-ms", "1", "--raw")
+        dp, dt, na, nr = diff(blocks[1], rows)
+        add("ballistic", dp, dt, na, nr)
+    elif name.startswith("overdrag"):
         args = ["overdrag"] + scroll_args(m)
         if name == "overdrag-bottom":
             args += ["--pixels", m["max"], "--drag", "0:-300"]

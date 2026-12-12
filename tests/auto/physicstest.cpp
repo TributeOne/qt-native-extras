@@ -15,6 +15,8 @@
 // The scenarios named clamping-* run with physics: Clamping (Flutter's Android behavior),
 // all others with physics: Bouncing, on every platform. Their rows are
 // "t_ms,pixels,stretch" (see runClamping); clamping-live-fling is live-fling's counterpart.
+// The scenarios named trackpad-* drive the trackpad's drag (the functions wheelEvent()
+// calls) and the fast deceleration rate of macOS.
 #include "physicstest.h"
 
 #include "platformscroller.h"
@@ -51,7 +53,11 @@ public:
                  "clamping-overdrag-top", "clamping-overdrag-top-noslop",
                  "clamping-overdrag-bottom", "clamping-overdrag-back",
                  "clamping-drag-into-edge", "clamping-swipe-into-edge", "clamping-velocity",
-                 "clamping-velocity-stopped", "clamping-hold-pull", "clamping-gestures" };
+                 "clamping-velocity-stopped", "clamping-hold-pull", "clamping-gestures",
+                 "trackpad-overdrag-top", "trackpad-overdrag-bottom", "trackpad-overdrag-back",
+                 "trackpad-fling", "trackpad-fling-bottom-edge", "trackpad-fling-top-edge",
+                 "trackpad-release-top", "trackpad-velocity", "trackpad-velocity-stopped",
+                 "trackpad-velocity-fast" };
     }
 
     bool run(const QString &name)
@@ -92,6 +98,8 @@ public:
             return momentum();
         if (name == "gestures")
             return gestures();
+        if (name.startsWith("trackpad-"))
+            return runTrackpad(name);
         if (clamping)
             return runClamping(name);
         line("# unknown scenario");
@@ -117,6 +125,8 @@ private:
         s->m_testTaps = 0;
         s->m_testEdgeStarts = 0;
         s->resetStretch();
+        s->m_pan = PlatformScroller::Pan();
+        s->m_fastRate = false;
     }
     void setRel(double p)
     {
@@ -201,11 +211,13 @@ private:
         return true;
     }
 
-    // goBallistic(v) at a position, frames every 1 ms (flutter_ref.py fling --raw)
-    bool fling(double start, double v)
+    // goBallistic(v) at a position, frames every 1 ms (flutter_ref.py fling --raw); fast: with
+    // the fast deceleration rate (--rate fast)
+    bool fling(double start, double v, bool fast = false)
     {
         setRel(start);
         line(QStringLiteral("# velocity=%1").arg(num(v)));
+        s->m_fastRate = fast;
         s->goBallistic(v);
         runBallistic(1.0, false);
         reset();
@@ -449,6 +461,100 @@ private:
 
         reset();
         setRel(0);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- trackpad
+    //
+    // The trackpad's drag through the functions wheelEvent() calls for ScrollBegin,
+    // ScrollUpdate and ScrollEnd: no slop, the start threshold, the fast rate's friction and
+    // fling, the tracker of macOS over the pan. tools/compare_physics.py checks them against
+    // flutter_ref.py with --rate fast.
+
+    bool runTrackpad(const QString &name)
+    {
+        if (name == "trackpad-overdrag-top")
+            return trackpadOverdrag(0, { 0, 300 });
+        if (name == "trackpad-overdrag-bottom")
+            return trackpadOverdrag(max, { 0, -300 });
+        // out by 300 lp of finger travel, back in by 100: the fast rate eases back 1:1
+        if (name == "trackpad-overdrag-back")
+            return trackpadOverdrag(0, { 0, 300, 200 });
+        if (name == "trackpad-fling")
+            return fling(1000, 3000, true);
+        if (name == "trackpad-fling-bottom-edge")
+            return fling(max - 100, 3000, true);
+        if (name == "trackpad-fling-top-edge")
+            return fling(100, -8000, true);
+        if (name == "trackpad-release-top")
+            return fling(-120, 0, true);
+        // accelerating, so that the macOS weights give another velocity than iOS's
+        if (name == "trackpad-velocity" || name == "trackpad-velocity-stopped") {
+            return trackpadVelocity({ 0, 7, 15, 24, 31, 40, 48, 57, 65 },
+                                    { 0, -4, -10, -20, -34, -52, -76, -104, -136 },
+                                    name.endsWith("stopped") ? 45 : 0);
+        }
+        // 12500 lp/s: beyond iOS's limit of 8000, within the fast rate's 64000
+        if (name == "trackpad-velocity-fast") {
+            return trackpadVelocity({ 0, 8, 16, 24, 32, 40, 48, 56, 64 },
+                                    { 0, -100, -200, -300, -400, -500, -600, -700, -800 }, 0);
+        }
+        line("# unknown scenario");
+        return false;
+    }
+
+    // ScrollBegin at t = 0, then one ScrollUpdate every 1000/120 ms of 5 lp of travel along
+    // the waypoints, split as flutter_ref.py overdrag splits them (--finger-speed 600
+    // --event-hz 120); rows per event
+    bool trackpadOverdrag(double start, const QList<double> &waypoints)
+    {
+        const double dt = 1000.0 / 120;
+        const double step = 600.0 / 120;
+        setRel(start);
+        QStringList drag;
+        for (const double w : waypoints)
+            drag << num(w);
+        line(QStringLiteral("# drag=%1 start_pixels=%2").arg(drag.join(':'), num(start)));
+        QList<double> fingers { waypoints.first() };
+        for (int i = 1; i < waypoints.size(); ++i) {
+            const double p0 = waypoints[i - 1], p1 = waypoints[i];
+            const int n = std::max(1, int(std::ceil(std::abs(p1 - p0) / step)));
+            for (int k = 1; k <= n; ++k)
+                fingers << p0 + (p1 - p0) * k / n;
+        }
+        s->trackpadBegin(0);
+        row(0, rel());
+        for (int i = 1; i < fingers.size(); ++i) {
+            s->trackpadUpdate(fingers[i] - fingers[i - 1], i * dt);
+            row(i * dt, rel());
+        }
+        reset();
+        return true;
+    }
+
+    // a trackpad swipe: ScrollBegin, ScrollUpdates with the pan's steps, ScrollEnd
+    // `liftDelay` ms after the last one; then the fling
+    bool trackpadVelocity(const QList<double> &ts, const QList<double> &pans, double liftDelay)
+    {
+        setRel(2000);
+        const double lift = ts.last() + liftDelay;
+        line(QStringLiteral("# samples=%1 lift_ms=%2 tap_member=0")
+                 .arg(samplesArg(ts, pans), num(lift)));
+        s->trackpadBegin(ts[0]);
+        row(ts[0], rel());
+        for (int i = 1; i < ts.size(); ++i) {
+            s->trackpadUpdate(pans[i] - pans[i - 1], ts[i]);
+            row(ts[i], rel());
+        }
+        const VelocityEstimate e = s->m_panTracker.estimate(lift);
+        line(QStringLiteral("# macos_v=%1 macos_offset=%2 fling_v=%3")
+                 .arg(num(e.vy), num(e.offsetY),
+                      num(-verticalFlingVelocity(e, kBouncingMinFlingVelocity,
+                                                 kMaxFlingVelocityFast))));
+        line(QStringLiteral("# drag_end_pixels=%1").arg(num(rel())));
+        s->trackpadEnd(lift);
+        runBallistic(1.0);
+        reset();
         return true;
     }
 

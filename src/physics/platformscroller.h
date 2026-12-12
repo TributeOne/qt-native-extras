@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's scroll gestures and gesture arena (drag start, slop,
-// overscroll friction, fling) and of its Android scroll position (edges, stretch overscroll).
+// overscroll friction, fling), of its Android scroll position (edges, stretch overscroll) and
+// of its trackpad scrolling on macOS (pan-zoom drags, the fast deceleration rate).
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -11,14 +12,18 @@
 #include "flutterphysics.h"
 
 #include <functional>
+#include <memory>
+#include <QBasicTimer>
 #include <QMetaProperty>
 #include <QPointer>
 #include <QQuickItem>
+#include <QWheelEvent>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
 namespace NativeExtras {
 
+class PressCatcher;
 class StretchTransform;
 
 // Scrolls a Flickable/ListView like a Flutter Scrollable, with one of two behaviors
@@ -40,6 +45,39 @@ class StretchTransform;
 // takes every touch, mouse and wheel event over it and sets the target's contentY; the
 // target itself runs with interactive: false.
 //
+// With `pressThrough` the content's own items (buttons, delegates with handlers) get the
+// presses and give their own feedback; the scroller takes a touch only when its drag wins,
+// as Flickable steals from its children:
+// - A finger's press that reaches the layer (nothing above it in the window took it) is
+//   held for Flutter's kPressTimeout (100 ms): accepted by the layer, then sent to the
+//   window again, past every PlatformScroller, when the timeout ends or the finger lifts
+//   first (the lift follows it). If the drag wins first, the content never sees the touch.
+//   Moves while the press is held go to the layer only. A finger that lands while others
+//   are down is not held, and one that lands while a press is held sends that press first.
+// - A mouse press goes on to the content at once (the mouse drag is kept, see
+//   docs/flutter-reference.md section 7.1); if the drag wins, the content loses it.
+// - An event filter on the window follows the touch from there: it feeds the moves to the
+//   arena and, when the vertical or the edge drag wins, makes this item the exclusive
+//   grabber, so the content's grabber gets its ungrab (a Button: canceled, no click). It
+//   leaves a touch whose grabber keeps its grab (keepTouchGrab, keepMouseGrab) or is an
+//   input handler, as Flickable does. If nothing in the content took the press, the drag
+//   is alone and wins at the first move.
+// - An empty item below the content takes a press the content did not take, so it stops
+//   in the scrollable (Flutter hit-tests a Scrollable as opaque).
+// - A press while a fling runs in range reaches nothing and holds the fling.
+// - While it drags or flings, the target's vertical ScrollIndicator and ScrollBar are
+//   active, so their style shows them. A ScrollBar works out `active` again itself when it
+//   is hovered or pressed or no longer is (Qt 6.11), so then it may hide while the list
+//   still scrolls.
+// - The content's long press counts from the replayed press, with Qt's press-and-hold
+//   interval (QStyleHints), not Flutter's kLongPressTimeout: that is the control's.
+//
+// - While contentIgnored, a press over the content stops at the layer: nothing is held or
+//   replayed, and neither the content nor what lies below the list gets it.
+//
+// tapEnabled and tapped() do not apply in this mode; the edge strip, hitShift,
+// cancelTouch() and the wheel behave as without it.
+//
 // Gestures follow Flutter's arena for a Scrollable: the vertical drag recognizer competes
 // with a tap recognizer when the touch lands on a content child (`tapEnabled`) and, when
 // `edgeGestureEnabled`, with a horizontal drag in the left `edgeGestureWidth` strip. Alone
@@ -49,6 +87,25 @@ class StretchTransform;
 // When the edge drag and the vertical drag both pass the slop with the same move, the edge
 // drag wins: its recognizer joined the arena first (the back gesture strip lies on top of
 // the page) and so handles the move first.
+//
+// Wheel events: a trackpad scroll whose events carry phases (Qt's ScrollBegin, ScrollUpdate,
+// ScrollEnd, which only macOS reports) is a drag like a finger's, as Flutter on macOS takes
+// its PointerPanZoom events. ScrollBegin is the touch down: it stops a fling (hold), and the
+// drag wins at once (nothing else takes a pan-zoom). ScrollUpdate moves the content by its
+// pixelDelta with the overscroll friction; ScrollEnd is the lift: a fling or the spring
+// back. The OS's momentum (ScrollMomentum) is dropped; the scroller flings itself. Under
+// Bouncing the trackpad's drag and everything that follows from it until the next touch
+// use the fast deceleration rate and the tracker of macOS (flutterphysics.h); the touch
+// keeps iOS's. A trackpad drag does not ignore pointers, and neither does its fling. Qt
+// reports the end of a gesture that has momentum in one of two ways, and both are taken:
+// - its last ScrollUpdate is the momentum's start and the first ScrollMomentum follows:
+//   that ScrollMomentum is the lift;
+// - ScrollEnd, then a ScrollBegin for the momentum's start, then ScrollMomentum: such a
+//   ScrollBegin that is followed by ScrollMomentum without a ScrollUpdate in between was
+//   not a finger, and the fling it stopped goes on as if it had not been held.
+// A wheel event without a phase (a mouse wheel) or a ScrollUpdate outside a gesture that
+// began with ScrollBegin (the other platforms) moves the content within the edges, without
+// physics, as Flutter's pointerScroll does. See docs/flutter-reference.md, section 18.
 //
 // Flings run on the shared FrameClock (frameclock.h).
 class PlatformScroller : public QQuickItem
@@ -61,6 +118,10 @@ class PlatformScroller : public QQuickItem
     Q_PROPERTY(Physics physics READ physics WRITE setPhysics NOTIFY physicsChanged FINAL)
     // content children are tappable: a touch on one competes with a tap; see tapped()
     Q_PROPERTY(bool tapEnabled MEMBER m_tapEnabled NOTIFY tapEnabledChanged)
+    // presses reach the content's own items; the scroller takes a touch only when its drag
+    // wins (see the class comment). tapEnabled and tapped() do not apply then.
+    Q_PROPERTY(bool pressThrough READ pressThrough WRITE setPressThrough
+                       NOTIFY pressThroughChanged FINAL)
     // a horizontal drag from the left edge competes with scrolling (back swipe); checked at
     // touch down like the enabledCallback of Flutter's back gesture detector. The strip lies
     // at the left edge of `edgeReference` (setEdgeGesture; else of this item) and takes
@@ -75,6 +136,8 @@ class PlatformScroller : public QQuickItem
     // back gesture runs): new touches pass through to what lies below, except one in the
     // edge strip while edgeGestureEnabled, which the edge drag then wins at once (the strip
     // lies outside the IgnorePointer and is alone in the arena). Running touches go on.
+    // With pressThrough such a touch stops at the layer instead: neither the content's
+    // items nor what lies below the list get it.
     Q_PROPERTY(bool contentIgnored READ contentIgnored WRITE setContentIgnored NOTIFY contentIgnoredChanged)
     // horizontal offset of the touch layer within the target: the navigator moves the page
     // by the parallax but not its touch area (SlideTransition with transformHitTests: false)
@@ -98,6 +161,8 @@ public:
     void setContentIgnored(bool ignored);
     qreal hitShift() const { return m_hitShift; }
     void setHitShift(qreal shift);
+    bool pressThrough() const { return m_pressThrough; }
+    void setPressThrough(bool on);
     // reference: the item whose left edge the strip lies at (nullptr: this item)
     void setEdgeGesture(bool enabled, qreal width, QQuickItem *reference = nullptr);
     // also true in the edge strip while it is enabled (see edgeGestureEnabled)
@@ -113,6 +178,7 @@ signals:
     void targetChanged();
     void physicsChanged();
     void tapEnabledChanged();
+    void pressThroughChanged();
     void edgeGestureChanged();
     void edgeDraggingChanged();
     void contentIgnoredChanged();
@@ -136,6 +202,9 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseUngrabEvent() override;
     void wheelEvent(QWheelEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+    void timerEvent(QTimerEvent *event) override;
 
 private slots:
     void onContentYChanged();
@@ -143,9 +212,13 @@ private slots:
     void onDimensionsChanged();
 
 private:
-    // tests/auto (physicstest.cpp, routetest.cpp); not part of the library
+    // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp); not part of the
+    // library
     friend class PhysicsTest;
     friend class RouteTest;
+    friend class PressThroughTest;
+    friend class TrackpadTest;
+    friend class PressCatcher;
     enum class Activity { Idle, Hold, Drag, Ballistic };
 
     // the touch sequence after unpacking the Qt event; positions in this item's
@@ -155,6 +228,15 @@ private:
     void pointerMove(QPointF pos, double timestamp);
     void pointerUp(QPointF pos, double timestamp);
     void pointerCancel(double timestamp);
+    // the trackpad's drag after unpacking the wheel event's phase (the test mode calls these
+    // directly); dy is the finger's travel, positive downwards, timestamps in ms
+    void trackpadBegin(double timestamp);
+    void trackpadUpdate(double dy, double timestamp);
+    void trackpadEnd(double timestamp);
+    // ScrollMomentum: the finger was lifted (or the begin was the momentum's own)
+    void trackpadMomentum(double timestamp);
+    // a wheel without a phase: moves within the edges, no physics (pointerScroll)
+    void plainWheel(QWheelEvent *event);
     // one animation frame; frameTime in ms on any fixed origin (sub-ms from FrameClock)
     void frameTick(double frameTime);
 
@@ -170,6 +252,13 @@ private:
     void hold();
     void startDrag(double timestamp);
     void endDrag(double timestamp);
+    // ScrollDragController.end with the recognizer's fling velocity (finger direction)
+    void finishDrag(double fingerVelocity);
+    // the deceleration rate of the physics the position has now (Bouncing only)
+    flutter::DecelerationRate rate() const
+    {
+        return m_fastRate ? flutter::DecelerationRate::Fast : flutter::DecelerationRate::Normal;
+    }
     // ScrollPositionWithSingleContext.goBallistic; startFrame: frame time the simulation
     // starts at when started from inside a frame, NaN for the next frame
     void goBallistic(double velocity, double startFrame = qQNaN());
@@ -178,6 +267,21 @@ private:
     void addSample(QPointF scene, double timestamp);
     void syncSize();
     bool inEdgeStrip(QPointF pos) const;
+
+    // pressThrough
+    void setFilterWindow(QQuickWindow *window);
+    void syncCatcher();
+    // a touch event reaching this item; false: handled as without pressThrough
+    bool pressThroughTouch(QTouchEvent *event);
+    // sends the held press to the window, past this item; false if this item is gone
+    bool replayPress();
+    void stealTouch(QPointerEvent *event, const QEventPoint &point);
+    // the content's grabber keeps the touch: the scroller leaves it until it ends
+    void leaveTouch(double timestamp);
+    void cancelFilteredTouch();
+    // the catcher takes a press that went past this item to the content and was not taken
+    bool catchesPress() const;
+    void syncIndicators();
 
     // Clamping (Flutter's Android behavior)
     bool clamping() const;
@@ -193,12 +297,19 @@ private:
     void stretchTick(double frameTime);
 
     QPointer<QQuickItem> m_target;
+    QPointer<QQuickWindow> m_filterWindow;        // where the event filter sits
+    PressCatcher *m_catcher = nullptr;
+    std::unique_ptr<QPointerEvent> m_pendingPress; // copy of a touch press before delivery
+    std::unique_ptr<QPointerEvent> m_heldPress;    // the press held for the press timeout
+    QBasicTimer m_pressTimer;
+    bool m_indicatorsActive = false;
     QQuickItem *m_content = nullptr;
     QMetaProperty m_contentY, m_originY, m_contentHeight, m_topMargin, m_bottomMargin;
     bool m_hasMargins = false;
     double m_lastTopMargin = 0;
     double m_lastContentY = 0; // before a top margin change (Flickable clamps contentY first)
     bool m_tapEnabled = false;
+    bool m_pressThrough = false;
     bool m_edgeEnabled = false;
     qreal m_edgeWidth = 20;
     QPointer<QQuickItem> m_edgeReference;
@@ -224,6 +335,29 @@ private:
     std::optional<flutter::ScrollDragController> m_drag;
     flutter::IOSVelocityTracker m_tracker;
     flutter::VelocityTracker m_plainTracker; // the one Clamping reads; both get every sample
+    // the position's physics use the fast deceleration rate: from a trackpad drag's start
+    // until a touch takes over
+    bool m_fastRate = false;
+
+    // a trackpad gesture (wheel events with phases)
+    struct Pan {
+        // Dragging: began with ScrollBegin, the drag runs. Lifted: the drag has ended on
+        // the first ScrollMomentum, the rest of the momentum is dropped. Lost: a touch or a
+        // plain wheel took over, the rest of the gesture is dropped.
+        enum State { None, Dragging, Lifted, Lost } state = None;
+        bool moved = false;   // a ScrollUpdate came since ScrollBegin
+        double y = 0;         // Flutter's PointerPanZoomUpdateEvent.pan: travel since the begin
+        // the fling ScrollBegin held, to go on with if the begin was the momentum's
+        struct Held {
+            flutter::BallisticSimulation sim;
+            double start;
+            double lastT;
+            bool ignorePointer;
+            bool fast;
+        };
+        std::optional<Held> held;
+    } m_pan;
+    flutter::MacOSVelocityTracker m_panTracker; // the trackpad's under Bouncing
 
     struct Touch {
         enum State { None, Possible, Dragging, Edge, Done } state = None;
@@ -234,6 +368,8 @@ private:
         double pendingX = 0, pendingY = 0; // movement before the arena decided
         bool tap = false, edge = false;    // competing recognizers still in the arena
         bool stripOnly = false;            // in the edge strip outside this item: edge drag only
+        bool filtered = false;             // pressThrough: followed through the window filter
+        const QPointingDevice *device = nullptr;
         QVariantList samples;
     } m_touch;
     int m_mouseTouchId = -2;

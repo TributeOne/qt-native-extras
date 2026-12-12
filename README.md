@@ -162,12 +162,26 @@ Things to know:
   `tests/auto/main.cpp`). Qt Quick otherwise merges touch moves per frame, and the scroll
   physics need every event.
 - `PlatformScroller` takes every touch over its target: rows get `tapped(x, y)`; controls
-  inside the list get no touches. One finger at a time.
+  inside the list get no touches. One finger at a time. With `pressThrough: true` the
+  rows' own controls get the presses instead and show their pressed state; a finger's
+  press reaches them after Flutter's 100 ms press timeout (at once when the finger lifts
+  first), a mouse press at once, and a row loses its press (`canceled()`) when the scroll
+  drag wins. `tapped` is not emitted then. While the list drags or flings, its vertical
+  `ScrollIndicator` and `ScrollBar` are active; a `ScrollBar` that is hovered or pressed
+  works out its `active` again itself (Qt 6.11) and may hide while the list still
+  scrolls. See `platformscroller.h` and
+  `docs/flutter-reference.md` (section 7.1).
 - `PlatformScroller.physics` is `PlatformScroller.Platform` unless set: Android's behavior
   on Android, the iOS one everywhere else, desktop included. Set `Bouncing` or `Clamping`
   to have one of them on every platform. With `Clamping`, a list that does not fill the
   window should have `clip: true`: the stretch draws its content up to 3.2 % of the list's
   height beyond the far edge.
+- A two-finger scroll on a Mac trackpad drags the list like a finger: past an edge with
+  friction, and on lift it flings or springs back with the physics Flutter uses on macOS
+  (quicker to stop than a touch's fling); the system's own momentum is not used. Fingers
+  resting on the trackpad stop a fling. A mouse wheel, and a trackpad on the other
+  platforms, scroll within the edges without a fling, as before. See `platformscroller.h`
+  and `docs/flutter-reference.md` (section 18).
 - Every page of a `PageNavigator` except the first can be swiped back from the left edge
   (`edgeWidth`), whatever it contains. A control inside the strip still gets taps; a
   horizontal drag that starts there becomes the back swipe once it passes the touch slop.
@@ -213,7 +227,7 @@ cmake --build build-macos
 
 python3 tools/compare_physics.py    # scroll physics vs. the Flutter reference
 python3 tools/compare_route.py      # page transitions and back swipe vs. the reference
-ctest --test-dir build-macos        # the media session, the audio session and the background task
+ctest --test-dir build-macos        # media session, audio session, background task, scroller presses and trackpad
 python3 tools/flutter_ref.py selftest
 ```
 
@@ -221,8 +235,12 @@ Both compare scripts start the test host
 (`build-macos/tests/auto/NativeExtrasTestHost.app`, or `--app <binary>`) with a test
 switch and exit with 0 when every scenario is within its limit. The scroll scenarios named
 `clamping-*` run with `physics: Clamping`, all others with `Bouncing`, whatever the
-platform, so both behaviors are compared on macOS and on a device. The media session's test
-is a Qt Test program of its own (`NativeExtrasMediaTest`). The test code lives in
+platform, so both behaviors are compared on macOS and on a device; those named
+`trackpad-*` drive the trackpad's drag and the fast deceleration rate of macOS. The media session's test
+is a Qt Test program of its own (`NativeExtrasMediaTest`), and so is the test of the
+scroller's `pressThrough` mode (`NativeExtrasPressThroughTest`, real touch and mouse events
+on the offscreen platform) and of its trackpad scrolling (`NativeExtrasTrackpadTest`, wheel
+events with phases on the offscreen platform). The test code lives in
 `tests/auto` and is not part of the libraries.
 
 The gallery's scenarios open every page, scroll and swipe back, and leave a step log and a
@@ -374,7 +392,7 @@ adb shell am force-stop org.qtproject.example.NativeExtrasGallery
 | Path | What |
 |---|---|
 | `src/core`, `src/physics`, `src/navigation`, `src/shell`, `src/media` | The modules |
-| `tests/auto` | Test host app with the comparison tests, and the media session's test |
+| `tests/auto` | Test host app with the comparison tests, the media session's test and the scroller's press and trackpad tests |
 | `tests/manual` | Hand tests on a device (the shell's native backend, the media session) |
 | `tools` | Python reference of the Flutter behavior, the compare scripts, and the generators of the gallery's test tones and cover images |
 | `examples/gallery` | The gallery app: one page per feature, the shell's host and example |

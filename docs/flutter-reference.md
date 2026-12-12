@@ -2,7 +2,7 @@
 
 > **Note.** This document summarizes behavior of the Flutter framework ([flutter/flutter](https://github.com/flutter/flutter), BSD-3-Clause, Copyright 2014 The Flutter Authors; see `THIRD_PARTY_NOTICES.md`). It is the reference that `flutterphysics.*`, `platformscroller.*`, `flutterroute.*`, `pagenavigator.*` and `tools/flutter_ref.py` were ported from.
 
-Authoritative template for the Qt port. Sections 1 to 9 hold the default behavior on `TargetPlatform.iOS`, sections 10 to 16 Android scrolling and section 17 the Android page transition, each without customization.
+Authoritative template for the Qt port. Sections 1 to 9 hold the default behavior on `TargetPlatform.iOS`, sections 10 to 16 Android scrolling, section 17 the Android page transition and section 18 trackpad scrolling on macOS, each without customization.
 
 ## Version and source
 
@@ -22,13 +22,14 @@ Units: lp = logical pixels, time in s (CSV: ms), velocity in lp/s. `pixels` foll
 velocityTracker = IOSScrollViewFlingVelocityTracker
 physics         = BouncingScrollPhysics(decelerationRate: normal, parent: RangeMaintainingScrollPhysics())
 ```
-`fast` (desktop/macOS) is not relevant for iOS. The `fast` values are listed only for completeness.
+`fast` (desktop/macOS) is not relevant for iOS. The `fast` values are listed only for completeness; the port uses them for a trackpad's scroll (section 18).
 
 ## 2. Constants (all sourced)
 
 | Name | Value | Source |
 |---|---|---|
 | kTouchSlop | 18.0 lp | gestures/constants.dart:65 |
+| kPressTimeout | **100 ms** (tap down of a tap recognizer while the arena is undecided, section 7.1) | gestures/constants.dart:14; tap.dart:212 |
 | kMinFlingVelocity | 50.0 lp/s | gestures/constants.dart:90 |
 | kMaxFlingVelocity | 8000.0 lp/s | gestures/constants.dart:95 |
 | Bouncing.minFlingVelocity | kMinFlingVelocity·2 = **100 lp/s** | widgets/scroll_physics.dart:777 |
@@ -323,18 +324,48 @@ if (animateForward) {
 13. During a back swipe, all positions are linear in `value` both while dragging and during the settle animation. The push/pop curves do not apply there.
 14. Barrier: alpha 0x18 · ease(value), above the lower page and below the top page. Also draw the shadow at the left edge of the top page (5 % of width, outside the page).
 
+### 7.1 Presses through to the content (`PlatformScroller.pressThrough`)
+
+In Flutter a row's own tap recognizer joins the arena next to the scroll drag. It is told about the touch down only after a deadline, or when the arena is swept at the up:
+
+```
+// gestures/constants.dart:14
+kPressTimeout = Duration(milliseconds: 100)
+// gestures/tap.dart:212   BaseTapGestureRecognizer: super(deadline: kPressTimeout)
+// gestures/recognizer.dart:690-691   addAllowedPointer: _timer = Timer(deadline, didExceedDeadlineWithEvent)
+// gestures/tap.dart:343-345   didExceedDeadline -> _checkDown -> handleTapDown (onTapDown, the pressed look)
+// gestures/tap.dart:348-355   acceptGesture: _checkDown, then _checkUp (tap down and up at once)
+// gestures/tap.dart:358-368   rejectGesture: if tap down was sent -> _checkCancel (onTapCancel)
+// gestures/arena.dart:157-178   sweep at the up: the first member still in the arena wins, the rest are rejected
+// gestures/binding.dart:532   the up event sweeps the arena
+```
+
+The port in `pressThrough` mode:
+- A touch press that reaches the scroller is held for `kPressTimeoutMs` (100, `flutterphysics.h`), then given to the content's items, which may grab it. If the finger lifts first, the press is given at once and the up follows it, like `acceptGesture` after the sweep sending tap down and tap up together. If the drag wins first, the content never sees the touch: no tap down, so no tap cancel.
+- If the drag wins after the press reached the content, the content's grabber gets Qt's ungrab: a Button sends `canceled()` and no `clicked()`, like `rejectGesture` sending `onTapCancel`.
+- The arena is the one in section 3.1: the content's recognizers give up beyond the 18 lp touch slop, then the drag is alone. If nothing in the content took the press, the drag is alone at the first move.
+- While the page ignores pointers (`contentIgnored`: the route is popped or a back swipe runs, ModalRoute's IgnorePointer), a press over the content stops at the scroller: it is neither held nor replayed, and neither the rows nor anything below the list get it. Scrolling under `contentIgnored` is as without `pressThrough` (only the edge strip takes the touch).
+
+What the port does differently, on purpose or for lack of an equivalent:
+- **The mouse.** A mouse press reaches the content at once, without the timeout, and a mouse drag still scrolls; when it wins, the content's press is canceled, so a row looks pressed until the slop is passed. Flutter does not scroll by mouse drag on the desktop (`ScrollBehavior.dragDevices` leaves out the mouse, widgets/scroll_configuration.dart:29-37, 120). Open question: whether the mouse drag stays on macOS.
+- **Long press.** The content's long press is counted by Qt from the replayed press, so 100 ms after the touch down, with Qt's press-and-hold interval (`QStyleHints::mousePressAndHoldInterval`), not Flutter's `kLongPressTimeout` of 500 ms (gestures/constants.dart:29). It belongs to the control and its style, not to the scroller.
+- **Who decides.** Flutter's long press recognizer wins the arena when its timer fires, and a later drag no longer scrolls. In Qt only a grabber that keeps its grab (`keepTouchGrab`, `keepMouseGrab`) or an input handler's exclusive grab keeps the touch, as with Flickable.
+- **A touch on a row that takes nothing.** In Flutter the scroll drag is alone in the arena at the touch down when no recognizer lies under the finger, and it starts at once. Here whether the content takes the press is only known once it has it, after the timeout: a touch on an empty row waits the 100 ms, then the drag wins at its first move.
+- **IgnorePointer.** Flutter's IgnorePointer over a popped page lets a press through to the page below. Here a press over the content of a page with `contentIgnored` stops at its scroller in this mode.
+- **One finger at a time.** A finger that lands while another one is down is not held, and one that lands while a press is held sends that press first.
+
 ## 8. Reference script
 
 `python3 tools/flutter_ref.py <cmd>`, CSV on stdout, summary and decision on stderr:
 
 | Command | Purpose |
 |---|---|
-| `overdrag --viewport 932 --drag 0:300 [--finger-speed 600 --event-hz 120 --slop --no-threshold]` | finger travel → pixels (waypoints `a:b:c` possible, e.g. there and back) |
-| `fling --pixels 0 --min 0 --max 5000 --viewport 932 --velocity 3000 [--dt-ms 1 --dpr 3 --carried V --raw]` | ballistic until isDone, column `phase` = friction/spring |
+| `overdrag --viewport 932 --drag 0:300 [--finger-speed 600 --event-hz 120 --slop --no-threshold --rate fast]` | finger travel → pixels (waypoints `a:b:c` possible, e.g. there and back) |
+| `fling --pixels 0 --min 0 --max 5000 --viewport 932 --velocity 3000 [--dt-ms 1 --dpr 3 --carried V --raw --rate fast]` | ballistic until isDone, column `phase` = friction/spring |
 | `release --pixels -120 --min 0 --max 5000 --viewport 932` | spring back without velocity |
 | `route --forward` / `route --reverse` | controller, top/bottom (fraction of width), shadow and barrier alpha |
 | `backswipe --width 430 --release-x 200 --velocity 500 [--fling-offset X --raw]` | decision (stderr) and trajectory (px) |
-| `velocity --samples 0:0,8:10,16:22` | iOS and LSQ tracker from (t_ms:pos) samples |
+| `velocity --samples 0:0,8:10,16:22` | iOS, LSQ and macOS tracker from (t_ms:pos) samples |
 | `selftest` | sanity checks |
 
 **Cross-check against real Flutter.** The `flutter test` run took place on 2026-10-26 in a scratch project with SDK 3.41.7. It used the real classes BouncingScrollPhysics/-Simulation, ScrollDragController and Curves, both trackers, and widget tests for CupertinoPageRoute push/pop and back swipe (fast and slow) at 430×932 lp and dpr 3. Fling (middle, bottom edge, top edge with −8000), release (top, bottom with v), overdrag, route forward/reverse and back swipe match in row count and isDone time. Values deviate by at most 5e-7 (rounding), curves by 0.0. The only exception is the first push frame in the widget test, because the new page is offstage there (see 6.1).
@@ -344,7 +375,7 @@ if (animateForward) {
 - **Whether iOS devices report their own `physicalTouchSlop`:** In the SDK's engine sources (`engine/src/flutter/shell/platform`), only Android and Fuchsia set this value. On iOS, kTouchSlop = 18 therefore applies. Not verified on a device.
 - **Event rate and timestamps of real iOS touches** (60/120 Hz, coalescing) are engine runtime behavior and cannot be established from framework sources.
 - **Comparison with native UIKit:** The goal was to replicate Flutter. Differences between Flutter and UIKit were not investigated.
-- **Not covered:** scrollbar (CupertinoScrollbar), large-title navigation bar, hero flights, `CupertinoPageRoute` with `fullscreenDialog`, rubber-banding with nested scrollables, the predictive back API (`handleStartBackGesture`) on iOS (section 17 covers it for Android), and keyboard or trackpad scrolling.
+- **Not covered:** scrollbar (CupertinoScrollbar), large-title navigation bar, hero flights, `CupertinoPageRoute` with `fullscreenDialog`, rubber-banding with nested scrollables, the predictive back API (`handleStartBackGesture`) on iOS (section 17 covers it for Android), and keyboard scrolling (trackpad scrolling: section 18).
 
 ---
 
@@ -803,3 +834,107 @@ x and y are the page's top left corner on the screen in lp, the radius is in the
 - **What the system sends:** event rate, the progress as a function of the finger's travel, and when it commits are Android's, not the framework's.
 - **Comparison with native Android:** the goal was to replicate Flutter, which by its own comments approximates Android 16 by eye.
 - **Not covered:** `PredictiveBackFullscreenPageTransitionsBuilder`, the older builders (Zoom, OpenUpwards, FadeUpwards), `fullscreenDialog` routes, routes that are not opaque, hero flights, a custom `backgroundColor`, right-to-left layouts, and a route that is not the current one when the gesture ends beyond what 10.4 states.
+
+---
+
+## 18. Trackpad scrolling on macOS
+
+What a Scrollable does on `TargetPlatform.macOS` when two fingers scroll on a trackpad. The engine paths are relative to `engine/src/flutter/shell/platform/darwin/macos/framework/Source/` of the same checkout.
+
+### 18.1 Which classes apply
+
+```
+// widgets/scroll_configuration.dart:217-218, 230-232, 249-250
+velocityTracker = MacOSScrollViewFlingVelocityTracker
+physics         = BouncingScrollPhysics(decelerationRate: fast, parent: RangeMaintainingScrollPhysics())
+// widgets/scroll_configuration.dart:29-37, 120: ScrollBehavior.dragDevices contains the trackpad
+```
+
+### 18.2 From NSEvent to pointer events (engine)
+
+```
+// FlutterViewController.mm:926-928   scrollWheel: -> dispatchGestureEvent:
+// FlutterViewController.mm:604-612   phase MayBegin or Began -> kPanZoomStart, Changed -> kPanZoomUpdate,
+//                                    Ended or Cancelled -> kPanZoomEnd, no phase and no momentum -> a
+//                                    scroll signal (the mouse wheel)
+// FlutterViewController.mm:613-622   momentum events are dropped: "the framework will generate scroll momentum"
+// FlutterViewController.mm:646-656   a second kPanZoomStart (Began after MayBegin) is not sent
+// FlutterViewController.mm:714-727   pan_y = sum of scrollingDeltaY (times contentsScale; the framework
+//                                    divides by the device pixel ratio), so the pan is the travel since the start
+// FlutterViewController.mm:942-968   a touch within 50 ms of a momentum event sends ScrollInertiaCancel
+```
+`scrollingDeltaY` already follows the system's scroll direction (natural scrolling): content follows the fingers like a touch.
+
+### 18.3 Into the drag (framework)
+
+```
+// gestures/recognizer.dart:209-226     addPointerPanZoom; the default addAllowedPointerPanZoom does nothing,
+//                                      so a tap recognizer never joins the arena of a pan-zoom
+// gestures/monodrag.dart:441-448       DragGestureRecognizer.addAllowedPointerPanZoom: tracks the pointer
+// gestures/binding.dart:529-530        PointerPanZoomStartEvent closes the arena
+// gestures/arena.dart:254-255          one member: it wins (microtask)
+// gestures/monodrag.dart:796-815       _checkDrag: onStart; DragStartBehavior.start drops nothing (no travel yet)
+// gestures/monodrag.dart:656-667       the tracker gets the pan: (0, 0) at the start, `pan` at each update
+// gestures/monodrag.dart:672-676       an update's delta is panDelta
+// gestures/monodrag.dart:724-726       PointerPanZoomEndEvent ends the drag (_checkEnd, 875-900)
+// gestures/events.dart:2552-2563       the slop of a trackpad would be kTouchSlop (18), only with competitors
+// widgets/scroll_position_with_single_context.dart:264-276   drag: carriedMomentum and the 3.5 lp threshold
+// widgets/scroll_activity.dart:538     DragScrollActivity.shouldIgnorePointer is false for a trackpad
+// widgets/scrollable.dart:799-801      the recognizer takes minFlingDistance/-Velocity and maxFlingVelocity
+//                                      from the physics
+```
+So the vertical drag is alone in the arena and starts at the pan-zoom start, with the hold first (`onDown`); the overscroll friction, the start threshold, the carried momentum and the end follow section 3 and 4 with the fast values below. The drag and the fling it leaves (whose flag comes from the drag, scroll_position_with_single_context.dart:149-157) do not ignore pointers.
+
+### 18.4 The fast deceleration rate
+
+| What | normal | fast | Source |
+|---|---|---|---|
+| frictionFactor base | 0.52 | **0.26** | widgets/scroll_physics.dart:701-707 |
+| easing back from an overscroll | with friction | **1:1** | widgets/scroll_physics.dart:730-732 |
+| constantDeceleration of the fling | 0 | **1400 lp/s²** (times the velocity's sign) | widgets/scroll_physics.dart:765-766; physics/friction_simulation.dart:50 |
+| maxFlingVelocity | 8000 | **64000** (kMaxFlingVelocity · 8) | widgets/scroll_physics.dart:804-807 |
+| spring | mass 0.5, stiffness 100, ratio 1.1 | **mass 0.3, stiffness 75, ratio 1.3** | widgets/scroll_physics.dart:810-816 |
+| minFlingVelocity, threshold, carriedMomentum, drag 0.135, 5000 transfer limit | | the same | :777, :801, :793-796; widgets/scroll_simulation.dart:53, 81 |
+
+FrictionSimulation with a constant deceleration `c` (physics/friction_simulation.dart:40-142):
+```
+x(t)  = x0 + v·D^t/ln D − v/ln D − (c/2)·t²
+dx(t) = v·D^t − c·t
+_finalTime: 10 Newton steps on dx = 0 from 0 (:51-57); beyond it x = finalX = x(_finalTime), dx = 0
+```
+BouncingScrollSimulation passes `c` to its friction part only (widgets/scroll_simulation.dart:52-57); the spring part is unchanged apart from the spring itself.
+
+### 18.5 macOS velocity tracker (gestures/velocity_tracker.dart:416-470)
+
+The iOS rule of section 4.1 (the last four samples, the 40 ms rule, the offset over the last 20 samples) with other weights, from the oldest pair to the newest:
+```
+v = v(−2)·0.15 + v(−1)·0.65 + v(0)·0.2     // velocity_tracker.dart:436-439 (iOS: 0.6, 0.35, 0.05)
+```
+
+### 18.6 The mouse wheel
+
+A scroll signal (widgets/scrollable.dart:953-983) goes to `pointerScroll` (widgets/scroll_position_with_single_context.dart:210-235): the position jumps by the delta, clamped to the edges, without an animation; the following `goBallistic(0)` finds nothing to do in range.
+
+### 18.7 Porting to Qt
+
+What Qt reports (Qt 6.11, `src/plugins/platforms/cocoa/qnsview_mouse.mm`, `scrollWheel:`): `ScrollBegin` for MayBegin or Began (a Began after a MayBegin comes as `ScrollUpdate`), `ScrollUpdate` for Changed, `ScrollEnd` for Ended or Cancelled (a Cancelled with its deltas cleared). `pixelDelta` is `scrollingDelta` as a `QPoint`, `angleDelta` twice that; the timestamp is in whole ms. A gesture with momentum ends in one of two ways: if Qt finds the momentum's first event already queued when the fingers lift, it drops the lift and reports the momentum's start as `ScrollUpdate`, then `ScrollMomentum`, then `ScrollEnd`; if not, it reports `ScrollEnd` at the lift, then `ScrollBegin` for the momentum's start, `ScrollMomentum` and `ScrollEnd`. Qt Quick hit-tests every wheel event on its own and accepts a `ScrollUpdate` with a null `angleDelta` that follows an accepted one without delivering it (`qquickdeliveryagent.cpp:937`).
+
+The port (`PlatformScroller::wheelEvent`):
+- `ScrollBegin`: the pan-zoom start. The fling stops (hold), the drag starts at once, without ignoring pointers, with Bouncing's carried momentum and start threshold. Not while a touch runs or the route ignores pointers.
+- `ScrollUpdate`: a drag update with `pixelDelta.y` as the delta (`inverted()` is not needed: the delta already follows the system's direction, as Flutter's pan does). Under Bouncing the friction and easing of the fast rate apply.
+- `ScrollEnd`, or the first `ScrollMomentum` of a gesture that had a `ScrollUpdate`: the pan-zoom end. The macOS tracker over the pan, the recognizer's limits (100, 18 lp, 64000), then the fast rate's fling or spring.
+- A `ScrollMomentum` that comes right after a `ScrollBegin`, with no `ScrollUpdate` in between: that begin was the momentum's start (Qt's second way), not a finger. The fling it held goes on with its own simulation and time base, as if it had not been held.
+- Every other `ScrollMomentum`: dropped.
+- No phase, or a `ScrollUpdate` outside a gesture that began with `ScrollBegin`: `pointerScroll`, as before.
+
+What the port does differently, on purpose or for lack of an equivalent:
+- **Only the trackpad's drag has macOS's physics.** Flutter on macOS uses the fast rate and the macOS tracker for everything, Flutter on iOS uses the normal rate for a trackpad too. The port keeps iOS's physics for touches on every platform and uses macOS's for the trackpad's drag and everything that follows from it (its fling, its spring back, a spring after the content changed) until the next touch takes over. The physics `Clamping` keeps its own rules and plain tracker for a trackpad, as Flutter does on Android.
+- **Qt's second way to end with momentum.** Flutter's engine never sees a begin for the momentum; the port recognizes it by the `ScrollMomentum` that follows it directly. The fling is held for the few ms in between: the frames that fall into that time are skipped, and the next frame shows the fling where it would have been.
+- **Whole points.** Qt rounds `scrollingDelta` toward zero to whole points (`QPoint pixelDelta`); Flutter keeps the fractions. Very slow scrolls lose their fractional steps. Timestamps are whole ms, as for touches.
+- **ScrollInertiaCancel** is not ported: the touch that would send it also sends MayBegin, which is a `ScrollBegin` and holds the fling.
+- **Other platforms.** Qt reports `ScrollBegin` and `ScrollEnd` only on macOS (QWheelEvent::phase). Where a trackpad reports only `ScrollUpdate`, the port scrolls as with a mouse wheel; Flutter's engines on Windows and Linux have pan-zoom events of their own, which are not ported.
+- **One pointer at a time.** A touch that starts during a trackpad drag ends the trackpad's part; the rest of that gesture is dropped. A trackpad gesture that begins while a touch runs is not taken.
+
+### 18.8 Reference script and comparison
+
+`tools/flutter_ref.py`: `overdrag --rate fast` (the trackpad's drag has no slop: leave out `--slop`), `fling --rate fast`, and the `macos_v`, `macos_offset`, `scroll_fling_v_macos` columns of `velocity`; `selftest` checks the fast spring, the fling with constant deceleration and its end, the fast friction and easing, the 64000 limit and the macOS weights. `tools/compare_physics.py` runs the scenarios `trackpad-*` of the test host: drags past both edges and back, flings and a spring back with the fast rate, and three swipes (one beyond 8000 lp/s, one lifted after 45 ms) through the trackpad's drag, its tracker and its fling. `NativeExtrasTrackpadTest` sends wheel events with phases to a window (offscreen): the drag, the fling, the overscroll and spring back, a begin during a fling, both ways to end with momentum, the touch taking over, and the mouse wheel. The fast rate and the macOS tracker of the script were not cross-checked with `flutter test`.

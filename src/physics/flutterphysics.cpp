@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Derived from Flutter (https://github.com/flutter/flutter): a C++ port of the behavior,
 // constants and formulas of Flutter 3.41.7's scroll physics: on iOS BouncingScrollPhysics
-// with its friction and spring simulations and velocity tracking, on Android
+// with its friction and spring simulations and velocity tracking (and the fast deceleration
+// rate and velocity tracker of macOS, for trackpad scrolling), on Android
 // ClampingScrollPhysics with its fling simulation, the plain velocity tracker and the
 // stretch of the StretchingOverscrollIndicator.
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
@@ -38,6 +39,7 @@ double sign(double v) { return v > 0 ? 1.0 : v < 0 ? -1.0 : 0.0; }
 } // namespace
 
 const SpringDescription kDefaultSpring = SpringDescription::withDampingRatio(0.5, 100.0, 1.1);
+const SpringDescription kFastSpring = SpringDescription::withDampingRatio(0.3, 75.0, 1.3);
 
 Tolerance toleranceFor(double devicePixelRatio)
 {
@@ -49,27 +51,44 @@ Tolerance toleranceFor(double devicePixelRatio)
 
 // ---------------------------------------------------------------- FrictionSimulation
 
-FrictionSimulation::FrictionSimulation(double drag, double position, double velocity)
-    : m_drag(drag), m_dragLog(std::log(drag)), m_x(position), m_v(velocity)
+FrictionSimulation::FrictionSimulation(double drag, double position, double velocity,
+                                       double constantDeceleration)
+    : m_drag(drag),
+      m_dragLog(std::log(drag)),
+      m_x(position),
+      m_v(velocity),
+      m_constantDeceleration(constantDeceleration * sign(velocity))
 {
     // without constant deceleration dx has no zero, so every step adds 1/|ln drag|
-    // and _finalTime ends at 4.99381 s (friction_simulation.dart:51-57)
+    // and _finalTime ends at 4.99381 s; with it, _finalTime is where dx reaches 0
+    // (friction_simulation.dart:51-57)
     m_finalTime = newton(0.0, 0.0, [this](double t) { return dx(t); },
-                         [this](double t) { return m_v * std::pow(m_drag, t) * m_dragLog; }, 10);
+                         [this](double t) {
+                             return m_v * std::pow(m_drag, t) * m_dragLog - m_constantDeceleration;
+                         },
+                         10);
 }
 
-double FrictionSimulation::x(double t) const
+double FrictionSimulation::x(double t) const // :118-126
 {
     if (t > m_finalTime)
         return finalX();
-    return m_x + m_v * std::pow(m_drag, t) / m_dragLog - m_v / m_dragLog;
+    return m_x + m_v * std::pow(m_drag, t) / m_dragLog - m_v / m_dragLog
+            - ((m_constantDeceleration / 2) * t * t);
 }
 
-double FrictionSimulation::dx(double t) const
+double FrictionSimulation::dx(double t) const // :129-134
 {
     if (t > m_finalTime)
         return 0.0;
-    return m_v * std::pow(m_drag, t);
+    return m_v * std::pow(m_drag, t) - m_constantDeceleration * t;
+}
+
+double FrictionSimulation::finalX() const
+{
+    if (m_constantDeceleration == 0)
+        return m_x - m_v / m_dragLog;
+    return x(m_finalTime);
 }
 
 double FrictionSimulation::timeAtX(double x) const
@@ -154,7 +173,8 @@ bool ScrollSpringSimulation::isDone(double t) const
 
 BouncingScrollSimulation::BouncingScrollSimulation(double position, double velocity, double leading,
                                                    double trailing, const SpringDescription &spring,
-                                                   const Tolerance &tolerance)
+                                                   const Tolerance &tolerance,
+                                                   double constantDeceleration)
     : m_tolerance(tolerance)
 {
     if (position < leading) {
@@ -164,7 +184,7 @@ BouncingScrollSimulation::BouncingScrollSimulation(double position, double veloc
         m_spring.emplace(spring, position, trailing, velocity);
         m_springTime = -kInf;
     } else {
-        m_friction.emplace(kFrictionDrag, position, velocity);
+        m_friction.emplace(kFrictionDrag, position, velocity, constantDeceleration);
         const double fx = m_friction->finalX();
         if (velocity > 0.0 && fx > trailing) {
             m_springTime = m_friction->timeAtX(trailing);
@@ -212,9 +232,11 @@ bool BouncingScrollSimulation::isDone(double t) const
 
 namespace {
 
-double frictionFactor(double overscrollFraction) // scroll_physics.dart:701-707
+// scroll_physics.dart:701-707
+double frictionFactor(double overscrollFraction, DecelerationRate rate)
 {
-    return std::pow(1 - overscrollFraction, 2) * kFrictionBase;
+    return std::pow(1 - overscrollFraction, 2)
+            * (rate == DecelerationRate::Fast ? kFrictionBaseFast : kFrictionBase);
 }
 
 double applyFriction(double extentOutside, double absDelta, double gamma) // :736-748
@@ -232,7 +254,8 @@ double applyFriction(double extentOutside, double absDelta, double gamma) // :73
 
 } // namespace
 
-double applyPhysicsToUserOffset(double pixels, double min, double max, double viewport, double offset)
+double applyPhysicsToUserOffset(double pixels, double min, double max, double viewport,
+                                double offset, DecelerationRate rate)
 {
     if (!outOfRange(pixels, min, max))
         return offset;
@@ -240,8 +263,11 @@ double applyPhysicsToUserOffset(double pixels, double min, double max, double vi
     const double pastEnd = std::max(pixels - max, 0.0);
     const double past = std::max(pastStart, pastEnd);
     const bool easing = (pastStart > 0.0 && offset < 0.0) || (pastEnd > 0.0 && offset > 0.0);
-    const double friction = easing ? frictionFactor((past - std::abs(offset)) / viewport)
-                                   : frictionFactor(past / viewport);
+    const double friction = easing ? frictionFactor((past - std::abs(offset)) / viewport, rate)
+                                   : frictionFactor(past / viewport, rate);
+    // the fast rate eases back without friction (:730-732)
+    if (easing && rate == DecelerationRate::Fast)
+        return std::copysign(1.0, offset) * std::abs(offset);
     return std::copysign(1.0, offset) * applyFriction(past, std::abs(offset), friction);
 }
 
@@ -253,12 +279,18 @@ double carriedMomentum(double existingVelocity)
                          existingVelocity);
 }
 
-std::optional<BouncingScrollSimulation> createBallisticSimulation(double pixels, double min, double max,
-                                                                  double velocity, double devicePixelRatio)
+std::optional<BouncingScrollSimulation>
+createBallisticSimulation(double pixels, double min, double max, double velocity,
+                          double devicePixelRatio, DecelerationRate rate)
 {
     const Tolerance tolerance = toleranceFor(devicePixelRatio);
-    if (std::abs(velocity) >= tolerance.velocity || outOfRange(pixels, min, max))
-        return BouncingScrollSimulation(pixels, velocity, min, max, kDefaultSpring, tolerance);
+    if (std::abs(velocity) >= tolerance.velocity || outOfRange(pixels, min, max)) {
+        // the fast rate's spring and constant deceleration (:765, 810-813)
+        const bool fast = rate == DecelerationRate::Fast;
+        return BouncingScrollSimulation(pixels, velocity, min, max,
+                                        fast ? kFastSpring : kDefaultSpring, tolerance,
+                                        fast ? kConstantDecelerationFast : 0.0);
+    }
     return std::nullopt;
 }
 
@@ -354,8 +386,8 @@ VelocityEstimate IOSVelocityTracker::estimate(double nowMs) const
     velocityAt(-2, x2, y2);
     velocityAt(-1, x1, y1);
     velocityAt(0, x0, y0);
-    e.vx = x2 * 0.6 + x1 * 0.35 + x0 * 0.05;
-    e.vy = y2 * 0.6 + y1 * 0.35 + y0 * 0.05;
+    e.vx = x2 * m_weights.oldest + x1 * m_weights.middle + x0 * m_weights.newest;
+    e.vy = y2 * m_weights.oldest + y1 * m_weights.middle + y0 * m_weights.newest;
     const Sample &newest = m_samples[m_index];
     const Sample &oldest = m_samples[(m_index - m_count + 1 + kTrackerSamples) % kTrackerSamples];
     e.offsetX = newest.x - oldest.x;
@@ -363,11 +395,12 @@ VelocityEstimate IOSVelocityTracker::estimate(double nowMs) const
     return e;
 }
 
-double verticalFlingVelocity(const VelocityEstimate &e, double minFlingVelocity)
+double verticalFlingVelocity(const VelocityEstimate &e, double minFlingVelocity,
+                             double maxFlingVelocity)
 {
     if (!(std::abs(e.vy) > minFlingVelocity && std::abs(e.offsetY) > kMinFlingDistance))
         return 0.0;
-    return std::clamp(e.vy, -kMaxFlingVelocity, kMaxFlingVelocity);
+    return std::clamp(e.vy, -maxFlingVelocity, maxFlingVelocity);
 }
 
 // ---------------------------------------------------------------- ClampingScrollSimulation
