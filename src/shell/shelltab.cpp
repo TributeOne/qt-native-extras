@@ -224,7 +224,7 @@ void ShellTab::requestBack()
         ++m_pendingBacks;
         return;
     }
-    m_navigator->pop();
+    m_navigator->goBack();
 }
 
 void ShellTab::gesturePopped()
@@ -237,7 +237,7 @@ void ShellTab::gestureChanged()
 {
     while (m_pendingBacks > 0 && m_navigator && !m_navigator->userGestureInProgress()) {
         --m_pendingBacks;
-        if (!m_navigator->pop())
+        if (!m_navigator->goBack())
             m_pendingBacks = 0;
     }
 }

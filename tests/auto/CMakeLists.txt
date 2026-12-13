@@ -142,6 +142,12 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
     add_test(NAME leavingpage COMMAND NativeExtrasLeavingPageTest -platform offscreen)
 
+    # A page that says no to going back (PageNavigator.canPop); runs on the offscreen platform.
+    qt_add_executable(NativeExtrasPopVetoTest popvetotest.cpp)
+    target_link_libraries(NativeExtrasPopVetoTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
+    add_test(NAME popveto COMMAND NativeExtrasPopVetoTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)

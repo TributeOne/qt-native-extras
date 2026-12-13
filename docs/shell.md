@@ -76,7 +76,7 @@ The app never tells the bars to push, pop or move. The shell follows each tab's
 `PageNavigator`: it takes over the pages on every push and pop, reads their
 `NavigationBar` properties (and follows later changes), and with the native backend moves
 the bar's titles with the pages on every frame of a transition or back swipe. A tap on the
-bar's back button pops the navigator.
+bar's back button pops the navigator, unless the page has `PageNavigator.canPop: false`.
 
 A page may set its `NavigationBar` properties at any time, also for the first time after
 it was pushed (a title that comes with a network reply, set from a handler with

@@ -165,6 +165,12 @@ bool PageNavigator::isFirst(const Route *r) const
     return false;
 }
 
+// PopScope.canPop, as ModalRoute.popDisposition asks it
+bool PageNavigator::mayPop(const Route *r) const
+{
+    return !r->attached || r->attached->canPop();
+}
+
 int PageNavigator::depth() const
 {
     int n = 0;
@@ -261,6 +267,12 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
         });
         connect(s, &PlatformScroller::edgeDragCanceled, this, [this, id] { onEdgeCancel(id); });
     }
+    r->attached = qobject_cast<PageNavigatorAttached *>(
+            qmlAttachedPropertiesObject<PageNavigator>(page, true));
+    connect(r->attached, &PageNavigatorAttached::canPopChanged, this, [this] {
+        layout(); // the scroller's edge strip
+        updateSystemBack();
+    });
     m_routes.push_back(std::move(route));
     return r;
 }
@@ -293,6 +305,29 @@ bool PageNavigator::pop()
     armTickers();
     finish();
     return true;
+}
+
+bool PageNavigator::goBack()
+{
+    const Route *r = topPresent();
+    if (r && !mayPop(r)) {
+        emit r->attached->popRefused();
+        return false;
+    }
+    return pop();
+}
+
+PageNavigatorAttached *PageNavigator::qmlAttachedProperties(QObject *object)
+{
+    return new PageNavigatorAttached(object);
+}
+
+void PageNavigatorAttached::setCanPop(bool can)
+{
+    if (can == m_canPop)
+        return;
+    m_canPop = can;
+    emit canPopChanged();
 }
 
 // _RouteEntry.handlePop with TransitionRoute.didPop, then didPopNext on the route below
@@ -547,11 +582,15 @@ void PageNavigator::dragEnd(Route *r, double velocity)
                                                r->controller.value()));
 }
 
-// the rest of dragEnd, after the decision: back in place (forward) or pop
+// the rest of dragEnd, after the decision: back in place (forward) or pop, unless the page
+// says no by now (deliberate deviation, see PageNavigatorAttached)
 void PageNavigator::settleGesture(Route *r, bool forward)
 {
     r->gesture = false;
     const bool isCurrent = r == topPresent();
+    const bool refused = !forward && isCurrent && !mayPop(r);
+    if (refused)
+        forward = true;
     if (forward) {
         r->controller.animateTo(1.0, kDroppedSwipeDurationUs, Curve::FastEaseInToSlowEaseOut);
     } else {
@@ -571,15 +610,18 @@ void PageNavigator::settleGesture(Route *r, bool forward)
         didStopUserGesture();
     }
     armTickers();
+    if (refused)
+        emit r->attached->popRefused(); // last: a handler may remove the page
 }
 
 // ---------------------------------------------------------------- the system's back
 
-// Whether a system back has a page to pop here. Visibility is SystemBack's part.
+// Whether a system back has a page to pop here, or one that refuses: the first page too,
+// else the system would leave the app. Visibility is SystemBack's part.
 bool PageNavigator::canHandleSystemBack() const
 {
     const Route *r = topPresent();
-    return m_completed && r && !isFirst(r);
+    return m_completed && r && (!isFirst(r) || !mayPop(r));
 }
 
 void PageNavigator::updateSystemBack()
@@ -671,6 +713,9 @@ void PageNavigator::settlePreview(Route *r, bool commit)
 {
     r->gesture = false;
     const bool isCurrent = r == topPresent();
+    const bool refused = commit && isCurrent && !mayPop(r); // as in settleGesture()
+    if (refused)
+        commit = false;
     if (commit) {
         // The transition goes on from what the gesture showed last. Flutter takes that from
         // its last built frame, this from the last progress; the same unless the system
@@ -701,10 +746,12 @@ void PageNavigator::settlePreview(Route *r, bool commit)
         didStopUserGesture();
     }
     armTickers();
+    if (refused)
+        emit r->attached->popRefused();
 }
 
 // The system decided for the back: the page the gesture moved goes on from where it is,
-// as after a back swipe. Without a gesture (a button, a key) it is a plain pop().
+// as after a back swipe. Without a gesture (a button, a key) it is goBack().
 void PageNavigator::systemBackInvoked()
 {
     const int id = m_systemBack.route;
@@ -724,16 +771,16 @@ void PageNavigator::systemBackInvoked()
         if (r->gesture)
             return;
     }
-    pop();
+    goBack();
 }
 
 // ---------------------------------------------------------------- the navigator's edge strip
 
-// ModalRoute.popGestureEnabled (widgets/routes.dart:1913-1936): not the first route, and
-// its own animation completed
+// ModalRoute.popGestureEnabled (widgets/routes.dart:1913-1936): not the first route, its
+// own animation completed, and the page does not refuse
 bool PageNavigator::popGestureEnabled(const Route *r) const
 {
-    return !isFirst(r) && r->controller.status() == Status::Completed;
+    return !isFirst(r) && mayPop(r) && r->controller.status() == Status::Completed;
 }
 
 // popGestureEnabled, plus a running push (deliberate deviation, see the header). Never with
@@ -743,7 +790,7 @@ bool PageNavigator::edgeGestureEnabled(const Route *r) const
 {
     if (fade())
         return false;
-    return popGestureEnabled(r) || (!isFirst(r) && pushGrabbable(r));
+    return popGestureEnabled(r) || (!isFirst(r) && mayPop(r) && pushGrabbable(r));
 }
 
 // The route whose strip a touch at `pos` (in this item) reaches and that has no scroller

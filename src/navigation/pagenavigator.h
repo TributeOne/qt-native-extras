@@ -25,6 +25,7 @@
 
 namespace NativeExtras {
 
+class PageNavigatorAttached;
 class PlatformScroller;
 
 // A page stack that moves like Flutter 3.41.7's Navigator: with CupertinoPageRoutes on iOS
@@ -110,6 +111,7 @@ class PageNavigator : public QQuickItem, public PressRival
     Q_OBJECT
     Q_INTERFACES(NativeExtras::PressRival)
     QML_ELEMENT
+    QML_ATTACHED(NativeExtras::PageNavigatorAttached)
     Q_PROPERTY(QQmlComponent *initialPage READ initialPage WRITE setInitialPage NOTIFY initialPageChanged)
     Q_PROPERTY(QVariantMap initialProperties MEMBER m_initialProperties NOTIFY initialPageChanged)
     // background of every page (Flutter's pages are opaque, the QML pages are not)
@@ -153,8 +155,13 @@ public:
     Q_INVOKABLE QQuickItem *push(QQmlComponent *page, const QVariantMap &properties = {}, bool immediate = false);
     // Navigator.pop of the top present route; false if it is the first one
     Q_INVOKABLE bool pop();
+    // a user's way back, what the system's back and a back button outside the pages
+    // (NativeExtras.Shell) do: pop(), unless the page says no (canPop). False if nothing popped
+    bool goBack();
     // drops every route above the first at once
     Q_INVOKABLE void popToRoot();
+
+    static PageNavigatorAttached *qmlAttachedProperties(QObject *object);
 
 signals:
     void initialPageChanged();
@@ -189,6 +196,7 @@ protected:
 private:
     friend class RouteTest; // tests/auto/routetest.cpp; not part of the library
     friend class FlingStartTest; // tests/auto/flingstarttest.cpp
+    friend class PopVetoTest; // tests/auto/popvetotest.cpp
     friend class SystemBack; // systemback_p.h
     using Status = flutter::AnimationStatus;
 
@@ -197,6 +205,7 @@ private:
         QQuickItem *frame = nullptr;
         QQuickItem *page = nullptr;
         QPointer<PlatformScroller> scroller;
+        QPointer<PageNavigatorAttached> attached; // the page's canPop
         flutter::AnimationController controller;
         double tickerStart = qQNaN();  // frame time of t = 0, NaN = the next frame
         int tickerSerial = 0;          // controller.simulationSerial() the ticker started for
@@ -242,6 +251,7 @@ private:
     Route *topPresent() const;
     Route *presentBelow(const Route *r) const;
     bool isFirst(const Route *r) const;
+    bool mayPop(const Route *r) const;
     bool linear() const { return m_userGestures > 0; }
     double trainValue(int id) const;
     Status trainStatus(int id) const;
@@ -335,7 +345,7 @@ private:
 
     // The system's back gesture between its start and its end. It takes its route with the
     // first progress, not at the start: a back without a preview (a button, a key) starts
-    // and ends without one, and is a plain pop().
+    // and ends without one, and is goBack().
     struct SystemBackGesture {
         bool started = false;
         int route = -1;        // the route it moves
@@ -355,6 +365,39 @@ private:
         bool running = false;
     };
     Transition m_transition;
+};
+
+// What a page tells its PageNavigator, attached to the page's root item (anywhere else it has
+// no effect).
+class PageNavigatorAttached : public QObject
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+    // Whether the user may go back from this page, as Flutter's PopScope.canPop: false while a
+    // form has unsaved input or something is being saved, say. May change at any time.
+    // - The back swipe does not start then; the touch stays with the page.
+    // - The system's back (Android) and the back button of an AppShell's bar keep the page and
+    //   send popRefused(). On a first page a system back then does not leave the app.
+    // - Code is not asked: PageNavigator's pop() and popToRoot() work as always. A back button
+    //   of the app's own has to look at canPop itself.
+    // Deliberate deviation from Flutter: when canPop turns false while a finger or the system's
+    // gesture already moves the page, the page returns at the end, with popRefused() if it
+    // would have gone. In Flutter only the gesture's start counts, so a page could go that
+    // began to save under the finger.
+    Q_PROPERTY(bool canPop READ canPop WRITE setCanPop NOTIFY canPopChanged FINAL)
+
+public:
+    explicit PageNavigatorAttached(QObject *parent = nullptr) : QObject(parent) { }
+
+    bool canPop() const { return m_canPop; }
+    void setCanPop(bool can);
+
+signals:
+    void canPopChanged();
+    void popRefused(); // the user wanted to go back
+
+private:
+    bool m_canPop = true;
 };
 
 } // namespace NativeExtras

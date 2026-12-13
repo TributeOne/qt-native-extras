@@ -194,6 +194,10 @@ Things to know:
 - Every page of a `PageNavigator` except the first can be swiped back from the left edge
   (`edgeWidth`), whatever it contains. A control inside the strip still gets taps; a
   horizontal drag that starts there becomes the back swipe once it passes the touch slop.
+- A page can refuse to be left, say while it saves: `PageNavigator.canPop: false` on its root
+  item stops the back swipe, the system's back and the native bar's back button, and
+  `PageNavigator.onPopRefused` reports a refused back. `pop()` from code is not asked, so a
+  back button of the app's own looks at `canPop` itself.
 - `PageNavigator.pageTransition` chooses how the pages move: `PlatformTransition` (the
   default) is `FadeTransition` on Android and `SlideTransition` everywhere else.
   `SlideTransition` is the iOS transition with the back swipe above; `FadeTransition` is

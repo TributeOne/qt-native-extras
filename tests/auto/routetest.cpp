@@ -1606,6 +1606,22 @@ private:
         settle();
         c("native back: page removed", routes(a) == 1);
 
+        // the page refuses: it stays, and so does its bar entry
+        openItem(4, true);
+        auto *attached = qobject_cast<PageNavigatorAttached *>(
+                qmlAttachedPropertiesObject<PageNavigator>(top()->page));
+        int refused = 0;
+        QObject::connect(attached, &PageNavigatorAttached::popRefused, [&refused] { ++refused; });
+        attached->setCanPop(false);
+        backend->backTap();
+        ++backend->depths[0]; // the model counted the pop with the tap
+        c("native back: a page that refuses stays", refused == 1 && a->depth() == 2
+              && !top()->popping && pops() == 1, barInfo());
+        attached->setCanPop(true);
+        backend->backTap();
+        settle();
+        c("native back: it goes once it may", refused == 1 && routes(a) == 1);
+
         // double tap on the native back button
         openItem(1, true);
         openItem(2, true);

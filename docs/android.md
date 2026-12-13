@@ -42,7 +42,8 @@ platform. The gallery's Navigation page has a button for it.
 
 The system's back (gesture, button or key) pops the top page of the `PageNavigator` that
 is visible and has a page to pop; with an `AppShell` that is the current tab's. On a first
-page the system keeps the back and leaves the app. Nothing has to be called for it.
+page the system keeps the back and leaves the app. Nothing has to be called for it. A page
+with `PageNavigator.canPop: false` stays and gets `popRefused()`, also a first page.
 
 There are two ways a back reaches the navigator
 ([decision 0018](decisions/0018-android-system-back.md)):
