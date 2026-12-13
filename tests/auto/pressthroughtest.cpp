@@ -291,6 +291,7 @@ private slots:
     void touchSmallMoveKeepsHeldPress();
     void touchTimeoutIsPrecise();
     void touchLiftBeforeTimeout();
+    void touchCancelWhileHeld();
     void touchDragBeforeTimeoutDropsPress();
     void touchDragAfterTimeoutCancels();
     void touchPressAndHold();
@@ -625,6 +626,22 @@ void PressThroughTest::touchLiftBeforeTimeout()
     QTest::qWait(int(flutter::kPressTimeoutMs * 1.5)); // nothing more when the timeout passes
     QCOMPARE(pressLog(b).size(), 2);
     QCOMPARE(count(b, "clicks"), 1);
+}
+
+// Qt gives a TouchCancel the points that are down, one still held as a press
+void PressThroughTest::touchCancelWhileHeld()
+{
+    const QPoint p = onButton(5);
+    touchPress(p);
+    QVERIFY(held());
+    QTouchEvent cancel(QEvent::TouchCancel, m_touch);
+    QCoreApplication::sendEvent(m_view.get(), &cancel);
+    QVERIFY(!held());
+    QVERIFY(!tracking(m_scroller));
+    const double before = contentY(m_list);
+    touchRelease(touchDrag(p, QPoint(0, -12), 8));
+    QCOMPARE(contentY(m_list), before);
+    QCOMPARE(count(button(5), "clicks"), 0);
 }
 
 void PressThroughTest::touchDragBeforeTimeoutDropsPress()

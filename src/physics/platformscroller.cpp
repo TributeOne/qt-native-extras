@@ -1758,6 +1758,9 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         event->accept(); // the window filter follows this touch; this item is its grabber
         return true;
     }
+    // Qt gives a cancel the points that are down, one that has not moved yet as Pressed
+    if (event->type() == QEvent::TouchCancel)
+        return false;
     const QEventPoint *press = nullptr;
     for (const QEventPoint &p : event->points()) {
         if (p.state() == QEventPoint::Pressed)
