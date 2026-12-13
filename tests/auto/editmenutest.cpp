@@ -85,6 +85,9 @@ private slots:
     void targetTakenAway();
     void withTheScroller();
     void tapBeside();
+    void entries_data();
+    void entries();
+    void entriesOfOtherObjects();
 
 private:
     void scrollTo(double y)
@@ -341,6 +344,65 @@ void EditMenuTest::tapBeside()
     QVERIFY(!scrolling.isEmpty());
     QCOMPARE(m_menu.hides, 0);
     QCOMPARE(m_menu.shows, 0);
+}
+
+void EditMenuTest::entries_data()
+{
+    QTest::addColumn<QByteArray>("field");
+    QTest::addColumn<bool>("select");
+    QTest::addColumn<bool>("copy");
+
+    QTest::newRow("empty") << QByteArray("TextInput {}") << false << true;
+    QTest::newRow("text") << QByteArray("TextInput { text: 'some words' }") << true << true;
+    QTest::newRow("blanks") << QByteArray("TextInput { text: '  ' }") << true << true;
+    QTest::newRow("empty password")
+            << QByteArray("TextInput { echoMode: TextInput.Password }") << false << false;
+    QTest::newRow("password")
+            << QByteArray("TextInput { text: 'abc'; echoMode: TextInput.Password }")
+            << true << false;
+    QTest::newRow("shown while typed")
+            << QByteArray("TextInput { text: 'abc'; echoMode: TextInput.PasswordEchoOnEdit }")
+            << true << false;
+    QTest::newRow("no echo")
+            << QByteArray("TextInput { text: 'abc'; echoMode: TextInput.NoEcho }")
+            << true << false;
+    // a hint to the keyboard, the text is there to read
+    QTest::newRow("sensitive")
+            << QByteArray("TextInput { text: 'abc'; inputMethodHints: Qt.ImhSensitiveData }")
+            << true << true;
+    QTest::newRow("empty page") << QByteArray("TextEdit {}") << false << true;
+    QTest::newRow("last line empty")
+            << QByteArray("TextEdit { text: 'abc\\n'; Component.onCompleted: cursorPosition = 4 }")
+            << true << true;
+    QTest::newRow("first line empty") << QByteArray("TextEdit { text: '\\nabc' }") << true << true;
+    QTest::newRow("read only") << QByteArray("TextEdit { readOnly: true; text: 'abc' }")
+                               << true << true;
+}
+
+void EditMenuTest::entries()
+{
+    QFETCH(QByteArray, field);
+    QFETCH(bool, select);
+    QFETCH(bool, copy);
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\n" + field, QUrl("entries.qml"));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QCOMPARE(editMenuOffers(EditMenuEntry::Select, object.get()), select);
+    QCOMPARE(editMenuOffers(EditMenuEntry::SelectAll, object.get()), select);
+    QCOMPARE(editMenuOffers(EditMenuEntry::Copy, object.get()), copy);
+    QCOMPARE(editMenuOffers(EditMenuEntry::Cut, object.get()), copy);
+}
+
+// nothing is known of it: Qt's answer stands
+void EditMenuTest::entriesOfOtherObjects()
+{
+    QObject other;
+    for (QObject *field : { &other, static_cast<QObject *>(nullptr) }) {
+        for (EditMenuEntry entry : { EditMenuEntry::Select, EditMenuEntry::SelectAll,
+                                     EditMenuEntry::Copy, EditMenuEntry::Cut })
+            QVERIFY(editMenuOffers(entry, field));
+    }
 }
 
 } // namespace NativeExtras

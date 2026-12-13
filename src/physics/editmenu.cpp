@@ -4,10 +4,35 @@
 
 #include <QGuiApplication>
 #include <QInputMethod>
+#include <QInputMethodQueryEvent>
 #include <QQuickItem>
 #include <QQuickWindow>
 
 namespace NativeExtras {
+
+bool editMenuOffers(EditMenuEntry entry, QObject *field)
+{
+    if (!field)
+        return true;
+    if (entry == EditMenuEntry::Copy || entry == EditMenuEntry::Cut) {
+        // not the input method hints: an app may give ImhSensitiveData to a text one can read
+        const QVariant echoMode = field->property("echoMode");
+        return !echoMode.isValid() || echoMode.toInt() == 0; // TextInput.Normal
+    }
+    // the surrounding text of a TextEdit is the cursor's paragraph only
+    QInputMethodQueryEvent query(Qt::ImSurroundingText | Qt::ImTextBeforeCursor
+                                 | Qt::ImTextAfterCursor);
+    QCoreApplication::sendEvent(field, &query);
+    bool known = false;
+    for (Qt::InputMethodQuery part : { Qt::ImSurroundingText, Qt::ImTextBeforeCursor,
+                                       Qt::ImTextAfterCursor }) {
+        const QVariant text = query.value(part);
+        if (!text.toString().isEmpty())
+            return true;
+        known = known || text.isValid();
+    }
+    return !known;
+}
 
 EditMenuWhileScrolling::Text EditMenuWhileScrolling::textOf(const QQuickItem *field)
 {

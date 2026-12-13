@@ -37,6 +37,15 @@ public:
     static EditMenu *platform();
 };
 
+// Whether an entry that Qt would offer makes sense at `field`, the focus object. Qt's iOS plugin
+// (6.11.3) looks only at whether something is selected: it offers Select and Select All in an
+// empty field, and Copy and Cut for a password, where they do nothing. Flutter 3.47.9 offers none
+// of these there (widgets/editable_text.dart, selectAllEnabled, copyEnabled, cutEnabled). It has no
+// Select on iOS at all, as a double tap selects a word; Qt's fields do that for a mouse only, so
+// Select stays where there is text.
+enum class EditMenuEntry { Select, SelectAll, Copy, Cut };
+bool editMenuOffers(EditMenuEntry entry, QObject *field);
+
 // Qt places the system's menu once, when it opens: the field scrolls away under it. While a list
 // scrolls, the menu of a field in it is hidden. Once the list is at rest it comes back at the
 // field's new place, if text, selection and focus are the same and the field is in sight; out of

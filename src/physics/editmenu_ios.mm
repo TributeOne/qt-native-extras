@@ -3,15 +3,24 @@
 // fields' menu with UIMenuController (qiostextinputoverlay.mm), a single object for the whole app
 // that anyone may hide and show. Its entries come from the first responder, Qt's own, so they are
 // the same when it is shown from here. The class is deprecated since iOS 16: once Qt uses
-// UIEditMenuInteraction instead, isOpen() is never true and nothing here does anything.
+// UIEditMenuInteraction instead, isOpen() is never true and the menu is left alone.
+//
+// Qt has no hook for the entries: its responders answer canPerformAction:withSender:
+// (qiostextresponder.mm:295 and :482). That answer is asked for as before, and only a yes that
+// makes no sense at the field is turned down (editMenuOffers). The classes are found by name; if a
+// later Qt has none of that name, its menu stays as it is.
 #include "editmenu_p.h"
 
+#include <QDebug>
+#include <QGuiApplication>
 #include <QPointer>
 #include <QRectF>
 #include <QWindow>
 
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 
+#include <optional>
 #include <utility>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -20,11 +29,55 @@ namespace NativeExtras {
 
 namespace {
 
+std::optional<EditMenuEntry> entryOf(SEL action)
+{
+    if (action == @selector(select:))
+        return EditMenuEntry::Select;
+    if (action == @selector(selectAll:))
+        return EditMenuEntry::SelectAll;
+    if (action == @selector(copy:))
+        return EditMenuEntry::Copy;
+    if (action == @selector(cut:))
+        return EditMenuEntry::Cut;
+    return std::nullopt;
+}
+
+void filterEntries(NSString *className)
+{
+    Class responder = NSClassFromString(className);
+    if (!responder) {
+        qWarning("PlatformScroller: Qt's class %s not found, the edit menu keeps Qt's entries",
+                 className.UTF8String);
+        return;
+    }
+    using Answer = BOOL (*)(id, SEL, SEL, id);
+    const SEL question = @selector(canPerformAction:withSender:);
+    Method method = class_getInstanceMethod(responder, question);
+    const auto qtAnswer = reinterpret_cast<Answer>(method_getImplementation(method));
+    const IMP filtered = imp_implementationWithBlock(^BOOL(id self, SEL action, id sender) {
+        if (!qtAnswer(self, question, action, sender))
+            return NO;
+        // Without a sender it is Qt that asks (QIOSMenu::filterFirstResponderActions): it leaves
+        // those entries out of the context menu of a Qt Quick Controls field that the system
+        // offers already. A no would bring the entry back from there.
+        if (!sender)
+            return YES;
+        const std::optional<EditMenuEntry> entry = entryOf(action);
+        return !entry || editMenuOffers(*entry, QGuiApplication::focusObject());
+    });
+    // Not method_setImplementation alone: where the class only inherits the method, that would
+    // change it for all of UIKit
+    if (!class_addMethod(responder, question, filtered, method_getTypeEncoding(method)))
+        method_setImplementation(method, filtered);
+}
+
 class IosEditMenu : public EditMenu
 {
 public:
     IosEditMenu()
     {
+        filterEntries(@"QIOSTextInputResponder");
+        filterEntries(@"QIOSTextResponder"); // of a read-only field
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         [center addObserverForName:UIMenuControllerWillHideMenuNotification object:nil queue:nil
                         usingBlock:^(NSNotification *) { m_closing = true; }];
