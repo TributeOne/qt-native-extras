@@ -157,8 +157,12 @@ public:
 
     // Navigator.push; immediate = like an initial route (didAdd, no animation)
     Q_INVOKABLE QQuickItem *push(QQmlComponent *page, const QVariantMap &properties = {}, bool immediate = false);
-    // Navigator.pop of the top present route; false if it is the first one
-    Q_INVOKABLE bool pop();
+    // Navigator.pop of the top present route; false if it is the first one. immediate = no
+    // animation (Navigator.removeRoute); pages still leaving above it go at once too
+    Q_INVOKABLE bool pop(bool immediate = false);
+    // Navigator.popUntil: pops every route above the one of `page`, which push() returned, all at
+    // the same time; false, and nothing happens, if no present route has it
+    Q_INVOKABLE bool popTo(QQuickItem *page, bool immediate = false);
     // a user's way back, what the system's back and a back button outside the pages
     // (NativeExtras.Shell) do: pop(), unless the page says no (canPop). False if nothing popped
     bool goBack();
@@ -263,6 +267,7 @@ private:
 
     Route *createRoute(QQmlComponent *page, const QVariantMap &properties);
     void popRoute(Route *r);
+    void popAbove(const Route *keep, bool immediate);
     void finalize(Route *r);
     void announce();
     void updateSecondary(Route *q, int next);
@@ -383,8 +388,8 @@ class PageNavigatorAttached : public QObject
     // - The back swipe does not start then; the touch stays with the page.
     // - The system's back (Android) and the back button of an AppShell's bar keep the page and
     //   send popRefused(). On a first page a system back then does not leave the app.
-    // - Code is not asked: PageNavigator's pop() and popToRoot() work as always. A back button
-    //   of the app's own has to look at canPop itself.
+    // - Code is not asked: PageNavigator's pop(), popTo() and popToRoot() work as always. A back
+    //   button of the app's own has to look at canPop itself.
     // Deliberate deviation from Flutter: when canPop turns false while a finger or the system's
     // gesture already moves the page, the page returns at the end, with popRefused() if it
     // would have gone. In Flutter only the gesture's start counts, so a page could go that

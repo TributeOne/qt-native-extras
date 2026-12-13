@@ -295,16 +295,38 @@ QQuickItem *PageNavigator::push(QQmlComponent *page, const QVariantMap &properti
     return r->page;
 }
 
-bool PageNavigator::pop()
+bool PageNavigator::pop(bool immediate)
 {
-    Route *r = topPresent();
+    const Route *r = topPresent();
     if (!r || isFirst(r))
         return false;
-    FrameLog::navCall(this);
-    popRoute(r);
-    armTickers();
-    finish();
+    popAbove(presentBelow(r), immediate);
     return true;
+}
+
+bool PageNavigator::popTo(QQuickItem *page, bool immediate)
+{
+    for (const auto &r : m_routes) {
+        if (r->removed || r->popping || r->page != page)
+            continue;
+        popAbove(r.get(), immediate);
+        return true;
+    }
+    return false;
+}
+
+void PageNavigator::popAbove(const Route *keep, bool immediate)
+{
+    FrameLog::navCall(this);
+    if (immediate) {
+        for (auto it = m_routes.rbegin(); it != m_routes.rend() && it->get() != keep; ++it)
+            finalize(it->get());
+    } else {
+        for (Route *r = topPresent(); r != keep; r = topPresent())
+            popRoute(r);
+        armTickers();
+    }
+    finish();
 }
 
 bool PageNavigator::goBack()
@@ -348,16 +370,12 @@ void PageNavigator::popRoute(Route *r)
 
 void PageNavigator::popToRoot()
 {
-    const Route *first = nullptr;
     for (const auto &r : m_routes) {
-        if (r->removed)
-            continue;
-        if (!first && !r->popping)
-            first = r.get();
-        else
-            finalize(r.get());
+        if (isFirst(r.get())) {
+            popAbove(r.get(), true);
+            return;
+        }
     }
-    finish();
 }
 
 // TransitionRoute._handleStatusChanged (dismissed and no longer active) -> finalizeRoute
@@ -387,9 +405,7 @@ void PageNavigator::finalize(Route *r)
     r->preview.reset();
     if (r->scroller)
         disconnect(r->scroller, nullptr, this, nullptr);
-    r->frame->setVisible(false);
-    r->frame->deleteLater(); // with the page
-    r->frame = nullptr;
+    r->frame->setVisible(false); // finish() deletes it, with the page
     r->page = nullptr;
     announce();
 }
@@ -1108,6 +1124,11 @@ void PageNavigator::frameTick(double frameTime)
 
 void PageNavigator::finish()
 {
+    // the upper page goes first: it may use what a lower one owns
+    for (auto it = m_routes.rbegin(); it != m_routes.rend(); ++it) {
+        if ((*it)->removed)
+            (*it)->frame->deleteLater();
+    }
     m_routes.erase(std::remove_if(m_routes.begin(), m_routes.end(),
                                   [](const std::unique_ptr<Route> &r) { return r->removed; }),
                    m_routes.end());

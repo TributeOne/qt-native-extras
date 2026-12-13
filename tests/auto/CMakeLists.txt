@@ -148,6 +148,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
     add_test(NAME popveto COMMAND NativeExtrasPopVetoTest -platform offscreen)
 
+    # Several pages at once, pages without motion, and the order in which they are deleted; runs
+    # on the offscreen platform.
+    qt_add_executable(NativeExtrasPageStackTest pagestacktest.cpp)
+    target_link_libraries(NativeExtrasPageStackTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Navigation)
+    add_test(NAME pagestack COMMAND NativeExtrasPageStackTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)
