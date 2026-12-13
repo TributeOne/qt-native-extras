@@ -32,7 +32,9 @@ FocusScope {
     property real barrierAlpha: 0 // of the colour now, its own alpha included
     property bool barrierAbsorbs: false
     property color pageColor: "black"
-    readonly property Item slot: slot
+    readonly property Item slot: content
+    // no wheel and no hovering in the page (a route that leaves, is covered or is swiped)
+    property bool veiled: false
 
     width: parent ? parent.width : 0
     height: parent ? parent.height : 0
@@ -104,6 +106,22 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             color: frame.pageColor
+        }
+
+        // Qt Quick leaves out an item that clips, with all it holds, for an event outside the
+        // item's bounds grown by the margin of the item's handlers (Qt 6.11.3,
+        // QQuickItemPrivate::eventHandlingBounds). Half the width as a negative margin leaves no
+        // bounds, so the page gets nothing new, stays enabled and looks as before.
+        Item {
+            id: content
+
+            anchors.fill: parent
+            clip: frame.veiled
+
+            PointHandler {
+                enabled: false
+                margin: frame.veiled ? -content.width / 2 : 0
+            }
         }
     }
 }

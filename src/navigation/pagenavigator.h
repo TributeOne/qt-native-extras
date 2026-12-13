@@ -55,7 +55,7 @@ class PlatformScroller;
 //   the edge strip works only on a route that is not the first and whose animation is done,
 //   or (deliberate deviation, below) that is being pushed.
 //   A press on a page that ignores it goes to what lies below, so the page a pop uncovers
-//   takes it. Hovering and wheel events are not held back, except by a page's scroller.
+//   takes it. Hovering and wheel events reach the top page only, and none during a user gesture.
 //   What is held down when the page changes is canceled (heldpresses_p.h), except during a user
 //   gesture: the page stays under the finger that moves it.
 //
@@ -223,6 +223,7 @@ protected:
     void componentComplete() override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
     void itemChange(ItemChange change, const ItemChangeData &value) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
     // the edge strip of pages without a scroller (see above)
     bool childMouseEventFilter(QQuickItem *item, QEvent *event) override;
     bool mayTakePressAt(QPointF scenePos) const override;
@@ -376,6 +377,8 @@ private:
     std::vector<std::unique_ptr<Route>> m_routes;
     int m_nextId = 1;
     HeldPresses *m_heldPresses;
+    QPointer<QQuickWindow> m_watchedWindow; // until a pointer that hovers has been seen in it
+    bool m_pointerSeen = false;
     int m_userGestures = 0;
     bool m_focusReleased = false; // by a gesture, and no page has had it since
     bool m_movingFocus = false;

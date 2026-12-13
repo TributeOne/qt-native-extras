@@ -90,6 +90,10 @@ private slots:
     void nothingChanges();
     void canceledPressChangesThePage();
     void changeDuringABackSwipe();
+    void wheelAndHover_data();
+    void wheelAndHover();
+    void wheelAndHoverDuringABackSwipe();
+    void nothingIsClippedWithoutAPointer();
     void duringABackSwipe();
     void scrollerTheNavigatorDoesNotKnow();
     void running();
@@ -198,6 +202,132 @@ void LeavingPageTest::poppedBesideItsScroller()
     release(true, QPoint(150, 100));
     QCOMPARE(count(third, "presses"), 0);
     QCOMPARE(count(m_second, "clicks"), 1);
+}
+
+// Only the page on top gets them, from the start of a change. The page below is a third of its
+// width to the left while it is covered, and its item reaches over the right edge.
+static const char *const kWheelPage = R"(
+import QtQuick
+
+Item {
+    property int turns: 0
+    property alias hovered: hover.hovered
+    Item {
+        width: 600; height: 600
+        HoverHandler { id: hover }
+        WheelHandler { onWheel: parent.parent.turns++ }
+    }
+}
+)";
+
+void LeavingPageTest::wheelAndHover_data()
+{
+    QTest::addColumn<bool>("push");
+    QTest::addColumn<PageNavigator::PageTransition>("transition");
+    QTest::newRow("push, slide") << true << PageNavigator::SlideTransition;
+    QTest::newRow("pop, slide") << false << PageNavigator::SlideTransition;
+    QTest::newRow("push, fade") << true << PageNavigator::FadeTransition;
+    QTest::newRow("pop, fade") << false << PageNavigator::FadeTransition;
+}
+
+void LeavingPageTest::wheelAndHover()
+{
+    QFETCH(bool, push);
+    QFETCH(PageNavigator::PageTransition, transition);
+    m_navigator->setPageTransition(transition);
+    QQuickItem *below = pushPage(kWheelPage, "leavingpagetest7.qml");
+    QQuickItem *above = pushPage(kWheelPage, "leavingpagetest7.qml");
+    QVERIFY(below && above);
+    if (push) {
+        QVERIFY(m_navigator->pop(true));
+        auto *component = new QQmlComponent(m_view->engine(), m_page.get());
+        component->setData(kWheelPage, QUrl("leavingpagetest7.qml"));
+        above = m_navigator->push(component);
+    } else {
+        QVERIFY(m_navigator->pop());
+    }
+    QQuickItem *current = push ? above : below;
+    QQuickItem *other = push ? below : above;
+    QTRY_VERIFY(current->mapToScene({}).x() < 250 && other->mapToScene({}).x() < 250);
+    QVERIFY(m_navigator->running());
+    const QPoint at(300, 300);
+    QTest::mouseMove(m_view.get(), at - QPoint(20, 0)); // not where the last test left it
+    QTest::mouseMove(m_view.get(), at);
+    QVERIFY(current->property("hovered").toBool());
+    QVERIFY(!other->property("hovered").toBool());
+    QTest::wheelEvent(m_view.get(), at, QPoint(0, 120));
+    QCOMPARE(count(current, "turns"), 1);
+    QCOMPARE(count(other, "turns"), 0);
+    QVERIFY(m_navigator->running());
+    QVERIFY(other->isEnabled() && other->isVisible());
+    if (push) { // and has them again once it is back
+        QVERIFY(m_navigator->pop());
+        QTRY_VERIFY(!m_navigator->running());
+        QTest::mouseMove(m_view.get(), at + QPoint(5, 0));
+        QVERIFY(other->property("hovered").toBool());
+        QTest::wheelEvent(m_view.get(), at, QPoint(0, 120));
+        QCOMPARE(count(other, "turns"), 1);
+    }
+}
+
+void LeavingPageTest::wheelAndHoverDuringABackSwipe()
+{
+    QQuickItem *below = pushPage(kWheelPage, "leavingpagetest7.qml");
+    QQuickItem *above = pushPage(kWheelPage, "leavingpagetest7.qml");
+    QVERIFY(below && above);
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(5, 300));
+    for (int x = 15; x <= 60; x += 15)
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(x, 300));
+    QVERIFY(m_navigator->userGestureInProgress());
+    QTest::wheelEvent(m_view.get(), QPoint(300, 300), QPoint(0, 120));
+    QCOMPARE(count(below, "turns") + count(above, "turns"), 0);
+    for (int x = 50; x >= 10; x -= 10) { // back again, so that the page stays
+        QTest::qWait(20);
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(x, 300));
+    }
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(10, 300));
+    QTRY_VERIFY(!m_navigator->running());
+    QCOMPARE(m_navigator->currentItem(), above);
+    QTest::wheelEvent(m_view.get(), QPoint(300, 300), QPoint(0, 120));
+    QCOMPARE(count(above, "turns"), 1);
+    QCOMPARE(count(below, "turns"), 0);
+}
+
+// what keeps the wheel and hovering away costs drawing time, so fingers alone do not bring it
+void LeavingPageTest::nothingIsClippedWithoutAPointer()
+{
+    int clipped = 0;
+    const auto watch = [this, &clipped](QQuickItem *page) {
+        for (QQuickItem *item = page; item != m_navigator.get(); item = item->parentItem())
+            connect(item, &QQuickItem::clipChanged, this, [&clipped] { ++clipped; });
+    };
+    watch(m_first);
+    watch(m_second);
+    watch(m_navigator->push(m_page.get()));
+    QTRY_VERIFY(!m_navigator->running());
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(200, 300));
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(200, 300));
+    QVERIFY(m_navigator->pop());
+    QTRY_VERIFY(!m_navigator->running());
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(5, 300));
+    for (int x = 15; x <= 300; x += 15)
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(x, 300));
+    QVERIFY(m_navigator->userGestureInProgress());
+    for (int x = 290; x >= 10; x -= 20) {
+        QTest::qWait(8);
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(x, 300));
+    }
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(10, 300));
+    QTRY_VERIFY(!m_navigator->running());
+    QCOMPARE(m_navigator->currentItem(), m_second);
+    // beside the pages, where no item takes the finger
+    m_navigator->setHeight(500);
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(200, 550));
+    QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(220, 550));
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(220, 550));
+    QCOMPARE(clipped, 0);
+    QTest::wheelEvent(m_view.get(), QPointF(200, 300), QPoint(0, 120));
+    QVERIFY(clipped > 0);
 }
 
 // a page that comes in takes presses at once

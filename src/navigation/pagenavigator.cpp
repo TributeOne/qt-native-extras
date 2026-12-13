@@ -1555,6 +1555,7 @@ void PageNavigator::layout()
             hitShift = -secondaryX; // transformHitTests: false for the parallax
         }
         r->frame->setVisible(!covered);
+        r->frame->setProperty("veiled", m_pointerSeen && (lin || r != topPresent()));
         r->frame->setProperty("pageX", pageX);
         r->frame->setProperty("pageY", placement.scale * placement.dy);
         r->frame->setProperty("pageScale", placement.scale);
@@ -1584,11 +1585,33 @@ void PageNavigator::geometryChange(const QRectF &newGeometry, const QRectF &oldG
         layout();
 }
 
+// Sees the first event of a mouse or a trackpad before the pages do. Until then no page is veiled:
+// that clips the page, which costs drawing time when it changes, and a phone hardly ever needs it.
+bool PageNavigator::eventFilter(QObject *watched, QEvent *event)
+{
+    // a window of Qt Quick takes every touch, so Qt does not send it mouse events made from one
+    if (watched == m_watchedWindow
+        && (event->type() == QEvent::MouseMove || event->type() == QEvent::Wheel)) {
+        m_pointerSeen = true;
+        m_watchedWindow->removeEventFilter(this);
+        m_watchedWindow = nullptr;
+        layout();
+    }
+    return QQuickItem::eventFilter(watched, event);
+}
+
 // a hidden tab: its touches end as canceled (a back swipe then decides by position), and a
 // system back gesture on it too (the page returns)
 void PageNavigator::itemChange(ItemChange change, const ItemChangeData &value)
 {
     QQuickItem::itemChange(change, value);
+    if (change == ItemSceneChange && !m_pointerSeen) {
+        if (m_watchedWindow)
+            m_watchedWindow->removeEventFilter(this);
+        m_watchedWindow = value.window;
+        if (value.window)
+            value.window->installEventFilter(this);
+    }
     if (change == ItemVisibleHasChanged || change == ItemEnabledHasChanged
         || change == ItemSceneChange) {
         // which navigator a system back goes to depends on these
