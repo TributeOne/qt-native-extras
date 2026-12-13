@@ -334,6 +334,21 @@ private slots:
     void horizontalSwipeReleasedBeforeDecision();
     void unmarkedSliderLosesFastSwipe();
     void pressBesideHandleGoesToTheDrag();
+    void sidewaysList_data();
+    void sidewaysList();
+    void sidewaysListBackAndForth();
+    void sidewaysListVerticalSwipe_data();
+    void sidewaysListVerticalSwipe();
+    void sidewaysListAtItsEnd();
+    void sidewaysListTapped();
+    void sidewaysListThatCannot_data();
+    void sidewaysListThatCannot();
+    void sidewaysListNotForTheMouse();
+    void sidewaysListElsewhere();
+    void sidewaysListInAnother();
+    void sidewaysListDuringAFling();
+    void sidewaysListInTheEdgeStrip();
+    void benchmarkSidewaysList();
     void pressAtOnceHiddenOrDisabled_data();
     void pressAtOnceHiddenOrDisabled();
     void pressAtOnceDestroyed();
@@ -409,6 +424,8 @@ private:
     }
     // opens kDrawerScene in the window, with a scroller on its list
     void openDrawer();
+    // a horizontal list over row 2 of the list, with buttons of 100 by 60
+    QQuickItem *addStrip(const QByteArray &more = {}, QQuickItem *parent = nullptr);
     // the center of the button (x 100) or the handle (x 592) of the drawer's row index
     QPoint inDrawer(int index, int x = 100) const
     {
@@ -1436,6 +1453,325 @@ void PressThroughTest::unmarkedSliderLosesFastSwipe()
     QCOMPARE(slider->property("value").toDouble(), 0.0);
     QCOMPARE(count(slider, "moves"), 0);
     QCOMPARE(contentY(m_list), 0.0);
+}
+
+QQuickItem *PressThroughTest::addStrip(const QByteArray &more, QQuickItem *parent)
+{
+    auto *component = new QQmlComponent(m_view->engine(), m_root);
+    component->setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ListView {
+    id: strip
+    property int clicks: 0
+    property int cancels: 0
+    property int presses: 0
+    z: 1
+    y: 120; width: 600; height: 60
+    orientation: ListView.Horizontal
+    model: 20
+    delegate: Button {
+        width: 100; height: 60
+        onPressed: strip.presses++
+        onClicked: strip.clicks++
+        onCanceled: strip.cancels++
+    }
+    )" + more + "}", QUrl("strip.qml"));
+    if (!parent)
+        parent = m_list->property("contentItem").value<QQuickItem *>();
+    auto *strip = qobject_cast<QQuickItem *>(component->createWithInitialProperties(
+            { { "parent", QVariant::fromValue(parent) } }));
+    if (!strip) {
+        qWarning("%s", qPrintable(component->errorString()));
+        return nullptr;
+    }
+    strip->setParent(m_root);
+    return strip;
+}
+
+namespace {
+
+double contentX(QQuickItem *list) { return list->property("contentX").toDouble(); }
+
+} // namespace
+
+// Flutter's horizontal recognizer of the list is in the arena, too, and wins at its slop.
+// Steps of 10 at once are how a quick finger arrives at 60 events a second.
+void PressThroughTest::sidewaysList_data()
+{
+    QTest::addColumn<bool>("mouse");
+    QTest::addColumn<bool>("atOnce");
+    QTest::addColumn<int>("rest");
+    QTest::addColumn<QPoint>("step");
+    QTest::addColumn<int>("steps");
+    for (bool mouse : { false, true }) {
+        for (bool atOnce : { false, true }) {
+            const char *how = mouse ? "mouse" : "touch";
+            const char *mark = atOnce ? ", marked" : "";
+            QTest::addRow("%s%s, steps of 4", how, mark)
+                    << mouse << atOnce << 0 << QPoint(-4, 0) << 50;
+            QTest::addRow("%s%s, steps of 10", how, mark)
+                    << mouse << atOnce << 0 << QPoint(-10, 0) << 20;
+            QTest::addRow("%s%s, steps of 40", how, mark)
+                    << mouse << atOnce << 0 << QPoint(-40, 0) << 5;
+            QTest::addRow("%s%s, after a rest", how, mark)
+                    << mouse << atOnce << 200 << QPoint(-10, 0) << 20;
+            QTest::addRow("%s%s, 45 degrees", how, mark)
+                    << mouse << atOnce << 0 << QPoint(-10, -10) << 20;
+            // past the slop as a distance while neither axis is
+            QTest::addRow("%s%s, 45 degrees in small steps", how, mark)
+                    << mouse << atOnce << 0 << QPoint(-5, -5) << 40;
+        }
+    }
+}
+
+void PressThroughTest::sidewaysList()
+{
+    QFETCH(bool, mouse);
+    QFETCH(bool, atOnce);
+    QFETCH(int, rest);
+    QFETCH(QPoint, step);
+    QFETCH(int, steps);
+    QQuickItem *strip = addStrip();
+    QVERIFY(strip);
+    if (atOnce)
+        setPressAtOnce(strip, true);
+    const QPoint start(350, 150);
+    QPoint p = start;
+    if (mouse)
+        QTest::mousePress(m_view.get(), Qt::LeftButton, {}, p);
+    else
+        touchPress(p);
+    QTest::qWait(rest);
+    if (mouse) {
+        for (int i = 0; i < steps; ++i) {
+            QTest::qWait(8);
+            p += step;
+            QTest::mouseMove(m_view.get(), p);
+        }
+    } else {
+        p = touchDrag(p, step, steps);
+    }
+    QVERIFY(!dragging(m_scroller));
+    QVERIFY2(contentX(strip) > 100, qPrintable(QString::number(contentX(strip))));
+    QCOMPARE(contentY(m_list), 0.0);
+    if (mouse)
+        QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, p);
+    else
+        touchRelease(p);
+    QVERIFY(!tracking(m_scroller));
+    QCOMPARE(count(strip, "clicks"), 0);
+    // the page takes the next finger as always
+    touchPress(onButton(5));
+    p = touchDrag(onButton(5), QPoint(0, -10), 10);
+    QVERIFY(dragging(m_scroller));
+    touchRelease(p);
+}
+
+void PressThroughTest::sidewaysListBackAndForth()
+{
+    QQuickItem *strip = addStrip();
+    QVERIFY(strip);
+    strip->setProperty("contentX", 600);
+    for (int way : { 10, -10 }) {
+        const double before = contentX(strip);
+        const QPoint start(way > 0 ? 60 : 500, 150);
+        touchPress(start);
+        const QPoint end = touchDrag(start, QPoint(way, 0), 30);
+        const double moved = contentX(strip) - before;
+        QVERIFY2(way > 0 ? moved < -200 : moved > 200, qPrintable(QString::number(moved)));
+        touchRelease(end);
+        QTRY_VERIFY(!strip->property("moving").toBool());
+    }
+}
+
+void PressThroughTest::sidewaysListVerticalSwipe_data()
+{
+    QTest::addColumn<QPoint>("step");
+    QTest::addColumn<int>("rest");
+    QTest::newRow("at once") << QPoint(0, -10) << 0;
+    QTest::newRow("after a rest") << QPoint(0, -10) << 200;
+    QTest::newRow("steeper than 45 degrees") << QPoint(-6, -10) << 0;
+}
+
+void PressThroughTest::sidewaysListVerticalSwipe()
+{
+    QFETCH(QPoint, step);
+    QFETCH(int, rest);
+    QQuickItem *strip = addStrip();
+    QVERIFY(strip);
+    const QPoint start(350, 150);
+    touchPress(start);
+    QTest::qWait(rest);
+    QCOMPARE(count(strip, "presses"), rest ? 1 : 0); // held back as over any row
+    const QPoint end = touchDrag(start, step, 10);
+    QVERIFY(dragging(m_scroller));
+    QVERIFY(contentY(m_list) > 50);
+    QCOMPARE(contentX(strip), 0.0);
+    touchRelease(end);
+    QCOMPARE(count(strip, "presses"), rest ? 1 : 0);
+    QCOMPARE(count(strip, "clicks"), 0);
+}
+
+// the finger is the list's all the same, as in Flutter
+void PressThroughTest::sidewaysListAtItsEnd()
+{
+    QQuickItem *strip = addStrip("boundsBehavior: Flickable.StopAtBounds");
+    QVERIFY(strip);
+    const QPoint start(150, 150);
+    touchPress(start);
+    QPoint p = touchDrag(start, QPoint(10, 0), 10);
+    p = touchDrag(p, QPoint(0, -10), 10);
+    QVERIFY(!dragging(m_scroller));
+    QCOMPARE(contentY(m_list), 0.0);
+    QCOMPARE(contentX(strip), 0.0);
+    touchRelease(p);
+}
+
+void PressThroughTest::sidewaysListTapped()
+{
+    QQuickItem *strip = addStrip();
+    QVERIFY(strip);
+    touchPress(QPoint(350, 150));
+    QVERIFY(held());
+    touchMove(QPoint(355, 152));
+    touchRelease(QPoint(355, 152));
+    QCOMPARE(count(strip, "clicks"), 1);
+    QCOMPARE(count(strip, "cancels"), 0);
+}
+
+// Such a list takes no finger in Flutter either: everything as over a row.
+void PressThroughTest::sidewaysListThatCannot_data()
+{
+    QTest::addColumn<QByteArray>("more");
+    QTest::newRow("not interactive") << QByteArray("interactive: false");
+    QTest::newRow("all of it fits") << QByteArray("Component.onCompleted: model = 3");
+    QTest::newRow("only vertically")
+            << QByteArray("Component.onCompleted: "
+                          "flickableDirection = Flickable.VerticalFlick");
+    QTest::newRow("disabled") << QByteArray("enabled: false");
+    QTest::newRow("invisible") << QByteArray("visible: false");
+}
+
+void PressThroughTest::sidewaysListThatCannot()
+{
+    QFETCH(QByteArray, more);
+    QQuickItem *strip = addStrip(more);
+    QVERIFY(strip);
+    const QPoint start(150, 150);
+    touchPress(start);
+    const QPoint end = touchDrag(start, QPoint(10, 0), 10);
+    QVERIFY(dragging(m_scroller));
+    QCOMPARE(contentX(strip), 0.0);
+    touchRelease(end);
+}
+
+// a bar of tabs that only a finger drags: the mouse is the page's, as over a row
+void PressThroughTest::sidewaysListNotForTheMouse()
+{
+    QQuickItem *strip = addStrip("boundsBehavior: Flickable.StopAtBounds\n"
+                                 "Component.onCompleted: acceptedButtons = Qt.NoButton");
+    QVERIFY(strip);
+    QPoint p(350, 150);
+    touchPress(p);
+    touchRelease(touchDrag(p, QPoint(-10, 0), 20));
+    QTRY_VERIFY(!strip->property("moving").toBool());
+    const double before = contentX(strip);
+    QVERIFY(before > 100);
+    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, p);
+    for (int i = 0; i < 4; ++i) {
+        p -= QPoint(10, 0);
+        QTest::mouseMove(m_view.get(), p);
+    }
+    QVERIFY(dragging(m_scroller));
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, p);
+    QCOMPARE(contentX(strip), before);
+}
+
+void PressThroughTest::sidewaysListElsewhere()
+{
+    QVERIFY(addStrip());
+    touchPress(onButton(5));
+    const QPoint end = touchDrag(onButton(5), QPoint(10, 0), 10);
+    QVERIFY(dragging(m_scroller));
+    touchRelease(end);
+}
+
+void PressThroughTest::sidewaysListInAnother()
+{
+    QQuickItem *outer = addStrip();
+    QVERIFY(outer);
+    QQuickItem *inner = addStrip({}, outer->property("contentItem").value<QQuickItem *>());
+    QVERIFY(inner);
+    inner->setPosition({ 100, 0 });
+    inner->setWidth(300);
+    const QPoint start(300, 150);
+    touchPress(start);
+    QPoint end = touchDrag(start, QPoint(-10, 0), 20);
+    QVERIFY(contentX(inner) > 100);
+    QCOMPARE(contentX(outer), 0.0);
+    touchRelease(end);
+    touchPress(QPoint(550, 150)); // beside the inner one
+    end = touchDrag(QPoint(550, 150), QPoint(-10, 0), 20);
+    QVERIFY(contentX(outer) > 100);
+    touchRelease(end);
+}
+
+// a press during a fling reaches nothing, so the page has the finger
+void PressThroughTest::sidewaysListDuringAFling()
+{
+    QQuickItem *strip = addStrip();
+    QVERIFY(strip);
+    strip->setY(600);
+    strip->setHeight(1200);
+    touchPress(onButton(8));
+    touchRelease(touchDrag(onButton(8), QPoint(0, -30), 8));
+    QVERIFY(flinging(m_scroller));
+    QTRY_VERIFY(contentY(m_list) > 400);
+    QVERIFY(flinging(m_scroller));
+    const QPoint start(350, 400);
+    touchPress(start);
+    const QPoint end = touchDrag(start, QPoint(-10, 0), 20);
+    QVERIFY(dragging(m_scroller));
+    QCOMPARE(contentX(strip), 0.0);
+    touchRelease(end);
+}
+
+// the strip lies over the page: its recognizer was in the arena first
+void PressThroughTest::sidewaysListInTheEdgeStrip()
+{
+    QQuickItem *strip = addStrip();
+    QVERIFY(strip);
+    strip->setProperty("contentX", 600);
+    m_scroller->setEdgeGesture(true, 40);
+    QSignalSpy started(m_scroller, &PlatformScroller::edgeDragStarted);
+    touchPress(QPoint(20, 150));
+    QPoint end = touchDrag(QPoint(20, 150), QPoint(10, 0), 10);
+    QCOMPARE(started.size(), 1);
+    QCOMPARE(contentX(strip), 600.0);
+    touchRelease(end);
+    touchPress(QPoint(60, 150)); // beside it
+    end = touchDrag(QPoint(60, 150), QPoint(10, 0), 20);
+    QCOMPARE(started.size(), 1);
+    QVERIFY(contentX(strip) < 500);
+    touchRelease(end);
+}
+
+// the search at a press, over the scene's rows and over 2000 more items
+void PressThroughTest::benchmarkSidewaysList()
+{
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\n"
+                      "Item { Repeater { model: 2000; Item { width: 10; height: 10 } } }",
+                      QUrl("many.qml"));
+    std::unique_ptr<QObject> many(component.createWithInitialProperties(
+            { { "parent", m_list->property("contentItem") } }));
+    QVERIFY(many);
+    bool found = false;
+    QBENCHMARK {
+        found |= m_scroller->isOverSidewaysList(QPointF(350, 150), false);
+    }
+    QVERIFY(!found);
 }
 
 void PressThroughTest::pressBesideHandleGoesToTheDrag()

@@ -37,6 +37,7 @@ before changing it.
 | [0029](0029-composed-layers-after-an-activation.md) | After an activation, Qt's layers go through the compositor |
 | [0030](0030-focus-moves-with-the-pages.md) | The focus moves with the pages of a `PageNavigator`, as in Flutter |
 | [0031](0031-composed-layers-with-the-keyboard.md) | While the keyboard comes or goes, Qt's layers go through the compositor, too |
+| [0032](0032-sideways-lists-compete.md) | A list that scrolls sideways in a `PlatformScroller`'s content competes for the finger |
 
 ## Adding a record
 

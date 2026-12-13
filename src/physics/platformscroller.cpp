@@ -913,6 +913,7 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     if (m_pressThrough) {
         m_touch.tap = !m_ignorePointer && m_content
                 && (m_touch.refused || pressIsContested(scene));
+        m_touch.sideways = m_touch.tap && !m_touch.refused && isOverSidewaysList(scene, false);
     } else if (m_tapEnabled && !m_ignorePointer && m_content) {
         const QPointF c = mapToItem(m_content, pos);
         m_touch.tap = m_content->childAt(c.x(), c.y()) != nullptr;
@@ -1018,11 +1019,16 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
     }
     if (m_touch.refused)
         return; // no vertical drag in the arena
+    // a list in the content: deeper than the vertical drag, so it wins a tie
+    if (m_touch.sideways && std::abs(m_touch.pendingX) > kTouchSlop) {
+        leaveTouch(timestamp);
+        return;
+    }
     // vertical drag: only the vertical travel counts; or it is the last one left
     // (DragStartBehavior.start: the travel so far is dropped)
     if (std::abs(m_touch.pendingY) > kTouchSlop) {
         startDrag(timestamp);
-    } else if (!m_touch.tap && !m_touch.edge) {
+    } else if (!m_touch.tap && !m_touch.edge && !m_touch.sideways) {
         // pressThrough: the content's grabber may take the touch itself on this move (a
         // slider keeps its grab only from the move that passes its own threshold), which
         // stands in for its own recognizer that Flutter would have in the arena; once per
@@ -1169,6 +1175,8 @@ void PlatformScroller::mousePressEvent(QMouseEvent *event)
             return;
         }
         m_touch.id = m_mouseTouchId;
+        m_touch.sideways = m_touch.sideways
+                && isOverSidewaysList(mapToScene(event->position()), true);
         m_touch.device = event->pointingDevice();
         m_touch.filtered = true;
         // no press timeout for the mouse: the press goes on to the content at once, unless
@@ -1596,6 +1604,34 @@ bool hasPressTarget(const QQuickItem *item, QPointF scenePos, const QList<const 
     });
 }
 
+// Whether the item can scroll sideways by a finger. By name: QQuickFlickable has no public header.
+bool scrollsSideways(const QQuickItem *item)
+{
+    constexpr int verticalFlick = 2; // Flickable.VerticalFlick
+    return item->inherits("QQuickFlickable") && item->property("interactive").toBool()
+            && item->property("flickableDirection").toInt() != verticalFlick
+            && item->property("contentWidth").toReal() + item->property("leftMargin").toReal()
+                            + item->property("rightMargin").toReal()
+                    > item->width();
+}
+
+bool hasSidewaysList(const QQuickItem *item, QPointF scenePos, bool mouse)
+{
+    if (!item->isVisible() || !item->isEnabled())
+        return false;
+    const bool inside = item->contains(item->mapFromScene(scenePos));
+    if (inside && scrollsSideways(item)
+        && (!mouse || item->acceptedMouseButtons().testFlag(Qt::LeftButton))) {
+        return true;
+    }
+    if (item->clip() && !inside)
+        return false;
+    const QList<QQuickItem *> children = item->childItems();
+    return std::any_of(children.begin(), children.end(), [&](const QQuickItem *child) {
+        return hasSidewaysList(child, scenePos, mouse);
+    });
+}
+
 } // namespace
 
 bool PlatformScroller::pressIsContested(QPointF scenePos) const
@@ -1614,6 +1650,14 @@ bool PlatformScroller::pressIsContested(QPointF scenePos) const
             return true;
     }
     return false;
+}
+
+bool PlatformScroller::isOverSidewaysList(QPointF scenePos, bool mouse) const
+{
+    const QList<QQuickItem *> children = m_target->childItems();
+    return std::any_of(children.begin(), children.end(), [&](const QQuickItem *child) {
+        return hasSidewaysList(child, scenePos, mouse);
+    });
 }
 
 bool PlatformScroller::pressesAtOnce(QPointF scenePos) const
@@ -1731,6 +1775,8 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
             return false;
         if (m_touch.state == Touch::Dragging || m_touch.state == Touch::Edge)
             stealTouch(pe, *point);
+        else if (m_touch.state == Touch::Done && m_heldPress)
+            replayPress(); // left to a list in the content, which gets this move next
         return false;
     }
     case QEventPoint::Released:

@@ -115,6 +115,13 @@ class WindowPointerFilter;
 //   while also passing the control's threshold (a diagonal swipe), the list wins here;
 //   Flutter's control would win with its deeper horizontal recognizer.
 //
+//   A Flickable in the content that can scroll sideways (a horizontal ListView, the bar of
+//   tabs that do not fit) needs no mark: it competes like the horizontal recognizer it has in
+//   Flutter. Once the finger has travelled 18 lp sideways, the press goes to the content and the
+//   touch is left to it, also if the same move passed 18 lp vertically; the vertical drag wins
+//   on its own axis only. The Flickable counts while it is visible, enabled and interactive and
+//   wider inside than outside, for the mouse only if it accepts the left button.
+//
 //   The item counts while it is visible and enabled and lies inside the target; whether
 //   another item above it under the finger takes the press is not checked. An item that
 //   does not keep its grab loses the touch when the vertical drag wins, as a mouse press
@@ -441,6 +448,7 @@ private:
     // whether anything could take a press at scenePos besides the drag: an item or a pointer
     // handler in the target, or a rival around it (see the class comment)
     bool pressIsContested(QPointF scenePos) const;
+    bool isOverSidewaysList(QPointF scenePos, bool mouse) const;
     void syncIndicators();
     // the running drag moves the content: the indicators show from here on
     void dragMoves();
@@ -551,6 +559,7 @@ private:
         double lastTimestamp = 0;
         double pendingX = 0, pendingY = 0; // movement before the arena decided
         bool tap = false, edge = false;    // competing recognizers still in the arena
+        bool sideways = false;             // the same: a list in the content, see there
         bool refused = false;              // the content cannot be dragged: no vertical drag
         bool stripOnly = false;            // in the edge strip outside this item: edge drag only
         bool filtered = false;             // pressThrough: followed through the window filter
