@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What two and three quick taps of a finger select in a text field (texttaps_p.h), with a menu
+// that only counts.
+#include "platformscroller.h"
+#include "texttaps_p.h"
+
+#include <QGuiApplication>
+#include <QMouseEvent>
+#include <QPointingDevice>
+#include <QQmlComponent>
+#include <QQuickItem>
+#include <QQuickView>
+#include <QTest>
+
+#include <memory>
+#include <utility>
+
+namespace NativeExtras {
+
+static const char *const kPage = R"(
+import QtQuick
+import QtQuick.Templates as T
+
+Item {
+    readonly property Flickable list: flickable
+    Flickable {
+        id: flickable
+        width: 400; height: 600
+        contentHeight: 2000
+        TextInput {
+            objectName: "a"; width: 400; height: 40; text: "some plain words"
+            font.pixelSize: 20
+        }
+        TextInput {
+            objectName: "b"; y: 40; width: 400; height: 40; text: "other things"
+            font.pixelSize: 20
+        }
+        TextInput {
+            objectName: "password"; y: 80; width: 400; height: 40; text: "two words"
+            font.pixelSize: 20; echoMode: TextInput.Password
+        }
+        TextInput {
+            objectName: "unselectable"; y: 120; width: 400; height: 40; text: "some words"
+            font.pixelSize: 20; selectByMouse: false
+        }
+        TextEdit {
+            objectName: "page"; y: 160; width: 400; height: 120
+            text: "first lines of\nthe second paragraph\nend"; font.pixelSize: 20
+        }
+        T.TextField {
+            objectName: "control"; y: 290; width: 400; height: 40; text: "some plain words"
+            font.pixelSize: 20
+        }
+    }
+}
+)";
+
+class CountingMenu : public EditMenu
+{
+public:
+    bool isOpen() const override { return open; }
+    void hide() override { open = false; }
+    void show(QWindow *, const QRectF &) override { open = true; ++shows; }
+    void whenClosed(QObject *, std::function<void()> then) override { then(); }
+
+    bool open = false;
+    int shows = 0;
+};
+
+class TextTapsTest : public QObject
+{
+    Q_OBJECT
+public slots:
+    void noteSelection() { m_seen.append(selected("a")); }
+private slots:
+    void initTestCase() { m_device = QTest::createTouchDevice(); }
+    void init();
+    void cleanup();
+    void word_data();
+    void word();
+    void paragraph();
+    void twoTaps_data();
+    void twoTaps();
+    void threeTaps();
+    void threeTapsInAPage();
+    void moreTaps();
+    void heldTaps();
+    void inAControl();
+    void unsteadyFinger_data();
+    void unsteadyFinger();
+    void spaceUnderTheFinger();
+    void hiddenText();
+    void fieldWithoutSelection();
+    void behindTheEnd();
+    void tooSlow();
+    void tooFarApart();
+    void twoFields();
+    void scrolledInBetween();
+    void draggedSideways_data();
+    void draggedSideways();
+    void whileTheListRolls();
+    void mouse();
+    void typedAfterwards();
+    void typedAtOnce();
+    void menuClosedByTheSecondTap();
+
+private:
+    QQuickItem *item(const char *name) const { return m_page->findChild<QQuickItem *>(name); }
+    // the middle of a character
+    QPoint at(const char *name, int character) const
+    {
+        QQuickItem *field = item(name);
+        QRectF from, to;
+        QMetaObject::invokeMethod(field, "positionToRectangle", Q_RETURN_ARG(QRectF, from),
+                                  Q_ARG(int, character));
+        QMetaObject::invokeMethod(field, "positionToRectangle", Q_RETURN_ARG(QRectF, to),
+                                  Q_ARG(int, character + 1));
+        return field->mapToScene({ (from.x() + to.x()) / 2 - 1, from.center().y() }).toPoint();
+    }
+    void tap(QPoint at)
+    {
+        QTest::touchEvent(m_view.get(), m_device).press(0, at);
+        QTest::qWait(10);
+        QTest::touchEvent(m_view.get(), m_device).release(0, at);
+        QTest::qWait(40);
+    }
+    QString selected(const char *name) const
+    {
+        return item(name)->property("selectedText").toString();
+    }
+
+    QStringList m_seen;
+    QPointingDevice *m_device = nullptr;
+    std::unique_ptr<QQuickView> m_view;
+    std::unique_ptr<TextTaps> m_taps;
+    CountingMenu m_menu;
+    QQuickItem *m_page = nullptr;
+    PlatformScroller *m_scroller = nullptr;
+};
+
+void TextTapsTest::init()
+{
+    m_view = std::make_unique<QQuickView>();
+    m_view->resize(400, 600);
+    QQmlComponent component(m_view->engine());
+    component.setData(kPage, QUrl("texttapstest.qml"));
+    m_page = qobject_cast<QQuickItem *>(component.create());
+    QVERIFY2(m_page, qPrintable(component.errorString()));
+    m_page->setParent(m_view.get());
+    m_page->setParentItem(m_view->contentItem());
+    m_scroller = new PlatformScroller(m_view->contentItem());
+    m_scroller->setPhysics(PlatformScroller::Bouncing);
+    m_scroller->setPressThrough(true);
+    m_scroller->setTarget(m_page->property("list").value<QQuickItem *>());
+    m_view->show();
+    m_view->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(m_view.get()));
+    m_menu = CountingMenu();
+    m_taps = std::make_unique<TextTaps>(&m_menu);
+}
+
+void TextTapsTest::cleanup()
+{
+    m_taps.reset();
+    m_view.reset();
+    QTest::qWait(310); // no tap of the next test belongs to one of this
+}
+
+void TextTapsTest::word_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("position");
+    QTest::addColumn<int>("character");
+    QTest::addColumn<TextRange>("range");
+
+    const QString words = "two  words, here";
+    QTest::newRow("start") << words << 0 << 0 << TextRange { 0, 3 };
+    QTest::newRow("last letter, right half") << words << 3 << 2 << TextRange { 0, 3 };
+    QTest::newRow("second word") << words << 7 << 7 << TextRange { 5, 10 };
+    QTest::newRow("comma") << words << 10 << 10 << TextRange { 10, 11 };
+    // the word before, up to where the finger was
+    QTest::newRow("space, left half") << words << 3 << 3 << TextRange { 0, 3 };
+    QTest::newRow("space, right half") << words << 4 << 3 << TextRange { 0, 4 };
+    QTest::newRow("second space") << words << 5 << 4 << TextRange { 0, 5 };
+    QTest::newRow("behind the end") << words << 16 << 16 << TextRange { 16, 16 };
+    QTest::newRow("spaces first") << QString("   two") << 0 << 0 << TextRange { 0, 3 };
+    // no word before: up to the end of the next
+    QTest::newRow("spaces first, second") << QString("   two") << 1 << 1 << TextRange { 1, 6 };
+    QTest::newRow("only spaces") << QString("   ") << 1 << 1 << TextRange { 1, 1 };
+    QTest::newRow("empty") << QString() << 0 << 0 << TextRange { 0, 0 };
+    QTest::newRow("apostrophe") << QString("don't") << 2 << 1 << TextRange { 0, 5 };
+    QTest::newRow("umlaut") << QString::fromUtf8("schöne Grüße") << 9 << 9
+                            << TextRange { 7, 12 };
+}
+
+void TextTapsTest::word()
+{
+    QFETCH(QString, text);
+    QFETCH(int, position);
+    QFETCH(int, character);
+    QFETCH(TextRange, range);
+    const TextRange found = wordAt(text, position, character);
+    QVERIFY2(found == range, qPrintable(QString("%1 to %2").arg(found.start).arg(found.end)));
+}
+
+void TextTapsTest::paragraph()
+{
+    const QString text = "first\nsecond\n\nend";
+    QVERIFY(paragraphAt(text, 0) == (TextRange { 0, 6 }));
+    QVERIFY(paragraphAt(text, 5) == (TextRange { 0, 6 }));
+    QVERIFY(paragraphAt(text, 6) == (TextRange { 6, 13 }));
+    QVERIFY(paragraphAt(text, 13) == (TextRange { 13, 14 }));
+    QVERIFY(paragraphAt(text, 17) == (TextRange { 14, 17 }));
+    QVERIFY(paragraphAt({}, 0) == (TextRange { 0, 0 }));
+    // as QTextDocument has it
+    QVERIFY(paragraphAt(QString("a%1b").arg(QChar(QChar::ParagraphSeparator)), 0) == (TextRange { 0, 2 }));
+}
+
+void TextTapsTest::twoTaps_data()
+{
+    QTest::addColumn<bool>("focused");
+    QTest::newRow("field with the focus") << true;
+    QTest::newRow("field without") << false;
+}
+
+void TextTapsTest::twoTaps()
+{
+    QFETCH(bool, focused);
+    if (focused)
+        item("a")->forceActiveFocus();
+    tap(at("a", 7));
+    QCOMPARE(selected("a"), QString());
+    // with the second touch, not its end
+    QTest::touchEvent(m_view.get(), m_device).press(0, at("a", 7));
+    QTRY_COMPARE_WITH_TIMEOUT(selected("a"), "plain", 200);
+    QTest::touchEvent(m_view.get(), m_device).release(0, at("a", 7));
+    QTest::qWait(50);
+    QCOMPARE(selected("a"), "plain");
+    QVERIFY(item("a")->hasActiveFocus());
+    QTRY_VERIFY(m_menu.open);
+    QCOMPARE(m_menu.shows, 1);
+}
+
+void TextTapsTest::threeTaps()
+{
+    for (int i = 0; i < 3; ++i)
+        tap(at("a", 7));
+    QCOMPARE(selected("a"), "some plain words");
+    QTRY_VERIFY(m_menu.open);
+}
+
+void TextTapsTest::threeTapsInAPage()
+{
+    for (int i = 0; i < 2; ++i)
+        tap(at("page", 20));
+    QCOMPARE(selected("page"), "second");
+    tap(at("page", 20));
+    QCOMPARE(item("page")->property("selectionStart").toInt(), 15);
+    QCOMPARE(item("page")->property("selectionEnd").toInt(), 36);
+}
+
+// iOS keeps what the third selected
+void TextTapsTest::moreTaps()
+{
+    for (int i = 0; i < 5; ++i)
+        tap(at("a", 7));
+    QCOMPARE(selected("a"), "some plain words");
+}
+
+// Long enough for the field to get the press before the lift. The selection is there from the
+// second touch on and is not taken away in between.
+void TextTapsTest::heldTaps()
+{
+    connect(item("a"), SIGNAL(selectedTextChanged()), this, SLOT(noteSelection()));
+    const auto hold = [this] {
+        QTest::touchEvent(m_view.get(), m_device).press(0, at("a", 7));
+        QTest::qWait(150);
+        QTest::touchEvent(m_view.get(), m_device).release(0, at("a", 7));
+        QTest::qWait(40);
+    };
+    m_seen.clear();
+    hold();
+    hold();
+    QCOMPARE(m_seen, QStringList { "plain" });
+    hold();
+    QCOMPARE(selected("a"), "some plain words");
+}
+
+// a field of Qt Quick Controls, which gives its text the press only as the finger lifts
+void TextTapsTest::inAControl()
+{
+    const QPoint place = at("control", 7);
+    tap(place);
+    tap(place);
+    QTRY_VERIFY(m_menu.open);
+    QCOMPARE(selected("control"), "plain");
+    tap(place);
+    QTest::qWait(150);
+    QCOMPARE(selected("control"), "some plain words");
+}
+
+void TextTapsTest::unsteadyFinger_data()
+{
+    QTest::addColumn<int>("duration");
+    QTest::addColumn<bool>("inAList");
+    for (bool list : { true, false }) {
+        const char *where = list ? "in a list" : "on its own";
+        QTest::addRow("quick, %s", where) << 40 << list;
+        QTest::addRow("slow, %s", where) << 160 << list; // the field has the press before the moves
+    }
+}
+
+// a real one moves by a point or two in every tap
+void TextTapsTest::unsteadyFinger()
+{
+    QFETCH(int, duration);
+    QFETCH(bool, inAList);
+    if (!inAList)
+        delete m_scroller;
+    const QPoint place = at("a", 7);
+    for (int taps = 0; taps < 2; ++taps) {
+        QTest::touchEvent(m_view.get(), m_device).press(0, place);
+        for (int i = 1; i <= 4; ++i) {
+            QTest::qWait(duration / 4);
+            QTest::touchEvent(m_view.get(), m_device).move(0, place + QPoint(i % 3, i % 2));
+        }
+        QTest::touchEvent(m_view.get(), m_device).release(0, place + QPoint(1, 0));
+        QTest::qWait(60);
+    }
+    QCOMPARE(selected("a"), "plain");
+    QTRY_VERIFY(m_menu.open);
+}
+
+void TextTapsTest::spaceUnderTheFinger()
+{
+    const QPoint right = at("a", 4) + QPoint(2, 0); // the right half of the space
+    tap(right);
+    tap(right);
+    QCOMPARE(selected("a"), "some ");
+}
+
+// a selection must not tell where a word ends
+void TextTapsTest::hiddenText()
+{
+    QQuickItem *field = item("password");
+    for (int character : { 0, 3, 5 }) {
+        tap(at("password", character));
+        tap(at("password", character));
+        QCOMPARE(field->property("selectionStart").toInt(), 0);
+        QCOMPARE(field->property("selectionEnd").toInt(), 9);
+        QTest::qWait(310);
+    }
+    QCOMPARE(m_menu.shows, 0); // as there
+}
+
+void TextTapsTest::fieldWithoutSelection()
+{
+    tap(at("unselectable", 2));
+    tap(at("unselectable", 2));
+    QCOMPARE(selected("unselectable"), QString());
+    QTest::qWait(150);
+    QVERIFY(!m_menu.open);
+}
+
+void TextTapsTest::behindTheEnd()
+{
+    for (int i = 0; i < 2; ++i)
+        tap(item("a")->mapToScene({ 350, 10 }).toPoint());
+    QCOMPARE(selected("a"), QString());
+    QCOMPARE(item("a")->property("cursorPosition").toInt(), 16);
+}
+
+void TextTapsTest::tooSlow()
+{
+    tap(at("a", 7));
+    QTest::qWait(320);
+    tap(at("a", 7));
+    QCOMPARE(selected("a"), QString());
+}
+
+void TextTapsTest::tooFarApart()
+{
+    tap(at("a", 1));
+    tap(at("a", 1) + QPoint(105, 0));
+    QCOMPARE(selected("a"), QString());
+    tap(at("a", 1) + QPoint(105, 0)); // the second of a new row
+    QVERIFY(!selected("a").isEmpty());
+}
+
+void TextTapsTest::twoFields()
+{
+    tap(at("a", 1));
+    tap(at("b", 1));
+    QCOMPARE(selected("a") + selected("b"), QString());
+    tap(at("b", 1));
+    QCOMPARE(selected("b"), "other");
+}
+
+// a drag that begins on the field is no tap
+void TextTapsTest::scrolledInBetween()
+{
+    QPoint finger = at("page", 20);
+    QTest::touchEvent(m_view.get(), m_device).press(0, finger);
+    for (int i = 0; i < 5; ++i) {
+        QTest::qWait(8);
+        finger -= QPoint(0, 10);
+        QTest::touchEvent(m_view.get(), m_device).move(0, finger);
+    }
+    QTest::qWait(60);
+    QTest::touchEvent(m_view.get(), m_device).release(0, finger);
+    QTRY_VERIFY(!m_scroller->scrolling());
+    tap(finger);
+    QCOMPARE(selected("page"), QString());
+}
+
+void TextTapsTest::draggedSideways_data()
+{
+    QTest::addColumn<bool>("inAList");
+    QTest::newRow("in a list") << true;
+    QTest::newRow("on its own") << false;
+}
+
+// not in the list's direction, so the list does not take it
+void TextTapsTest::draggedSideways()
+{
+    QFETCH(bool, inAList);
+    if (!inAList)
+        delete m_scroller;
+    item("a")->forceActiveFocus();
+    const QPoint start = at("a", 1);
+    QTest::touchEvent(m_view.get(), m_device).press(0, start);
+    QTest::qWait(150);
+    QTest::touchEvent(m_view.get(), m_device).move(0, start + QPoint(30, 0));
+    QTest::touchEvent(m_view.get(), m_device).release(0, start + QPoint(30, 0));
+    QTest::qWait(20);
+    tap(start);
+    QCOMPARE(selected("a"), QString());
+}
+
+// the first tap only stops the list
+void TextTapsTest::whileTheListRolls()
+{
+    QPoint finger(300, 560);
+    QTest::touchEvent(m_view.get(), m_device).press(0, finger);
+    for (int i = 0; i < 6; ++i) {
+        QTest::qWait(8);
+        finger -= QPoint(0, 6);
+        QTest::touchEvent(m_view.get(), m_device).move(0, finger);
+    }
+    QTest::touchEvent(m_view.get(), m_device).release(0, finger);
+    QVERIFY(m_scroller->scrolling());
+    QTest::qWait(30);
+    QVERIFY(m_scroller->scrolling());
+    tap(at("page", 20));
+    QVERIFY(!m_scroller->scrolling());
+    QVERIFY(!item("page")->hasActiveFocus());
+    tap(at("page", 20));
+    QCOMPARE(selected("page"), QString());
+    tap(at("page", 20));
+    QCOMPARE(selected("page"), "second");
+}
+
+// Qt's own, and its menu does not open
+void TextTapsTest::mouse()
+{
+    QQuickItem *field = item("a");
+    field->forceActiveFocus();
+    const QPointF place = at("a", 7);
+    for (int i = 0; i < 2; ++i) { // QTest's own clicks are too far apart in time
+        for (QEvent::Type type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) {
+            const bool press = type == QEvent::MouseButtonPress;
+            QMouseEvent event(type, field->mapFromScene(place), place, place, Qt::LeftButton,
+                              press ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            event.setTimestamp(1000 + 50 * i + (press ? 0 : 10));
+            QCoreApplication::sendEvent(field, &event);
+        }
+    }
+    QTest::qWait(150);
+    QCOMPARE(selected("a"), QString());
+    QVERIFY(!m_menu.open);
+    QTest::mouseDClick(m_view.get(), Qt::LeftButton, {}, at("a", 7));
+    QTest::qWait(150);
+    QCOMPARE(selected("a"), "plain");
+    QVERIFY(!m_menu.open);
+}
+
+void TextTapsTest::typedAfterwards()
+{
+    tap(at("a", 7));
+    tap(at("a", 7));
+    QTRY_VERIFY(m_menu.open);
+    QTest::keyClick(m_view.get(), Qt::Key_X);
+    QCOMPARE(item("a")->property("text").toString(), "some x words");
+    QVERIFY(!m_menu.open);
+}
+
+// before the menu is there
+void TextTapsTest::typedAtOnce()
+{
+    tap(at("a", 7));
+    tap(at("a", 7));
+    QTest::keyClick(m_view.get(), Qt::Key_X);
+    QTest::qWait(150);
+    QVERIFY(!m_menu.open);
+}
+
+// the first tap opened Qt's menu, where the cursor stood already, and Qt closes it at the second
+void TextTapsTest::menuClosedByTheSecondTap()
+{
+    tap(at("a", 7));
+    m_menu.open = true;
+    tap(at("a", 7));
+    m_menu.open = false;
+    QCOMPARE(selected("a"), "plain");
+    QTRY_VERIFY(m_menu.open);
+}
+
+} // namespace NativeExtras
+
+int main(int argc, char *argv[])
+{
+    qputenv("QML_NO_TOUCH_COMPRESSION", "1");
+    QGuiApplication app(argc, argv);
+    NativeExtras::TextTapsTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "texttapstest.moc"

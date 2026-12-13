@@ -13,10 +13,12 @@
 // While the menu is open, Qt's tap recognizer (QIOSTapRecognizer, qiostextinputoverlay.mm:891)
 // follows a tap anywhere to close the menu, and as it leaves cancelsTouchesInView at UIKit's YES,
 // the tap never reaches the button or row it was meant for. Qt sets no delegate on it, so one is
-// set here when the menu opens: UIKit asks it before each touch, which is the moment to say whether
-// the tap goes on (editMenuTapGoesOn). Not needed any longer once a button outside the field reacts
-// to the first tap without it.
+// set here as soon as a field has the focus: UIKit asks it before each touch, which is the moment
+// to say whether the tap goes on (editMenuTapGoesOn). When the menu opens is too late for the
+// second of two quick taps, which may be down by then. Not needed any longer once a button outside
+// the field reacts to the first tap without it.
 #include "editmenu_p.h"
+#include "texttaps_p.h"
 
 #include <QDebug>
 #include <QGuiApplication>
@@ -40,8 +42,11 @@
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch
 {
     const QPointF at = QPointF::fromCGPoint([touch locationInView:recognizer.view]);
-    recognizer.cancelsTouchesInView = !UIMenuController.sharedMenuController.menuVisible
-            || !NativeExtras::editMenuTapGoesOn(at);
+    // In the field the second of quick taps goes on as well (texttaps_p.h), where the first opens
+    // the menu. UIKit counts them: it may ask here before Qt has had the end of the first. Not
+    // asked whether the menu is open, as it may be on its way; without it the recognizer fails
+    // and nothing is canceled.
+    recognizer.cancelsTouchesInView = !NativeExtras::editMenuTapGoesOn(at) && touch.tapCount < 2;
     return YES;
 }
 @end
@@ -101,19 +106,26 @@ void letTapsGoOn()
                  "edit menu does nothing else");
         return;
     }
-    // Qt adds the recognizer to the view of the focus window while a text field has the focus
+    // Qt adds a new one to the view of the focus window whenever the focus object changes
+    const auto setDelegate = [] {
+        QWindow *window = QGuiApplication::focusWindow();
+        if (!window || !window->handle())
+            return;
+        UIView *view = (__bridge UIView *)reinterpret_cast<void *>(window->winId());
+        for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
+            if ([recognizer isMemberOfClass:tapRecognizer] && !recognizer.delegate)
+                recognizer.delegate = delegate;
+        }
+    };
+    // Qt has made it by then, as it was connected first (QIOSIntegration::m_textInputOverlay). Only
+    // later would be too late: the keyboard takes its time to come, and UIKit delivers the next tap
+    // before that. Later and at the menu as well, in case another Qt connects after this.
+    QObject::connect(qGuiApp, &QGuiApplication::focusObjectChanged, qGuiApp, setDelegate);
+    QObject::connect(qGuiApp, &QGuiApplication::focusObjectChanged, qGuiApp, setDelegate,
+                     Qt::QueuedConnection);
     [NSNotificationCenter.defaultCenter
             addObserverForName:UIMenuControllerWillShowMenuNotification object:nil queue:nil
-                    usingBlock:^(NSNotification *) {
-                        QWindow *window = QGuiApplication::focusWindow();
-                        if (!window || !window->handle())
-                            return;
-                        UIView *view = (__bridge UIView *)reinterpret_cast<void *>(window->winId());
-                        for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
-                            if ([recognizer isMemberOfClass:tapRecognizer] && !recognizer.delegate)
-                                recognizer.delegate = delegate;
-                        }
-                    }];
+                    usingBlock:^(NSNotification *) { setDelegate(); }];
 }
 
 class IosEditMenu : public EditMenu
@@ -174,6 +186,8 @@ private:
 EditMenu *EditMenu::platform()
 {
     static IosEditMenu menu;
+    // not in the menu's constructor: it shows the menu
+    [[maybe_unused]] static const auto *taps = new TextTaps(&menu, qGuiApp);
     return &menu;
 }
 

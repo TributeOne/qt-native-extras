@@ -13,6 +13,7 @@ derived from Flutter and carry a header saying so:
 - `src/physics/flutterphysics.h`, `src/physics/flutterphysics.cpp`
 - `src/physics/platformscroller.h`, `src/physics/platformscroller.cpp`
 - `src/physics/editmenu_p.h`, `src/physics/editmenu.cpp` (version 3.47.9)
+- `src/physics/texttaps_p.h`, `src/physics/texttaps.cpp` (version 3.47.9)
 - `src/navigation/flutterroute.h`, `src/navigation/flutterroute.cpp`
 - `src/navigation/pagenavigator.h`, `src/navigation/pagenavigator.cpp`
 - `src/navigation/RouteFrame.qml`

@@ -40,11 +40,43 @@ bool editMenuTapGoesOn(const QPointF &point)
     return !QGuiApplication::inputMethod()->inputItemClipRectangle().contains(point);
 }
 
-EditMenuWhileScrolling::Text EditMenuWhileScrolling::textOf(const QQuickItem *field)
+FieldText FieldText::of(const QQuickItem *field)
 {
     return { field->inputMethodQuery(Qt::ImSurroundingText).toString(),
              field->inputMethodQuery(Qt::ImCursorPosition).toInt(),
              field->inputMethodQuery(Qt::ImAnchorPosition).toInt() };
+}
+
+QRectF EditMenuAtField::target(const QQuickItem *field)
+{
+    return field->mapRectToScene(field->inputMethodQuery(Qt::ImCursorRectangle).toRectF().united(
+            field->inputMethodQuery(Qt::ImAnchorRectangle).toRectF()));
+}
+
+void EditMenuAtField::show(QQuickItem *field)
+{
+    m_field = field;
+    m_text = FieldText::of(field);
+    m_watching = true;
+    m_menu->show(field->window(), target(field));
+    const QInputMethod *inputMethod = QGuiApplication::inputMethod();
+    connect(qGuiApp, &QGuiApplication::focusObjectChanged, this,
+            &EditMenuAtField::closeIfChanged, Qt::UniqueConnection);
+    connect(inputMethod, &QInputMethod::cursorRectangleChanged, this,
+            &EditMenuAtField::closeIfChanged, Qt::UniqueConnection);
+    connect(inputMethod, &QInputMethod::anchorRectangleChanged, this,
+            &EditMenuAtField::closeIfChanged, Qt::UniqueConnection);
+}
+
+void EditMenuAtField::closeIfChanged()
+{
+    if (!m_watching)
+        return;
+    if (m_field && m_field->hasActiveFocus() && FieldText::of(m_field) == m_text)
+        return;
+    m_watching = false;
+    if (m_menu->isOpen())
+        m_menu->hide();
 }
 
 void EditMenuWhileScrolling::scrolled(const QQuickItem *list)
@@ -59,8 +91,8 @@ void EditMenuWhileScrolling::scrolled(const QQuickItem *list)
     if (!field || !list->isAncestorOf(field))
         return;
     m_field = field;
-    m_text = textOf(field);
-    m_watching = false;
+    m_text = FieldText::of(field);
+    m_menuAtField.leave();
     m_menu->hide();
 }
 
@@ -80,43 +112,22 @@ void EditMenuWhileScrolling::comeBack()
     if (!m_field || !list || m_scrolling)
         return;
     QQuickWindow *window = list->window();
-    if (!window || window->activeFocusItem() != m_field || !(textOf(m_field) == m_text)
+    if (!window || window->activeFocusItem() != m_field || !(FieldText::of(m_field) == m_text)
         || m_menu->isOpen()) {
         m_field = nullptr;
         return;
     }
-    const QRectF target = m_field->mapRectToScene(
-            m_field->inputMethodQuery(Qt::ImCursorRectangle).toRectF().united(
-                    m_field->inputMethodQuery(Qt::ImAnchorRectangle).toRectF()));
     QRectF visible = list->mapRectToScene(QRectF(QPointF(), list->size()))
             & QRectF(QPointF(), window->size());
     const QRectF keyboard = QGuiApplication::inputMethod()->keyboardRectangle();
     if (!keyboard.isEmpty())
         visible.setBottom(std::min(visible.bottom(), keyboard.top()));
     // a caret has no width to speak of: a point in the middle decides
-    if (!visible.contains(target.center()))
+    if (!visible.contains(EditMenuAtField::target(m_field).center()))
         return;
-    m_shownFor = m_field;
-    m_watching = true;
+    QQuickItem *field = m_field;
     m_field = nullptr;
-    m_menu->show(window, target);
-    connect(qGuiApp, &QGuiApplication::focusObjectChanged, this,
-            &EditMenuWhileScrolling::closeIfChanged, Qt::UniqueConnection);
-    connect(QGuiApplication::inputMethod(), &QInputMethod::cursorRectangleChanged, this,
-            &EditMenuWhileScrolling::closeIfChanged, Qt::UniqueConnection);
-    connect(QGuiApplication::inputMethod(), &QInputMethod::anchorRectangleChanged, this,
-            &EditMenuWhileScrolling::closeIfChanged, Qt::UniqueConnection);
-}
-
-void EditMenuWhileScrolling::closeIfChanged()
-{
-    if (!m_watching)
-        return;
-    if (m_shownFor && m_shownFor->hasActiveFocus() && textOf(m_shownFor) == m_text)
-        return;
-    m_watching = false;
-    if (m_menu->isOpen())
-        m_menu->hide();
+    m_menuAtField.show(field);
 }
 
 } // namespace NativeExtras

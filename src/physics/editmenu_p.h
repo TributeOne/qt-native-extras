@@ -10,12 +10,12 @@
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
+#include <QRectF>
 #include <QString>
 
 #include <functional>
 
 class QQuickItem;
-class QRectF;
 class QWindow;
 
 namespace NativeExtras {
@@ -52,15 +52,48 @@ bool editMenuOffers(EditMenuEntry entry, QObject *field);
 // closes the menu and leaves the cursor where it is.
 bool editMenuTapGoesOn(const QPointF &point);
 
+// What a field's menu belongs to
+struct FieldText
+{
+    QString text;
+    int cursor = 0;
+    int anchor = 0;
+    static FieldText of(const QQuickItem *field);
+    bool operator==(const FieldText &other) const
+    {
+        return text == other.text && cursor == other.cursor && anchor == other.anchor;
+    }
+};
+
+// Shows the menu at a field and closes it once the text, the selection or the focus changes: Qt
+// does that only for a menu it showed itself.
+class EditMenuAtField : public QObject
+{
+public:
+    explicit EditMenuAtField(EditMenu *menu) : m_menu(menu) { }
+
+    static QRectF target(const QQuickItem *field); // the cursor or the selection, in the window
+    void show(QQuickItem *field);
+    void leave() { m_watching = false; } // it is hidden by someone else
+
+private:
+    void closeIfChanged();
+
+    EditMenu *m_menu;
+    QPointer<QQuickItem> m_field;
+    FieldText m_text;
+    bool m_watching = false;
+};
+
 // Qt places the system's menu once, when it opens: the field scrolls away under it. While a list
 // scrolls, the menu of a field in it is hidden. Once the list is at rest it comes back at the
 // field's new place, if text, selection and focus are the same and the field is in sight; out of
-// sight, it waits for the next time the list comes to rest. Qt closes only a menu it showed
-// itself when the text or the selection changes, so that is done here for one that came back.
+// sight, it waits for the next time the list comes to rest.
 class EditMenuWhileScrolling : public QObject
 {
 public:
-    explicit EditMenuWhileScrolling(EditMenu *menu = EditMenu::platform()) : m_menu(menu) { }
+    explicit EditMenuWhileScrolling(EditMenu *menu = EditMenu::platform())
+        : m_menu(menu), m_menuAtField(menu) { }
 
     // The list moved. Not when a touch begins: one that only taps beside the menu closes it, and
     // it has to stay closed.
@@ -69,25 +102,13 @@ public:
 
 private:
     void comeBack();
-    void closeIfChanged();
-    struct Text {
-        QString text;
-        int cursor = 0;
-        int anchor = 0;
-        bool operator==(const Text &other) const
-        {
-            return text == other.text && cursor == other.cursor && anchor == other.anchor;
-        }
-    };
-    static Text textOf(const QQuickItem *field);
 
     EditMenu *m_menu;
+    EditMenuAtField m_menuAtField;
     bool m_scrolling = false;
     QPointer<const QQuickItem> m_list; // that came to rest last
     QPointer<QQuickItem> m_field; // whose menu waits
-    QPointer<QQuickItem> m_shownFor; // whose menu came back
-    bool m_watching = false;         // for what closes that one
-    Text m_text;
+    FieldText m_text;
 };
 
 } // namespace NativeExtras

@@ -120,6 +120,12 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Physics)
     add_test(NAME editmenu COMMAND NativeExtrasEditMenuTest -platform offscreen)
 
+    # Two and three taps of a finger in a text field; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasTextTapsTest texttapstest.cpp)
+    target_link_libraries(NativeExtrasTextTapsTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics)
+    add_test(NAME texttaps COMMAND NativeExtrasTextTapsTest -platform offscreen)
+
     # PlatformScroller on content that fits into its list (alwaysScrollable); runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasShortContentTest shortcontenttest.cpp)
