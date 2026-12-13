@@ -95,6 +95,9 @@ private slots:
     void pressHeldUnderAnOverlay_data();
     void pressHeldUnderAnOverlay();
     void pressInAnotherWindow();
+    void leavesInItsPlace_data();
+    void leavesInItsPlace();
+    void leavesWithItsFrameOnly();
     void nothingChanges();
     void canceledPressChangesThePage();
     void changeDuringABackSwipe();
@@ -686,6 +689,58 @@ void LeavingPageTest::pressInAnotherWindow()
     }
     QCOMPARE(count(m_second, "clicks"), 2);
     QCOMPARE(count(m_second, "cancels"), 0);
+}
+
+void LeavingPageTest::leavesInItsPlace_data()
+{
+    QTest::addColumn<bool>("immediate");
+    QTest::addColumn<bool>("popup");
+    for (bool popup : { false, true }) {
+        const char *where = popup ? "popup" : "page";
+        QTest::addRow("%s, at once", where) << true << popup;
+        QTest::addRow("%s, after the transition", where) << false << popup;
+    }
+}
+
+// The rows of a Repeater outlive what they were made by for a moment, and their bindings run as
+// long as they hear of a change.
+void LeavingPageTest::leavesInItsPlace()
+{
+    QFETCH(bool, immediate);
+    QFETCH(bool, popup);
+    const QByteArray table = R"(
+Column {
+    id: root
+    property bool narrow: true
+    Repeater {
+        model: 3
+        Item { width: 10; height: visible ? (root.narrow ? 20 : 30) : (root.narrow ? 1 : 2) }
+    }
+})";
+    QPointer<QQuickItem> page = pushPage(
+            "import QtQuick\nimport QtQuick.Controls.Basic\nItem { "
+            + (popup ? "Popup { visible: true; contentItem: " + table + "}" : table) + "}",
+            "leavingpagetest11.qml");
+    QVERIFY(page);
+    QTest::qWait(50);
+    const QSignalSpy warnings(m_view->engine(), &QQmlEngine::warnings);
+    QVERIFY(m_navigator->pop(immediate));
+    QTRY_VERIFY(!page);
+    QTest::qWait(50);
+    QCOMPARE(warnings.size(), 0);
+}
+
+// a page that has another owner by then is not the navigator's to delete
+void LeavingPageTest::leavesWithItsFrameOnly()
+{
+    QObject owner;
+    QPointer<QQuickItem> page = pushPage("import QtQuick\nItem { }", "leavingpagetest12.qml");
+    QVERIFY(page);
+    const QPointer<QObject> frame = page->parent();
+    page->setParent(&owner);
+    QVERIFY(m_navigator->pop(true));
+    QTRY_VERIFY(!frame);
+    QVERIFY(page);
 }
 
 void LeavingPageTest::nothingChanges()

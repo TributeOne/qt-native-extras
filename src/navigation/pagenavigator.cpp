@@ -524,6 +524,7 @@ void PageNavigator::finalize(Route *r)
     if (r->scroller)
         disconnect(r->scroller, nullptr, this, nullptr);
     r->frame->setVisible(false); // finish() deletes it, with the page
+    r->leftPage = r->page;
     r->page = nullptr;
     announce();
 }
@@ -1378,8 +1379,15 @@ void PageNavigator::finish()
 {
     // the upper page goes first: it may use what a lower one owns
     for (auto it = m_routes.rbegin(); it != m_routes.rend(); ++it) {
-        if ((*it)->removed)
-            (*it)->frame->deleteLater();
+        if (!(*it)->removed)
+            continue;
+        // The page before its frame. A popup of a page closes as the frame lets go of the page, and
+        // the rows in it, which have no owner, would look for what they belong to: the ids of a
+        // page on its way out with its frame are gone by then.
+        const QPointer<QQuickItem> &page = (*it)->leftPage;
+        if (page && page->parent() == (*it)->frame)
+            page->deleteLater();
+        (*it)->frame->deleteLater();
     }
     m_routes.erase(std::remove_if(m_routes.begin(), m_routes.end(),
                                   [](const std::unique_ptr<Route> &r) { return r->removed; }),

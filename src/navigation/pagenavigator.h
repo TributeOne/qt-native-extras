@@ -246,6 +246,7 @@ private:
         int id = 0;
         QQuickItem *frame = nullptr;
         QQuickItem *page = nullptr;
+        QPointer<QQuickItem> leftPage; // the page of a removed route, until finish() deletes it
         QPointer<PlatformScroller> scroller;
         QPointer<PageNavigatorAttached> attached; // the page's canPop
         flutter::AnimationController controller;
