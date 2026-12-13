@@ -13,6 +13,7 @@
 #include "frameclock.h"
 #include "framelog.h"
 #include "heldpresses_p.h"
+#include "keyboardfirst_p.h"
 #include "systemback_p.h"
 
 #include <QQmlComponent>
@@ -1281,7 +1282,13 @@ void PageNavigator::focusTopPage(bool byGesture)
     if (byGesture && hasActiveFocus())
         return;
     m_focusReleased = false;
+    const QQuickItem *wish = top->frame;
+    while (wish->isFocusScope() && wish->scopedFocusItem())
+        wish = wish->scopedFocusItem();
     {
+        std::optional<KeyboardFirst> keyboard;
+        if (!wish->flags().testFlag(ItemAcceptsInputMethod)) // else it stays for the next field
+            keyboard.emplace(this);
         const QScopedValueRollback<bool> own(m_movingFocus, true); // also while a swipe ends
         top->frame->setFocus(true);
     }
@@ -1289,9 +1296,6 @@ void PageNavigator::focusTopPage(bool byGesture)
         return;
     // Without focus: true at the navigator, a page's item that asks for the focus took it where
     // nothing else had it, when the pages were no scopes.
-    const QQuickItem *wish = top->frame;
-    while (wish->isFocusScope() && wish->scopedFocusItem())
-        wish = wish->scopedFocusItem();
     const QQuickItem *scope = parentItem();
     while (scope && !scope->isFocusScope() && scope->parentItem())
         scope = scope->parentItem();
@@ -1308,6 +1312,7 @@ void PageNavigator::releaseFocus()
     QQuickItem *page = scopedFocusItem();
     if (page && hasActiveFocus()) {
         m_focusReleased = true;
+        const KeyboardFirst keyboard(this);
         page->setFocus(false);
     }
 }

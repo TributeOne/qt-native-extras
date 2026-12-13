@@ -41,6 +41,7 @@ before changing it.
 | [0033](0033-refused-swipes-are-told.md) | A page hears of a back swipe it refuses |
 | [0034](0034-qt-6-11-minimum.md) | Qt 6.11 is the oldest version |
 | [0035](0035-pages-side-by-side.md) | Pages that lie side by side have a scroller of their own |
+| [0036](0036-keyboard-closes-first.md) | On iOS the keyboard closes before the focus leaves the field |
 
 ## Adding a record
 

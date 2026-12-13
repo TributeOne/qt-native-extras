@@ -147,6 +147,14 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Physics NativeExtras::Navigation)
     add_test(NAME pagescroller COMMAND NativeExtrasPageScrollerTest -platform offscreen)
 
+    # The order in which the keyboard closes and the focus leaves a text field, with an input
+    # context that stands in for iOS's; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasKeyboardFirstTest keyboardfirsttest.cpp)
+    target_link_libraries(NativeExtrasKeyboardFirstTest PRIVATE
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Navigation NativeExtras::Physics
+        NativeExtras::Core NativeExtras::Shell)
+    add_test(NAME keyboardfirst COMMAND NativeExtrasKeyboardFirstTest -platform offscreen)
+
     # The finger's exact position and time behind Qt's rounded touches, and the scroller by
     # them; runs on the offscreen platform.
     qt_add_executable(NativeExtrasExactTouchTest exacttouchtest.cpp)

@@ -13,6 +13,7 @@ endif()
 nativeextras_add_module(Core
     SOURCES frameclock.h frameclock.cpp framelog.h framelog.cpp framelog_p.h refreshrate.h
         composedlayers_p.h composedlayers.cpp
+        keyboardfirst_p.h keyboardfirst.cpp
         touchactivity_p.h touchactivity.cpp
         touchprecision_p.h touchprecision.cpp
         ${platform_sources}

@@ -57,6 +57,11 @@ public:
     bool followsCursor() const { return m_followsCursor; }
     void setFollowsCursor(bool follows);
 
+    // Closes the keyboard and takes the focus from the text field, if one has it. For a tap beside
+    // the field or a Done button: on an iPhone, taking the focus first, with `focus = false`,
+    // holds the app up for twice as long. What is being composed goes into the text.
+    Q_INVOKABLE void hide();
+
 Q_SIGNALS:
     void insetChanged();
     void targetInsetChanged();

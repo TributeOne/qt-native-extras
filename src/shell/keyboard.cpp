@@ -2,9 +2,13 @@
 #include "keyboard.h"
 
 #include "frameclock.h"
+#include "keyboardfirst_p.h"
 #include "keyboard_p.h"
 
 #include <QGuiApplication>
+#include <QInputMethod>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QScreen>
 
 namespace NativeExtras {
@@ -28,6 +32,17 @@ void Keyboard::setFollowsCursor(bool follows)
     m_followsCursor = follows;
     KeyboardBackend::setFollowsCursor(follows);
     emit followsCursorChanged();
+}
+
+void Keyboard::hide()
+{
+    const auto *window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
+    QQuickItem *field = window ? window->activeFocusItem() : nullptr;
+    if (field && field->flags().testFlag(QQuickItem::ItemAcceptsInputMethod)) {
+        const KeyboardFirst keyboard(field);
+        field->setFocus(false);
+    }
+    QGuiApplication::inputMethod()->hide();
 }
 
 KeyboardInsetAnimation::Action Keyboard::change(qreal target, KeyboardMode mode,

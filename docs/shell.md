@@ -345,6 +345,11 @@ ListView { anchors.fill: parent; bottomMargin: Keyboard.inset }
 | `animationDuration` | The duration of the keyboard's last animation in ms, as the system reports it |
 | `followsCursor` | `true` (the default): Qt's own way on iOS, the whole window moves up for the text cursor. `false`: the window stays; set it before the first text field gets focus |
 
+`Keyboard.hide()` closes the keyboard and takes the focus from the text field, for a tap beside it
+or a Done button. On iOS it is the faster way: the app stands still for half as long as with
+`focus = false` ([decision 0036](decisions/0036-keyboard-closes-first.md)). `PageNavigator` closes
+the keyboard the same way when it changes the page.
+
 On iOS the inset is a port of the Flutter engine's keyboard handling: a hidden view is
 animated inside the keyboard notification, where UIKit gives it the keyboard's curve, and
 the spring of that animation is evaluated at each frame of the frame clock, one display
