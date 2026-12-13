@@ -946,9 +946,9 @@ bool PageNavigator::refuseSwipe(const Route *r) const
     return page;
 }
 
-// The route whose strip a touch at `pos` (in this item) reaches and that has no scroller
-// for it. From the top: a popped route lets the touch through (it ignores pointers); any
-// other route either has the strip or its barrier keeps the touch from the routes below.
+// The route whose strip a touch at `pos` (in this item) reaches. From the top: a popped route
+// lets the touch through (it ignores pointers); any other route either has the strip or its
+// barrier keeps the touch from the routes below.
 PageNavigator::Route *PageNavigator::edgeRouteAt(QPointF pos) const
 {
     if (pos.x() >= m_edgeWidth || pos.y() < 0 || pos.y() >= height())
@@ -958,8 +958,7 @@ PageNavigator::Route *PageNavigator::edgeRouteAt(QPointF pos) const
         if (r->removed)
             continue;
         if (hasEdgeStrip(r))
-            // a scroller has the strip in its arena, and asks edgeStripFree()
-            return r->scroller || innerGoesFirst(r) ? nullptr : r;
+            return innerGoesFirst(r) ? nullptr : r;
         if (r->controller.status() != Status::Reverse)
             return nullptr;
     }
@@ -967,7 +966,7 @@ PageNavigator::Route *PageNavigator::edgeRouteAt(QPointF pos) const
 }
 
 // A touch down. True if the back swipe starts with it: while a user gesture runs the routes
-// ignore pointers, so the strip is alone in the arena and wins at once (as the scroller's).
+// ignore pointers, so the strip is alone in the arena and wins at once, also over a scroller.
 // Else the touch stays with the item under it until the slop decides.
 bool PageNavigator::edgePress(QPointF scene, double timestamp, int point, bool mouse)
 {
@@ -1011,7 +1010,9 @@ bool PageNavigator::edgeMove(QPointF scene, double timestamp)
     if (std::abs(m_edgeTouch.pendingX) > kTouchSlop) {
         const Route *r = find(m_edgeTouch.route);
         // the route may have changed since the touch down (popped by a button, a pop ended)
-        if (!r || r->gesture || !hasEdgeStrip(r) || innerGoesFirst(r)) {
+        if (!r || r->gesture || !hasEdgeStrip(r) || innerGoesFirst(r)
+            // the page's scroller has the strip in its arena for the touches it gets
+            || (r->scroller && r->scroller->follows(m_edgeTouch.point, m_edgeTouch.mouse))) {
             m_edgeTouch.state = EdgeTouch::None;
             return false;
         }
@@ -1105,8 +1106,8 @@ bool PageNavigator::childMouseEventFilter(QQuickItem *item, QEvent *event)
     }
 }
 
-// The filter takes a touch only for the back swipe of a page without a scroller, so it
-// competes for the touches that begin in that page's edge strip
+// The filter takes a touch only for the back swipe, so it competes for the touches that begin
+// in the edge strip
 bool PageNavigator::mayTakePressAt(QPointF scenePos) const
 {
     return edgeRouteAt(mapFromScene(scenePos)) != nullptr;

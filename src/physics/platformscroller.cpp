@@ -192,6 +192,11 @@ bool PlatformScroller::inEdgeStrip(QPointF pos) const
     return p.x() < m_edgeWidth && p.y() >= 0 && p.y() < m_edgeReference->height();
 }
 
+bool PlatformScroller::follows(int pointId, bool mouse) const
+{
+    return m_touch.state != Touch::None && m_touch.id == (mouse ? m_mouseTouchId : pointId);
+}
+
 // Qt Quick hit-tests items outside their parents' bounds unless a parent clips, so the
 // strip gets its touches even where the page has not slid in yet
 bool PlatformScroller::contains(const QPointF &point) const

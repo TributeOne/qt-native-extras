@@ -72,18 +72,18 @@ class PlatformScroller;
 // linear values at both ends. Release, decision and the 350 ms drop are Flutter's.
 //
 // The edge strip (Flutter: a translucent _CupertinoBackGestureDetector over the page) has two
-// implementations, chosen per page:
-// - a page that declares `property PlatformScroller scroller`: the scroller takes every touch
-//   over the page anyway, so the strip's horizontal drag is a member of its gesture arena
+// implementations, chosen by what lies under the finger:
+// - the scroller a page declares (`property PlatformScroller scroller`): it takes every touch it
+//   lies under anyway, so the strip's horizontal drag is a member of its gesture arena
 //   (against the vertical scroll drag and a row tap), and the route's pointer rules go
 //   through it too;
-// - any other page: the navigator watches the touches and mouse presses that go to its
-//   children (childMouseEventFilter, like Flickable). One that starts in the strip stays
-//   with the control under it, so a tap there works; once it has travelled more than the
-//   touch slop horizontally, the navigator takes the grab (the control sees a cancel) and
-//   the drag is the back swipe from that point on (DragStartBehavior.start). If the vertical
-//   travel passes the slop first, the strip gives up, like the scroller's strip outside its
-//   page. The page needs nothing for this.
+// - anything else, such as a bar above that scroller or over it: the navigator watches the
+//   touches and mouse presses that go to its children (childMouseEventFilter, like Flickable).
+//   One that starts in the strip stays with the control under it, so a tap there works; once
+//   it has travelled more than the touch slop horizontally, the navigator takes the grab (the
+//   control sees a cancel) and the drag is the back swipe from that point on
+//   (DragStartBehavior.start). If the vertical travel passes the slop first, the strip gives
+//   up, like the scroller's strip outside its page. The page needs nothing for this.
 // Popped routes stay visible until their animation ends.
 //
 // A navigator inside a page of another one: the innermost one that can go back does, so the outer
@@ -238,6 +238,7 @@ private:
     friend class RouteTest; // tests/auto/routetest.cpp; not part of the library
     friend class FlingStartTest; // tests/auto/flingstarttest.cpp
     friend class PopVetoTest; // tests/auto/popvetotest.cpp
+    friend class BarSwipeTest; // tests/auto/barswipetest.cpp
     friend class SystemBack; // systemback_p.h
     using Status = flutter::AnimationStatus;
 
@@ -338,7 +339,7 @@ private:
     flutter::PagePlacement fadePlacement(const Route *r) const;
     QSizeF screenSize() const;
 
-    // the navigator's own edge strip, for pages without a scroller
+    // the navigator's own edge strip, beside a scroller the page declares
     bool edgeGestureEnabled(const Route *r) const;
     bool hasEdgeStrip(const Route *r) const;
     bool refuseSwipe(const Route *r) const;

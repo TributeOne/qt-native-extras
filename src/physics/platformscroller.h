@@ -278,6 +278,8 @@ public:
     void setPressThrough(bool on);
     // reference: the item whose left edge the strip lies at (nullptr: this item)
     void setEdgeGesture(bool enabled, qreal width, QQuickItem *reference = nullptr);
+    // whether the touch, or the mouse, is the one this scroller deals with
+    bool follows(int pointId, bool mouse) const;
     // also true in the edge strip while it is enabled (see edgeGestureEnabled)
     bool contains(const QPointF &point) const override;
     // ends the current touch as canceled (e.g. the page's tab is hidden) and drops the grab

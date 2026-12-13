@@ -174,6 +174,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
     add_test(NAME nested COMMAND NativeExtrasNestedTest -platform offscreen)
 
+    # The back swipe that begins beside the scroller a page declares; runs on the offscreen
+    # platform.
+    qt_add_executable(NativeExtrasBarSwipeTest barswipetest.cpp)
+    target_link_libraries(NativeExtrasBarSwipeTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
+    add_test(NAME barswipe COMMAND NativeExtrasBarSwipeTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)
