@@ -16,6 +16,7 @@ derived from Flutter and carry a header saying so:
 - `src/physics/texttaps_p.h`, `src/physics/texttaps.cpp` (version 3.47.9)
 - `src/navigation/flutterroute.h`, `src/navigation/flutterroute.cpp`
 - `src/navigation/pagenavigator.h`, `src/navigation/pagenavigator.cpp`
+- `src/navigation/heldpresses_p.h`, `src/navigation/heldpresses.cpp` (version 3.47.9)
 - `src/navigation/RouteFrame.qml`
 - `tools/flutter_ref.py`
 - `docs/flutter-reference.md` (a description of Flutter's behavior with source references)

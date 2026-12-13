@@ -13,7 +13,7 @@ endif()
 
 nativeextras_add_module(Navigation
     SOURCES flutterroute.h flutterroute.cpp pagenavigator.h pagenavigator.cpp
-        systemback_p.h systemback.cpp ${platform_sources}
+        heldpresses_p.h heldpresses.cpp systemback_p.h systemback.cpp ${platform_sources}
     QML_FILES RouteFrame.qml
     PUBLIC_LIBRARIES NativeExtrasPhysics
     PRIVATE_LIBRARIES NativeExtrasCore

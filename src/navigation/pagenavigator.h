@@ -25,6 +25,7 @@
 
 namespace NativeExtras {
 
+class HeldPresses;
 class PageNavigatorAttached;
 class PlatformScroller;
 
@@ -55,6 +56,8 @@ class PlatformScroller;
 //   or (deliberate deviation, below) that is being pushed.
 //   A press on a page that ignores it goes to what lies below, so the page a pop uncovers
 //   takes it. Hovering and wheel events are not held back, except by a page's scroller.
+//   What is held down when the page changes is canceled (heldpresses_p.h), except during a user
+//   gesture: the page stays under the finger that moves it.
 //
 // Deliberate deviation from Flutter (like native iOS): the back
 // swipe also starts while a route is still being pushed (Flutter's popGestureEnabled
@@ -298,6 +301,7 @@ private:
 
     Route *createRoute(QQmlComponent *page, const QVariantMap &properties);
     void popRoute(Route *r);
+    void cancelHeldPresses();
     void popAbove(const Route *keep, bool immediate);
     void finalize(Route *r);
     void announce();
@@ -368,6 +372,7 @@ private:
     qreal m_edgeWidth = flutter::kBackGestureWidth;
     std::vector<std::unique_ptr<Route>> m_routes;
     int m_nextId = 1;
+    HeldPresses *m_heldPresses;
     int m_userGestures = 0;
     bool m_focusReleased = false; // by a gesture, and no page has had it since
     bool m_movingFocus = false;

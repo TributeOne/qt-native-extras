@@ -26,24 +26,50 @@ import QtQuick
 Item {
     property int presses: 0
     property int clicks: 0
+    property int cancels: 0
+    property int longPresses: 0
+    readonly property alias held: handler.pressed
     MouseArea {
         x: 100; width: 100; height: 600
         onPressed: parent.presses++
         onClicked: parent.clicks++
+        onCanceled: parent.cancels++
     }
     Item {
         x: 250; width: 300; height: 600
         TapHandler {
+            id: handler
             onPressedChanged: if (pressed) parent.parent.presses++
             onTapped: parent.parent.clicks++
+            onLongPressed: parent.parent.longPresses++
         }
     }
 }
 )";
 
+static const char *const kListPage = R"(
+import QtQuick
+import NativeExtras.Physics
+
+Item {
+    property int clicks: 0
+    property PlatformScroller scroller: PlatformScroller { target: list; pressThrough: true }
+    ListView {
+        id: list
+        anchors.fill: parent
+        model: 100
+        delegate: MouseArea { width: 400; height: 60; onClicked: list.parent.clicks++ }
+    }
+})";
+
 class LeavingPageTest : public QObject
 {
     Q_OBJECT
+public slots:
+    void noteClick() { ++m_clicks; }
+    void popAll() { m_navigator->popToRoot(); }
+    void pushAnother() { m_navigator->push(m_page.get(), {}, true); }
+
 private slots:
     void initTestCase();
     void init();
@@ -52,7 +78,18 @@ private slots:
     void popped();
     void poppedBesideItsScroller();
     void pushedTakesPresses();
-    void fingerDownBeforeThePop();
+    void pressHeldDuringAChange_data();
+    void pressHeldDuringAChange();
+    void pressHeldOnAHandler_data();
+    void pressHeldOnAHandler();
+    void fingerHeldOnAList();
+    void tapThatChangesThePage();
+    void pressThatChangesThePage();
+    void fingerBesideTheNavigator();
+    void secondFingerChangesThePage();
+    void nothingChanges();
+    void canceledPressChangesThePage();
+    void changeDuringABackSwipe();
     void duringABackSwipe();
     void scrollerTheNavigatorDoesNotKnow();
     void running();
@@ -60,6 +97,7 @@ private slots:
 private:
     void press(bool touch, QPoint at);
     void release(bool touch, QPoint at);
+    QQuickItem *pushPage(const char *qml, const char *name);
     int count(QQuickItem *page, const char *what) const { return page->property(what).toInt(); }
 
     QPointingDevice *m_device = nullptr;
@@ -68,6 +106,7 @@ private:
     std::unique_ptr<PageNavigator> m_navigator;
     QQuickItem *m_first = nullptr;
     QQuickItem *m_second = nullptr;
+    int m_clicks = 0;
 };
 
 void LeavingPageTest::initTestCase()
@@ -173,14 +212,239 @@ void LeavingPageTest::pushedTakesPresses()
     QCOMPARE(count(m_second, "presses"), 0);
 }
 
-// a finger that is down when the page is popped stays with the page
-void LeavingPageTest::fingerDownBeforeThePop()
+QQuickItem *LeavingPageTest::pushPage(const char *qml, const char *name)
+{
+    auto *component = new QQmlComponent(m_view->engine(), m_page.get());
+    component->setData(qml, QUrl(name));
+    QQuickItem *page = m_navigator->push(component, {}, true);
+    if (!page)
+        qWarning("%s", qPrintable(component->errorString()));
+    return page;
+}
+
+// Neither the finger nor the mouse clicks what it held when the page changed, whether the event
+// loop ran before it lifts or not.
+void LeavingPageTest::pressHeldDuringAChange_data()
+{
+    QTest::addColumn<bool>("touch");
+    QTest::addColumn<QString>("change");
+    QTest::addColumn<bool>("wait");
+    for (bool touch : { true, false }) {
+        for (const char *change : { "push", "pop", "pop at once", "replace all" }) {
+            for (bool wait : { true, false }) {
+                QTest::addRow("%s, %s, %s", change, touch ? "touch" : "mouse",
+                              wait ? "held on" : "lifted at once")
+                        << touch << QString(change) << wait;
+            }
+        }
+    }
+}
+
+void LeavingPageTest::pressHeldDuringAChange()
+{
+    QFETCH(bool, touch);
+    QFETCH(QString, change);
+    QFETCH(bool, wait);
+    const QPointer<QQuickItem> old(m_second);
+    connect(old, SIGNAL(clicksChanged()), this, SLOT(noteClick()));
+    m_clicks = 0;
+    press(touch, QPoint(150, 300));
+    QCOMPARE(count(old, "presses"), 1);
+    if (change == "push")
+        QVERIFY(m_navigator->push(m_page.get()));
+    else if (change == "replace all")
+        QVERIFY(m_navigator->replaceAll(m_page.get()));
+    else
+        QVERIFY(m_navigator->pop(change == "pop at once"));
+    if (wait)
+        QTest::qWait(20);
+    release(touch, QPoint(150, 300));
+    QTest::qWait(20);
+    QCOMPARE(m_clicks, 0);
+    if (old)
+        QCOMPARE(count(old, "cancels"), 1);
+    QCOMPARE(count(m_navigator->currentItem(), "presses"), 0);
+    // the next press is one like any other
+    QTRY_VERIFY(!m_navigator->running());
+    press(touch, QPoint(150, 300));
+    release(touch, QPoint(150, 300));
+    QCOMPARE(count(m_navigator->currentItem(), "clicks"), 1);
+}
+
+void LeavingPageTest::pressHeldOnAHandler_data()
+{
+    QTest::addColumn<bool>("touch");
+    QTest::addColumn<bool>("wait");
+    for (bool touch : { true, false }) {
+        QTest::addRow("%s, held on", touch ? "touch" : "mouse") << touch << true;
+        QTest::addRow("%s, lifted at once", touch ? "touch" : "mouse") << touch << false;
+    }
+}
+
+void LeavingPageTest::pressHeldOnAHandler()
+{
+    QFETCH(bool, touch);
+    QFETCH(bool, wait);
+    press(touch, QPoint(300, 300));
+    QCOMPARE(count(m_second, "presses"), 1);
+    QQuickItem *over = m_navigator->push(m_page.get(), {}, true);
+    if (wait) {
+        QTest::qWait(1000); // past a long press
+        QVERIFY(!m_second->property("held").toBool());
+    }
+    release(touch, QPoint(300, 300));
+    QCOMPARE(count(m_second, "clicks"), 0);
+    QVERIFY(!m_second->property("held").toBool());
+    QCOMPARE(count(m_second, "longPresses"), 0);
+    QCOMPARE(count(over, "presses"), 0);
+    QVERIFY(m_navigator->pop(true));
+    press(touch, QPoint(300, 300));
+    release(touch, QPoint(300, 300));
+    QCOMPARE(count(m_second, "clicks"), 1);
+}
+
+// The list's scroller still holds the press back, or has given it to the row.
+void LeavingPageTest::fingerHeldOnAList()
+{
+    QQuickItem *page = pushPage(kListPage, "leavingpagetest4.qml");
+    QVERIFY(page);
+    for (int held : { 10, 150 }) {
+        press(true, QPoint(150, 300));
+        QTest::qWait(held);
+        QQuickItem *over = m_navigator->push(m_page.get(), {}, true);
+        release(true, QPoint(150, 300));
+        QTest::qWait(150);
+        QCOMPARE(count(page, "clicks"), 0);
+        QCOMPARE(count(over, "presses"), 0);
+        QVERIFY(m_navigator->pop(true));
+    }
+    press(true, QPoint(150, 300));
+    release(true, QPoint(150, 300));
+    QTRY_COMPARE(count(page, "clicks"), 1);
+}
+
+// The usual case: the finger or the button is up already.
+void LeavingPageTest::tapThatChangesThePage()
+{
+    connect(m_second, SIGNAL(clicksChanged()), this, SLOT(pushAnother()));
+    for (bool touch : { true, false }) {
+        press(touch, QPoint(150, 300));
+        release(touch, QPoint(150, 300));
+        QCOMPARE(m_navigator->depth(), 3);
+        QTest::qWait(20);
+        QCOMPARE(count(m_second, "cancels"), 0);
+        QVERIFY(m_navigator->pop(true));
+    }
+    QCOMPARE(count(m_second, "clicks"), 2);
+}
+
+void LeavingPageTest::pressThatChangesThePage()
+{
+    connect(m_second, SIGNAL(pressesChanged()), this, SLOT(pushAnother()));
+    for (bool touch : { true, false }) {
+        press(touch, QPoint(150, 300));
+        QCOMPARE(m_navigator->depth(), 3);
+        release(touch, QPoint(150, 300));
+        QVERIFY(m_navigator->pop(true));
+    }
+    QCOMPARE(count(m_second, "clicks"), 0);
+    QCOMPARE(count(m_second, "cancels"), 2);
+}
+
+// in a bar, say
+void LeavingPageTest::fingerBesideTheNavigator()
+{
+    m_navigator->setHeight(400);
+    QQmlComponent bar(m_view->engine());
+    bar.setData(R"(
+import QtQuick
+MouseArea {
+    property int clicks: 0
+    y: 400; width: 400; height: 200
+    onClicked: clicks++
+})", QUrl("leavingpagetest5.qml"));
+    const std::unique_ptr<QObject> made(bar.create());
+    auto *item = qobject_cast<QQuickItem *>(made.get());
+    QVERIFY(item);
+    item->setParentItem(m_view->contentItem());
+    // a tap before, which the list's scroller holds back and sends again after its end
+    QQuickItem *page = pushPage(kListPage, "leavingpagetest4.qml");
+    QVERIFY(page);
+    press(true, QPoint(150, 300));
+    QTest::qWait(20);
+    release(true, QPoint(150, 300));
+    QTRY_COMPARE(count(page, "clicks"), 1);
+    press(true, QPoint(150, 500));
+    QVERIFY(m_navigator->push(m_page.get()));
+    QTest::qWait(20);
+    release(true, QPoint(150, 500));
+    QCOMPARE(count(item, "clicks"), 1);
+}
+
+// in a bar, while the first one holds something in the page
+void LeavingPageTest::secondFingerChangesThePage()
+{
+    m_navigator->setHeight(400);
+    QQmlComponent bar(m_view->engine());
+    bar.setData(R"(
+import QtQuick
+MouseArea { y: 400; width: 400; height: 200 })", QUrl("leavingpagetest6.qml"));
+    const std::unique_ptr<QObject> made(bar.create());
+    auto *item = qobject_cast<QQuickItem *>(made.get());
+    QVERIFY(item);
+    item->setParentItem(m_view->contentItem());
+    auto touch = [this] { return QTest::touchEvent(m_view.get(), m_device); };
+    for (int x : { 150, 300 }) { // the MouseArea and the TapHandler
+        touch().press(0, QPoint(x, 300));
+        touch().stationary(0).press(1, QPoint(150, 500));
+        pushAnother();
+        touch().stationary(0).release(1, QPoint(150, 500));
+        touch().release(0, QPoint(x, 300));
+        QCOMPARE(count(m_second, "clicks"), 0);
+        QVERIFY(!m_second->property("held").toBool());
+        QVERIFY(m_navigator->pop(true));
+    }
+    QCOMPARE(count(m_second, "presses"), 2);
+}
+
+void LeavingPageTest::nothingChanges()
 {
     press(true, QPoint(150, 300));
-    QVERIFY(m_navigator->pop());
+    QVERIFY(m_navigator->popTo(m_second));
     release(true, QPoint(150, 300));
     QCOMPARE(count(m_second, "clicks"), 1);
-    QCOMPARE(count(m_first, "presses"), 0);
+}
+
+void LeavingPageTest::canceledPressChangesThePage()
+{
+    for (bool push : { true, false }) {
+        QQuickItem *page = m_navigator->push(m_page.get(), {}, true);
+        QVERIFY(page);
+        connect(page, SIGNAL(cancelsChanged()), this, SLOT(popAll()));
+        press(true, QPoint(150, 300));
+        if (push)
+            QVERIFY(m_navigator->push(m_page.get()));
+        else
+            QVERIFY(m_navigator->pop());
+        release(true, QPoint(150, 300));
+        QCOMPARE(m_navigator->depth(), 1);
+        QCOMPARE(m_navigator->currentItem(), m_first);
+        QCOMPARE(count(m_first, "presses"), 0);
+    }
+}
+
+// the page stays under the finger that moves it
+void LeavingPageTest::changeDuringABackSwipe()
+{
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(5, 300));
+    for (int x = 15; x <= 60; x += 15)
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(x, 300));
+    QVERIFY(m_navigator->userGestureInProgress());
+    QVERIFY(m_navigator->push(m_page.get()));
+    QTest::qWait(600); // let go, it would be at rest by then
+    QVERIFY(m_navigator->userGestureInProgress());
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(60, 300));
+    QTRY_VERIFY(!m_navigator->userGestureInProgress());
 }
 
 // neither page takes a second finger while the first one swipes back

@@ -12,6 +12,7 @@
 #include "platformscroller.h"
 #include "frameclock.h"
 #include "framelog.h"
+#include "heldpresses_p.h"
 #include "systemback_p.h"
 
 #include <QQmlComponent>
@@ -30,7 +31,8 @@ namespace NativeExtras {
 
 using namespace flutter;
 
-PageNavigator::PageNavigator(QQuickItem *parent) : QQuickItem(parent)
+PageNavigator::PageNavigator(QQuickItem *parent)
+    : QQuickItem(parent), m_heldPresses(new HeldPresses(this))
 {
     // the edge strip of pages without a scroller: see childMouseEventFilter()
     setFiltersChildMouseEvents(true);
@@ -363,8 +365,10 @@ QQuickItem *PageNavigator::push(QQmlComponent *page, const QVariantMap &properti
         r->controller.forward();     // TransitionRoute.didPush
     announce();
     armTickers();
+    QQuickItem *made = r->page;
     finish();
-    return r->page;
+    cancelHeldPresses();
+    return made;
 }
 
 bool PageNavigator::pop(bool immediate)
@@ -387,9 +391,17 @@ bool PageNavigator::popTo(QQuickItem *page, bool immediate)
     return false;
 }
 
+// Navigator._afterNavigation. Last in an operation: what is canceled may change the page again.
+void PageNavigator::cancelHeldPresses()
+{
+    if (!userGestureInProgress())
+        m_heldPresses->cancel();
+}
+
 void PageNavigator::popAbove(const Route *keep, bool immediate)
 {
     FrameLog::navCall(this);
+    const bool changes = topPresent() != keep;
     if (immediate) {
         for (auto it = m_routes.rbegin(); it != m_routes.rend() && it->get() != keep; ++it)
             finalize(it->get());
@@ -399,6 +411,8 @@ void PageNavigator::popAbove(const Route *keep, bool immediate)
         armTickers();
     }
     finish();
+    if (changes)
+        cancelHeldPresses();
 }
 
 bool PageNavigator::goBack()
