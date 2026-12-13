@@ -40,7 +40,7 @@ class PlatformScroller;
 // - push: the new page comes in with fastEaseInToSlowEaseOut, the page below moves to -1/3
 //   of the width with linearToEaseOut, 500 ms; pop runs the controller back with the flipped
 //   curve and easeInToLinear. Curve directions stay latched like CurvedAnimation's.
-// - barrier Color(0x18000000) with Curves.ease over the page below, edge shadow 0x04000000
+// - barrier Color(0x18000000) (barrierColor) with Curves.ease over the page below, edge shadow 0x04000000
 //   to transparent over 5 % of the width, outside the left edge of the moving page.
 // - back swipe from the left edge strip (edgeWidth) of the top page, whatever the page
 //   contains (below): while a user gesture runs every position is linear in the controller
@@ -123,6 +123,11 @@ class PageNavigator : public QQuickItem, public PressRival
     Q_PROPERTY(QVariantMap initialProperties MEMBER m_initialProperties NOTIFY initialPageChanged)
     // background of every page (Flutter's pages are opaque, the QML pages are not)
     Q_PROPERTY(QColor pageColor READ pageColor WRITE setPageColor NOTIFY pageColorChanged)
+    // SlideTransition: what dims the page below while it is covered. The default is
+    // CupertinoPageRoute's; a MaterialPageRoute on iOS moves the same way and has none
+    // (transparent: nothing is drawn). Either way the page below takes no touches.
+    Q_PROPERTY(QColor barrierColor READ barrierColor WRITE setBarrierColor
+               NOTIFY barrierColorChanged FINAL)
     // width of the back swipe strip: max(20, left safe area) in Flutter
     Q_PROPERTY(qreal edgeWidth MEMBER m_edgeWidth NOTIFY edgeWidthChanged)
     // number of present routes (popping ones not counted) and the top one's page
@@ -152,6 +157,8 @@ public:
     void setInitialPage(QQmlComponent *page);
     QColor pageColor() const { return m_pageColor; }
     void setPageColor(const QColor &color);
+    QColor barrierColor() const { return m_barrierColor; }
+    void setBarrierColor(const QColor &color);
     int depth() const;
     QQuickItem *currentItem() const;
     // the pages of the present routes (popping ones not counted), first route first; what a
@@ -184,6 +191,7 @@ public:
 signals:
     void initialPageChanged();
     void pageColorChanged();
+    void barrierColorChanged();
     void edgeWidthChanged();
     void depthChanged();
     void currentItemChanged();
@@ -344,6 +352,7 @@ private:
     QVariantMap m_initialProperties;
     QQmlComponent *m_frameComponent = nullptr;
     QColor m_pageColor = Qt::black;
+    QColor m_barrierColor = QColor::fromRgba(flutter::kBarrierColor);
     qreal m_edgeWidth = flutter::kBackGestureWidth;
     std::vector<std::unique_ptr<Route>> m_routes;
     int m_nextId = 1;

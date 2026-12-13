@@ -14,6 +14,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -54,6 +55,8 @@ private slots:
     void replaceAll();
     void replaceAllFails();
     void replaceAllFromNothing();
+    void barrierColor_data();
+    void barrierColor();
 
 private:
     QQuickItem *push(const QString &name, bool immediate = true);
@@ -358,6 +361,68 @@ void PageStackTest::replaceAllFromNothing()
     QQmlEngine::setContextForObject(&empty, m_view->engine()->rootContext());
     QVERIFY(empty.replaceAll(m_page.get(), { { "name", "a" } }));
     QCOMPARE(empty.depth(), 1);
+}
+
+void PageStackTest::barrierColor_data()
+{
+    QTest::addColumn<QColor>("color"); // invalid: as it is
+    QTest::addColumn<QString>("move");
+    for (const char *move : { "push", "pop", "swipe" }) {
+        QTest::addRow("default, %s", move) << QColor() << QString(move);
+        QTest::addRow("none, %s", move) << QColor(Qt::transparent) << QString(move);
+        QTest::addRow("other, %s", move) << QColor(255, 0, 0, 128) << QString(move);
+    }
+}
+
+// what dims the page below a page that comes or goes
+void PageStackTest::barrierColor()
+{
+    QFETCH(QColor, color);
+    QFETCH(QString, move);
+    QCOMPARE(m_navigator->barrierColor(), QColor(0, 0, 0, 0x18));
+    QSignalSpy changed(m_navigator.get(), &PageNavigator::barrierColorChanged);
+    if (color.isValid()) {
+        m_navigator->setBarrierColor(color);
+        m_navigator->setBarrierColor(color);
+        QCOMPARE(changed.size(), 1);
+    } else {
+        color = QColor(0, 0, 0, 0x18);
+    }
+
+    QPointer<QQuickItem> page = m_d;
+    QPoint at;
+    if (move == "push")
+        page = push("e", false);
+    else if (move == "pop")
+        m_navigator->pop();
+    else
+        at = swipe();
+    QQuickItem *frame = page;
+    while (frame && frame->parentItem() != m_navigator.get())
+        frame = frame->parentItem();
+    QVERIFY(frame);
+    QPointer<QQuickItem> barrier = frame->findChild<QQuickItem *>("barrier");
+    QVERIFY(barrier);
+    QVERIFY(m_navigator->running());
+    if (move == "push") // the new page keeps the touches from the one below, dimmed or not
+        QVERIFY(frame->property("barrierAbsorbs").toBool());
+    if (move == "swipe")
+        QTest::touchEvent(m_view.get(), m_device).release(0, at);
+
+    double strongest = 0;
+    bool shown = false;
+    while (barrier && m_navigator->running()) {
+        const QColor now = barrier->property("color").value<QColor>();
+        if (barrier->isVisible()) {
+            shown = true;
+            strongest = std::max(strongest, double(now.alphaF()));
+            QCOMPARE(now.rgb() & 0xffffff, color.rgb() & 0xffffff);
+        }
+        QTest::qWait(5);
+    }
+    QCOMPARE(shown, color.alpha() > 0);
+    QVERIFY2(strongest <= color.alphaF() + 1e-4, qPrintable(QString::number(strongest)));
+    QVERIFY2(strongest >= color.alphaF() * 0.8, qPrintable(QString::number(strongest)));
 }
 
 } // namespace NativeExtras

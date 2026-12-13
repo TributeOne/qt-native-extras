@@ -70,6 +70,19 @@ void PageNavigator::setPageColor(const QColor &color)
     emit pageColorChanged();
 }
 
+void PageNavigator::setBarrierColor(const QColor &color)
+{
+    if (color == m_barrierColor)
+        return;
+    m_barrierColor = color;
+    for (const auto &r : m_routes) {
+        if (r->frame)
+            r->frame->setProperty("barrierColor", m_barrierColor);
+    }
+    layout();
+    emit barrierColorChanged();
+}
+
 void PageNavigator::setPageTransition(PageTransition transition)
 {
     if (transition == m_pageTransition)
@@ -276,6 +289,7 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
     frame->setParent(this);
     frame->setParentItem(this);
     frame->setProperty("pageColor", m_pageColor);
+    frame->setProperty("barrierColor", m_barrierColor);
 
     QQmlContext *context = component->creationContext() ? component->creationContext() : qmlContext(this);
     // created at its final size, so e.g. a ListView lays out its header right from the start
@@ -1333,6 +1347,7 @@ void PageNavigator::layout()
 {
     const double w = width();
     const bool lin = linear();
+    const double barrierOpacity = m_barrierColor.rgba64().alpha() / 65535.0;
     bool covered = false; // below a route whose animation completed: offstage
     for (int i = int(m_routes.size()) - 1; i >= 0; --i) {
         Route *r = m_routes[size_t(i)].get();
@@ -1362,7 +1377,7 @@ void PageNavigator::layout()
             shadowAlpha = kShadowAlpha * v.shadow;
             // the first route's barrier lies under its own opaque page
             barrierAlpha = i == 0 ? 0.0
-                                  : kBarrierAlpha * flutter::transform(Curve::Ease, v.barrier);
+                                  : barrierOpacity * flutter::transform(Curve::Ease, v.barrier);
             hitShift = -secondaryX; // transformHitTests: false for the parallax
         }
         r->frame->setVisible(!covered);

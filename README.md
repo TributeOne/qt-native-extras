@@ -203,6 +203,9 @@ Things to know:
   `SlideTransition` is the iOS transition with the back swipe above; `FadeTransition` is
   Android's, without a back swipe of its own, where the system's back gesture shrinks the
   page as its preview.
+- `PageNavigator.barrierColor` dims the page below during a `SlideTransition`, as Flutter's
+  `CupertinoPageRoute` does (`#18000000`, the default). `"transparent"` turns it off, as in
+  Flutter's `MaterialPageRoute` on iOS.
 - With `AppShell`, the pages fill the whole window and the bars lie over them: give lists
   `topMargin: AppShell.topInset` and `bottomMargin: AppShell.bottomInset`, and on iOS
   and Android set the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint`

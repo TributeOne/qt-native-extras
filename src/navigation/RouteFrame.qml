@@ -28,7 +28,8 @@ Item {
     property real pageRadius: 0
     property bool backdrop: false
     property real shadowAlpha: 0
-    property real barrierAlpha: 0
+    property color barrierColor: "black"
+    property real barrierAlpha: 0 // of the colour now, its own alpha included
     property bool barrierAbsorbs: false
     property color pageColor: "black"
     readonly property Item slot: slot
@@ -40,7 +41,8 @@ Item {
         objectName: "barrier"
         anchors.fill: parent
         visible: frame.barrierAlpha > 0
-        color: Qt.rgba(0, 0, 0, frame.barrierAlpha)
+        color: Qt.rgba(frame.barrierColor.r, frame.barrierColor.g, frame.barrierColor.b,
+                       frame.barrierAlpha)
     }
 
     // ModalBarrier: nothing below gets the touch
