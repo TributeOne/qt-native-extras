@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # NativeExtras.Core: the frame clock the other modules animate on, frame measurement, and
 # the opt-in request for the display's high refresh rate.
-# touchactivity.cpp has no user but refreshrate_ios.mm and its test.
+# touchactivity.cpp and composedlayers.cpp have no user but refreshrate_ios.mm and their
+# tests.
 if(IOS)
     set(platform_sources framelog_ios.mm refreshrate_ios.mm refreshrate_p.h
         touchprecision_ios.mm)
@@ -11,6 +12,7 @@ endif()
 
 nativeextras_add_module(Core
     SOURCES frameclock.h frameclock.cpp framelog.h framelog.cpp framelog_p.h refreshrate.h
+        composedlayers_p.h composedlayers.cpp
         touchactivity_p.h touchactivity.cpp
         touchprecision_p.h touchprecision.cpp
         ${platform_sources}

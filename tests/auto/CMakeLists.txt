@@ -168,6 +168,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Gui NativeExtras::Core)
     add_test(NAME touchactivity COMMAND NativeExtrasTouchActivityTest -platform offscreen)
 
+    # When Qt's layers are not opaque, for the first pictures after an activation; runs on
+    # the offscreen platform.
+    qt_add_executable(NativeExtrasComposedLayersTest composedlayerstest.cpp)
+    target_link_libraries(NativeExtrasComposedLayersTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Core)
+    add_test(NAME composedlayers COMMAND NativeExtrasComposedLayersTest -platform offscreen)
+
     # Keyboard's inset: the port of Flutter's iOS keyboard following against
     # tools/keyboard_ref.py, and the singleton on the frame clock; runs on the offscreen
     # platform.

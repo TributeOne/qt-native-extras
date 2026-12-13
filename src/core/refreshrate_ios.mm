@@ -8,6 +8,7 @@
 // project (BSD-3-Clause, see LICENSE).
 #include "refreshrate.h"
 
+#include "composedlayers_p.h"
 #include "refreshrate_p.h"
 #include "touchactivity_p.h"
 
@@ -15,12 +16,14 @@
 #include <QDebug>
 #include <QGuiApplication>
 #include <QScreen>
+#include <QWindow>
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 
 // 120 Hz on ProMotion devices. Qt 6.11 drives QQuickWindow updates from a CADisplayLink
 // (QIOSScreen) without a preferredFrameRateRange, so it fires at 60 Hz even with
@@ -104,6 +107,34 @@ void followTouches()
         new TouchActivity(holdTouchRate, qGuiApp);
 }
 
+// Right after an activation iOS shows Qt's opaque Metal layer directly, without its
+// compositor, and for about half a second each picture then takes one refresh longer to
+// appear. The layer's three drawables come back later, Qt waits for them, and 80 pictures a
+// second are left. A layer that is not opaque goes through the compositor and has 120 from
+// the start, but each of its pictures appears one refresh later for as long as it is so.
+// Hence only for a time; after 1 s the change back still costs pictures (decision 0029).
+constexpr std::chrono::milliseconds composedAfterActivation { 2400 };
+
+ComposedLayers::SetOpaque metalLayerOf(QWindow *window)
+{
+    UIView *view = (__bridge UIView *)reinterpret_cast<void *>(window->winId());
+    if (![view.layer isKindOfClass:CAMetalLayer.class])
+        return {};
+    __weak CALayer *weakLayer = view.layer;
+    return [weakLayer](bool opaque) {
+        CALayer *layer = weakLayer;
+        if (layer && layer.opaque != opaque)
+            layer.opaque = opaque;
+    };
+}
+
+// when the application object exists, before its first window
+void composeAfterActivations()
+{
+    if (qGuiApp && UIScreen.mainScreen.maximumFramesPerSecond > 60)
+        new ComposedLayers(metalLayerOf, composedAfterActivation, qGuiApp);
+}
+
 } // namespace
 
 void setHighRefreshRateEnabled(bool enabled)
@@ -117,6 +148,7 @@ void setHighRefreshRateEnabled(bool enabled)
                 class_getInstanceMethod(cls, @selector(addToRunLoop:forMode:)),
                 class_getInstanceMethod(cls, @selector(nativeextras_addToRunLoop:forMode:)));
             qAddPreRoutine(followTouches);
+            qAddPreRoutine(composeAfterActivations);
         });
         if (!g_enabled.load()) {
             if (QCoreApplication::instance()) {

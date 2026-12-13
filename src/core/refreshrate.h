@@ -26,6 +26,11 @@ namespace NativeExtras {
 // enabled, and only on displays faster than 60 Hz, an empty display link runs for as long as
 // a finger is down. Without it a drag shows 60 pictures a second where a fling shows 120.
 //
+// The first pictures after the app became active come at the full rate, too: for 2.4 s from
+// then, and before the first window is shown, the layers Qt Quick draws into are not opaque.
+// iOS would otherwise show them in a way that leaves 80 pictures a second for the first half
+// second. Again only on displays faster than 60 Hz. A window with an alpha channel keeps it.
+//
 // Disabling stops the requests for display links added from then on. A link that was
 // already asked keeps its range, and Qt's link lives as long as the app, so this is a
 // choice made once at start, not a switch for run time.

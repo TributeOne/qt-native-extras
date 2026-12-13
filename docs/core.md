@@ -70,6 +70,15 @@ setting is on, an empty display link runs from the first touch down to the last 
 displays faster than 60 Hz only, as Flutter's engine does. It draws nothing. See
 [decision 0027](decisions/0027-touch-rate-with-the-refresh-rate.md).
 
+**After an activation.** Right after an app became active, iOS shows Qt's layer directly on
+the display, and for about half a second only 80 of 120 pictures a second arrive. While the
+setting is on, the layers Qt Quick draws into are therefore not opaque from the launch and
+from every return until 2.4 s after the activation, on displays faster than 60 Hz only. In
+that time each picture appears one refresh later, about 8 ms. Nothing changes in how a window
+looks as long as it paints all of itself, as it does with an opaque `color`. A window with an
+alpha channel is left as it is. See
+[decision 0029](decisions/0029-composed-layers-after-an-activation.md).
+
 ## FrameLog
 
 A Qt Quick app renders nothing while idle, so frames per second over a fixed time say
