@@ -15,6 +15,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QScreen>
 #include <QWindow>
 
@@ -115,6 +116,11 @@ void followTouches()
 // Hence only for a time; after 1 s the change back still costs pictures (decision 0029).
 constexpr std::chrono::milliseconds composedAfterActivation { 2400 };
 
+// The same happens now and then while the keyboard comes or goes and the page moves with it, then
+// for the whole motion. A keyboard's motion and a page's take about 0.6 s; the rest is reserve.
+// From the notification on, which comes before anything moves (decision 0031).
+constexpr std::chrono::milliseconds composedWithTheKeyboard { 1100 };
+
 ComposedLayers::SetOpaque metalLayerOf(QWindow *window)
 {
     UIView *view = (__bridge UIView *)reinterpret_cast<void *>(window->winId());
@@ -129,10 +135,20 @@ ComposedLayers::SetOpaque metalLayerOf(QWindow *window)
 }
 
 // when the application object exists, before its first window
-void composeAfterActivations()
+void composeWhereItHelps()
 {
-    if (qGuiApp && UIScreen.mainScreen.maximumFramesPerSecond > 60)
-        new ComposedLayers(metalLayerOf, composedAfterActivation, qGuiApp);
+    if (!qGuiApp || UIScreen.mainScreen.maximumFramesPerSecond <= 60)
+        return;
+    const QPointer<ComposedLayers> layers =
+            new ComposedLayers(metalLayerOf, composedAfterActivation, qGuiApp);
+    for (NSNotificationName name in @[ UIKeyboardWillShowNotification,
+                                       UIKeyboardWillHideNotification ]) {
+        [NSNotificationCenter.defaultCenter
+                addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *) {
+                    if (layers)
+                        layers->compose(composedWithTheKeyboard);
+                }];
+    }
 }
 
 } // namespace
@@ -148,7 +164,7 @@ void setHighRefreshRateEnabled(bool enabled)
                 class_getInstanceMethod(cls, @selector(addToRunLoop:forMode:)),
                 class_getInstanceMethod(cls, @selector(nativeextras_addToRunLoop:forMode:)));
             qAddPreRoutine(followTouches);
-            qAddPreRoutine(composeAfterActivations);
+            qAddPreRoutine(composeWhereItHelps);
         });
         if (!g_enabled.load()) {
             if (QCoreApplication::instance()) {

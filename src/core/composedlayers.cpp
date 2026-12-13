@@ -19,10 +19,9 @@ struct ComposedLayers::Phase
 ComposedLayers::ComposedLayers(std::function<SetOpaque(QWindow *)> layerOf,
                                std::chrono::milliseconds hold, QObject *parent)
     : QObject(parent), m_layerOf(std::move(layerOf)), m_phase(std::make_shared<Phase>()),
-      m_active(QGuiApplication::applicationState() == Qt::ApplicationActive)
+      m_hold(hold), m_active(QGuiApplication::applicationState() == Qt::ApplicationActive)
 {
     m_end.setSingleShot(true);
-    m_end.setInterval(hold);
     connect(&m_end, &QTimer::timeout, this, [this] { setComposed(false); });
     qGuiApp->installEventFilter(this);
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
@@ -52,7 +51,7 @@ bool ComposedLayers::eventFilter(QObject *watched, QEvent *event)
         if (!m_shown && qobject_cast<QQuickWindow *>(watched)) {
             m_shown = true;
             if (m_active)
-                m_end.start();
+                m_end.start(m_hold);
         }
         break;
     default:
@@ -70,8 +69,17 @@ void ComposedLayers::followState(Qt::ApplicationState state)
         m_end.stop();
         setComposed(true);
     } else if (m_shown) {
-        m_end.start();
+        m_end.start(m_hold);
     }
+}
+
+void ComposedLayers::compose(std::chrono::milliseconds time)
+{
+    // otherwise they are so already, until after the activation
+    if (!m_active || !m_shown || m_end.remainingTimeAsDuration() >= time)
+        return;
+    setComposed(true);
+    m_end.start(time);
 }
 
 void ComposedLayers::setComposed(bool composed)

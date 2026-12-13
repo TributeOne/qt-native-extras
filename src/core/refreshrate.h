@@ -29,7 +29,9 @@ namespace NativeExtras {
 // The first pictures after the app became active come at the full rate, too: for 2.4 s from
 // then, and before the first window is shown, the layers Qt Quick draws into are not opaque.
 // iOS would otherwise show them in a way that leaves 80 pictures a second for the first half
-// second. Again only on displays faster than 60 Hz. A window with an alpha channel keeps it.
+// second. The same for 1.1 s from each time the keyboard comes or goes, as a page that moves with
+// it dropped to that rate now and then. Again only on displays faster than 60 Hz. A window with
+// an alpha channel keeps it.
 //
 // Disabling stops the requests for display links added from then on. A link that was
 // already asked keeps its range, and Qt's link lives as long as the app, so this is a

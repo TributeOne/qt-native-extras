@@ -20,6 +20,8 @@ namespace NativeExtras {
 // shows an opaque one without its compositor, and right after an activation that costs
 // a third of the pictures. Not for good, as a composed picture appears one refresh later.
 //
+// compose() does the same for a moment in use, as the keyboard's motions need it (decision 0031).
+//
 // Platform-free, so that the rule can be tested; what it knows of a layer is the function
 // that `layerOf` returns for a window, or an empty one where there is no such layer. That
 // function is called on the main thread and on the window's render thread, never on both at
@@ -32,6 +34,9 @@ public:
     ComposedLayers(std::function<SetOpaque(QWindow *)> layerOf, std::chrono::milliseconds hold,
                    QObject *parent);
     ~ComposedLayers() override;
+
+    // Not opaque for `time` from now, or longer if what runs already ends later
+    void compose(std::chrono::milliseconds time);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -51,6 +56,7 @@ private:
 
     std::function<SetOpaque(QWindow *)> m_layerOf;
     std::shared_ptr<Phase> m_phase; // shared with the render threads
+    std::chrono::milliseconds m_hold;
     bool m_active;
     QList<Layer> m_layers;
     QTimer m_end;

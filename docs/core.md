@@ -79,6 +79,10 @@ looks as long as it paints all of itself, as it does with an opaque `color`. A w
 alpha channel is left as it is. See
 [decision 0029](decisions/0029-composed-layers-after-an-activation.md).
 
+**With the keyboard.** The same can happen when the keyboard comes or goes while a page moves.
+The layers are therefore not opaque for 1.1 s from each such moment either, at the same price.
+See [decision 0031](decisions/0031-composed-layers-with-the-keyboard.md).
+
 ## FrameLog
 
 A Qt Quick app renders nothing while idle, so frames per second over a fixed time say

@@ -46,6 +46,11 @@ private slots:
     void sizeChangeWithinTheTime();
     void sizeChangeAfterwards();
     void leftAgainAtOnce();
+    void keyboard();
+    void keyboardTwice();
+    void keyboardDuringTheActivation_data();
+    void keyboardDuringTheActivation();
+    void keyboardOutsideTheActivation();
     void alphaChannel();
     void severalWindows();
     void windowWithoutSuchALayer();
@@ -205,6 +210,89 @@ void ComposedLayersTest::leftAgainAtOnce()
     state(Qt::ApplicationActive);
     QTest::qWait(hold / 3);
     QVERIFY(!layer(&window)->opaque);
+    QTRY_VERIFY(layer(&window)->opaque);
+}
+
+void ComposedLayersTest::keyboard()
+{
+    QQuickWindow window;
+    show(&window);
+    state(Qt::ApplicationActive);
+    QTRY_VERIFY(layer(&window)->opaque);
+    m_layers->compose(hold);
+    QVERIFY(!layer(&window)->opaque);
+    frameAfterSetup(&window, layer(&window).get()); // a new size, say
+    QVERIFY(!layer(&window)->opaque);
+    QTest::qWait(hold / 2);
+    QVERIFY(!layer(&window)->opaque);
+    QTRY_VERIFY(layer(&window)->opaque);
+    // the next activation has its own time again
+    state(Qt::ApplicationInactive);
+    state(Qt::ApplicationActive);
+    QTest::qWait(hold / 2);
+    QVERIFY(!layer(&window)->opaque);
+    QTRY_VERIFY(layer(&window)->opaque);
+}
+
+// it goes while it still comes: the time counts from the last one
+void ComposedLayersTest::keyboardTwice()
+{
+    QQuickWindow window;
+    show(&window);
+    state(Qt::ApplicationActive);
+    QTRY_VERIFY(layer(&window)->opaque);
+    m_layers->compose(hold);
+    QTest::qWait(hold * 2 / 3);
+    m_layers->compose(hold);
+    QTest::qWait(hold * 2 / 3);
+    QVERIFY(!layer(&window)->opaque);
+    QTRY_VERIFY(layer(&window)->opaque);
+}
+
+// the later of the two ends counts
+void ComposedLayersTest::keyboardDuringTheActivation_data()
+{
+    QTest::addColumn<int>("time");
+    QTest::addColumn<int>("stillComposed");
+    QTest::newRow("shorter than the rest") << int(hold.count() / 10) << int(hold.count() / 2);
+    QTest::newRow("longer") << int(3 * hold.count()) << int(2 * hold.count());
+}
+
+void ComposedLayersTest::keyboardDuringTheActivation()
+{
+    QFETCH(int, time);
+    QFETCH(int, stillComposed);
+    QQuickWindow window;
+    show(&window);
+    state(Qt::ApplicationActive);
+    m_layers->compose(std::chrono::milliseconds(time));
+    QTest::qWait(stillComposed);
+    QVERIFY(!layer(&window)->opaque);
+    QTRY_VERIFY(layer(&window)->opaque);
+    // and the next activation is as long as any
+    state(Qt::ApplicationInactive);
+    state(Qt::ApplicationActive);
+    QTest::qWait(hold / 2);
+    QVERIFY(!layer(&window)->opaque);
+    QTRY_VERIFY_WITH_TIMEOUT(layer(&window)->opaque, 2 * hold.count());
+}
+
+// The keyboard goes as the app is left, and may come before it is active again or before its
+// first window shows: none of that ends the time before the activation's.
+void ComposedLayersTest::keyboardOutsideTheActivation()
+{
+    m_layers->compose(hold / 5);
+    state(Qt::ApplicationActive);
+    m_layers->compose(hold / 5);
+    QTest::qWait(hold);
+    QQuickWindow window;
+    show(&window);
+    QVERIFY(!layer(&window)->opaque);
+    state(Qt::ApplicationInactive);
+    m_layers->compose(hold / 5);
+    QTest::qWait(hold);
+    QVERIFY(!layer(&window)->opaque);
+    state(Qt::ApplicationActive);
     QTRY_VERIFY(layer(&window)->opaque);
 }
 
