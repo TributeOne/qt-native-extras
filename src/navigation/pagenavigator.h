@@ -168,6 +168,9 @@ public:
     bool goBack();
     // drops every route above the first at once
     Q_INVOKABLE void popToRoot();
+    // a new first page in place of all pages, without an animation, as after a sign-out. It is
+    // made while the old pages are still there; if that fails they stay, and the result is null
+    Q_INVOKABLE QQuickItem *replaceAll(QQmlComponent *page, const QVariantMap &properties = {});
 
     static PageNavigatorAttached *qmlAttachedProperties(QObject *object);
 

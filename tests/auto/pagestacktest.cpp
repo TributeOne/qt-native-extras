@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The ways to take several pages, or one without motion, off a PageNavigator, and the order in
-// which the pages go: the upper one first, because it may use what a lower one owns.
+// The ways to take several pages, or one without motion, off a PageNavigator or to exchange them
+// all, and the order in which the pages go: the upper one first, because it may use what a
+// lower one owns.
 #include "pagenavigator.h"
 
 #include <QGuiApplication>
@@ -27,7 +28,7 @@ Item {
     property string name
     property QtObject below
     readonly property QtObject model: QtObject { property int count: 3 }
-    readonly property int shown: name === "a" ? 0 : below.count
+    readonly property int shown: ["a", "new"].includes(name) ? 0 : below.count
     property bool allowed: true
     property int refusals: 0
     PageNavigator.canPop: allowed
@@ -49,6 +50,10 @@ private slots:
     void popToPage();
     void popToPageNotThere();
     void popToRootOrder();
+    void replaceAll_data();
+    void replaceAll();
+    void replaceAllFails();
+    void replaceAllFromNothing();
 
 private:
     QQuickItem *push(const QString &name, bool immediate = true);
@@ -242,6 +247,117 @@ void PageStackTest::popToRootOrder()
     m_navigator->popToRoot();
     QCOMPARE(m_navigator->depth(), 1);
     QCOMPARE(deleted(), QStringList({ "d", "c", "b" }));
+}
+
+void PageStackTest::replaceAll_data()
+{
+    QTest::addColumn<QString>("during");
+    QTest::addColumn<int>("running"); // how often it changes: to false at most
+    QTest::newRow("at rest") << "" << 0;
+    QTest::newRow("during a push") << "push" << 1;
+    QTest::newRow("during a pop") << "pop" << 1;
+    QTest::newRow("during a swipe") << "swipe" << 1;
+    QTest::newRow("after a swipe, before rest") << "drop" << 1;
+}
+
+void PageStackTest::replaceAll()
+{
+    QFETCH(QString, during);
+    QPoint at;
+    if (during == "push") {
+        QQuickItem *e = push("e", false);
+        QTRY_VERIFY(x(e) < 380);
+    } else if (during == "pop") {
+        QVERIFY(m_navigator->pop());
+        QTRY_VERIFY(x(m_d) > 20);
+    } else if (!during.isEmpty()) {
+        at = swipe();
+        QVERIFY(m_navigator->userGestureInProgress());
+        if (during == "drop") {
+            QTest::qWait(60);
+            QTest::touchEvent(m_view.get(), m_device).release(0, at);
+            QVERIFY(m_navigator->userGestureInProgress());
+        }
+    }
+    m_d->setProperty("allowed", false); // code is not asked
+    QSignalSpy running(m_navigator.get(), &PageNavigator::runningChanged);
+    QSignalSpy depth(m_navigator.get(), &PageNavigator::depthChanged);
+    QSignalSpy current(m_navigator.get(), &PageNavigator::currentItemChanged);
+    QSignalSpy gesture(m_navigator.get(), &PageNavigator::userGestureInProgressChanged);
+    const bool swiped = m_navigator->userGestureInProgress();
+    // what a handler sees is the new state
+    const auto seen = [this] {
+        QCOMPARE(m_navigator->depth(), 1);
+        QCOMPARE(m_navigator->currentItem()->property("name").toString(), "new");
+        QVERIFY(!m_navigator->running());
+    };
+    const auto handler = connect(m_navigator.get(), &PageNavigator::currentItemChanged, this, seen);
+
+    QPointer<QQuickItem> page
+            = m_navigator->replaceAll(m_page.get(), { { "name", "new" } });
+    disconnect(handler);
+    QVERIFY(page);
+    QCOMPARE(m_navigator->currentItem(), page);
+    QCOMPARE(m_navigator->depth(), 1);
+    QCOMPARE(m_navigator->pages(), QList<QQuickItem *> { page });
+    QVERIFY(!m_navigator->running());
+    QVERIFY(!m_navigator->userGestureInProgress());
+    QCOMPARE(x(page), 0.0);
+    QVERIFY(page->isVisible());
+    QCOMPARE(m_d->property("refusals").toInt(), 0);
+    QCOMPARE(depth.count(), 1);
+    QCOMPARE(current.count(), 1);
+    QTEST(int(running.count()), "running");
+    QCOMPARE(gesture.count(), swiped ? 1 : 0);
+
+    QStringList old { "d", "c", "b", "a" };
+    if (during == "push")
+        old.prepend("e");
+    QCOMPARE(deleted(), old);
+    if (during == "swipe") { // the finger is still down: the new page stays where it is
+        QTest::touchEvent(m_view.get(), m_device).move(0, at + QPoint(12, 0));
+        QTest::touchEvent(m_view.get(), m_device).release(0, at + QPoint(12, 0));
+    }
+    QTest::qWait(50);
+    QVERIFY(page);
+    QCOMPARE(x(page), 0.0);
+    QVERIFY(!m_navigator->running());
+    QVERIFY(!m_navigator->pop()); // it is the first page
+
+    // and the navigator goes on as usual
+    QVERIFY(push("f"));
+    const QPoint end = swipe();
+    QVERIFY(m_navigator->userGestureInProgress());
+    QTest::qWait(60);
+    QTest::touchEvent(m_view.get(), m_device).release(0, end);
+    QTRY_VERIFY(!m_navigator->running());
+}
+
+// the new page cannot be made: everything stays as it is
+void PageStackTest::replaceAllFails()
+{
+    QSignalSpy depth(m_navigator.get(), &PageNavigator::depthChanged);
+    QSignalSpy current(m_navigator.get(), &PageNavigator::currentItemChanged);
+    QQmlComponent broken(m_view->engine());
+    broken.setData("import QtQuick\nNoSuchType { }", QUrl("broken.qml"));
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Component is not ready"));
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("PageNavigator: page:.*NoSuchType"));
+    QVERIFY(!m_navigator->replaceAll(&broken));
+    QVERIFY(!m_navigator->replaceAll(nullptr));
+    QCOMPARE(m_navigator->pages(), QList<QQuickItem *>({ m_a, m_b, m_c, m_d }));
+    QCOMPARE(depth.count(), 0);
+    QCOMPARE(current.count(), 0);
+    QCOMPARE(deleted(), QStringList());
+    QVERIFY(m_d->isVisible());
+    QCOMPARE(x(m_d), 0.0);
+}
+
+void PageStackTest::replaceAllFromNothing()
+{
+    PageNavigator empty;
+    QQmlEngine::setContextForObject(&empty, m_view->engine()->rootContext());
+    QVERIFY(empty.replaceAll(m_page.get(), { { "name", "a" } }));
+    QCOMPARE(empty.depth(), 1);
 }
 
 } // namespace NativeExtras

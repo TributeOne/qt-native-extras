@@ -378,6 +378,22 @@ void PageNavigator::popToRoot()
     }
 }
 
+QQuickItem *PageNavigator::replaceAll(QQmlComponent *page, const QVariantMap &properties)
+{
+    FrameLog::navCall(this);
+    Route *first = createRoute(page, properties);
+    if (!first)
+        return nullptr;
+    first->controller.setValue(1.0); // as an initial route
+    for (auto it = m_routes.rbegin(); it != m_routes.rend(); ++it) {
+        if (it->get() != first)
+            finalize(it->get());
+    }
+    announce();
+    finish();
+    return first->page;
+}
+
 // TransitionRoute._handleStatusChanged (dismissed and no longer active) -> finalizeRoute
 void PageNavigator::finalize(Route *r)
 {
