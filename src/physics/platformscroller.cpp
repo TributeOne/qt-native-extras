@@ -1815,7 +1815,9 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         return true;
     }
     if (m_touch.filtered && m_touch.state != Touch::None) {
-        event->accept(); // the window filter follows this touch; this item is its grabber
+        // the window filter follows this touch; this item is its grabber. Another finger that
+        // lands is for the content, unless the first one scrolls or swipes back.
+        event->setAccepted(m_touch.state == Touch::Dragging || m_touch.state == Touch::Edge);
         return true;
     }
     // Qt gives a cancel the points that are down, one that has not moved yet as Pressed

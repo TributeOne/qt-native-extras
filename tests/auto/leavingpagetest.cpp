@@ -95,6 +95,7 @@ private slots:
     void wheelAndHoverDuringABackSwipe();
     void nothingIsClippedWithoutAPointer();
     void duringABackSwipe();
+    void listDuringABackSwipe();
     void scrollerTheNavigatorDoesNotKnow();
     void running();
 
@@ -588,6 +589,22 @@ void LeavingPageTest::duringABackSwipe()
     QTest::touchEvent(m_view.get(), m_device).stationary(0).release(1, QPoint(350, 200));
     QCOMPARE(count(m_second, "presses"), 0);
     QCOMPARE(count(m_first, "presses"), 0);
+    QVERIFY(m_navigator->userGestureInProgress());
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(60, 300));
+}
+
+// the same with a list, whose rows are left to its scroller
+void LeavingPageTest::listDuringABackSwipe()
+{
+    QQuickItem *page = pushPage(kListPage, "leavingpagetest8.qml");
+    QVERIFY(page);
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(5, 300));
+    for (int x = 15; x <= 60; x += 15)
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(x, 300));
+    QVERIFY(m_navigator->userGestureInProgress());
+    QTest::touchEvent(m_view.get(), m_device).stationary(0).press(1, QPoint(350, 200));
+    QTest::touchEvent(m_view.get(), m_device).stationary(0).release(1, QPoint(350, 200));
+    QCOMPARE(count(page, "clicks"), 0);
     QVERIFY(m_navigator->userGestureInProgress());
     QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(60, 300));
 }

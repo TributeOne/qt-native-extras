@@ -295,6 +295,9 @@ private slots:
     void touchDragBeforeTimeoutDropsPress();
     void touchDragAfterTimeoutCancels();
     void touchPressAndHold();
+    void secondFingerTaps_data();
+    void secondFingerTaps();
+    void secondFingerWhileScrolling();
     void touchDuringFlingStopsIt();
     void touchNestedButton();
     void touchBlankRowStaysInList();
@@ -701,6 +704,54 @@ void PressThroughTest::touchPressAndHold()
     QTRY_COMPARE_WITH_TIMEOUT(count(b, "holds"), 1, hold + 2000);
     touchRelease(onButton(2));
     QCOMPARE(count(b, "clicks"), 0); // a handled press and hold is no click
+}
+
+void PressThroughTest::secondFingerTaps_data()
+{
+    QTest::addColumn<bool>("held");
+    QTest::newRow("while the first press is held") << true;
+    QTest::newRow("while the first button is pressed") << false;
+}
+
+// the scroller follows the first finger only, so the second one is the content's
+void PressThroughTest::secondFingerTaps()
+{
+    QFETCH(bool, held);
+    QQuickItem *first = button(2);
+    QQuickItem *second = button(5);
+    QVERIFY(first && second);
+    touchPress(onButton(2));
+    if (!held)
+        QTRY_VERIFY(pressed(first));
+    QTest::touchEvent(m_view.get(), m_touch).stationary(0).press(1, onButton(5));
+    QVERIFY(pressed(second));
+    QVERIFY(pressed(first));
+    QTest::touchEvent(m_view.get(), m_touch).stationary(0).move(1, onButton(5) + QPoint(2, 0));
+    QTest::touchEvent(m_view.get(), m_touch).stationary(0).release(1, onButton(5) + QPoint(2, 0));
+    QCOMPARE(count(second, "clicks"), 1);
+    QVERIFY(pressed(first));
+    QCOMPARE(count(first, "cancels"), 0);
+    touchRelease(onButton(2));
+    QCOMPARE(count(first, "clicks"), 1);
+    QCOMPARE(contentY(m_list), 0.0);
+    QVERIFY(!tracking(m_scroller));
+}
+
+// a list that a finger scrolls is not tapped with another one
+void PressThroughTest::secondFingerWhileScrolling()
+{
+    QQuickItem *second = button(5);
+    touchPress(onButton(2));
+    const QPoint at = touchDrag(onButton(2), QPoint(0, -10), 5);
+    QVERIFY(dragging(m_scroller));
+    const double before = contentY(m_list);
+    QTest::touchEvent(m_view.get(), m_touch).stationary(0).press(1, onButton(5));
+    QTest::touchEvent(m_view.get(), m_touch).stationary(0).release(1, onButton(5));
+    QCOMPARE(count(second, "clicks"), 0);
+    QCOMPARE(pressLog(second), QVariantList());
+    touchDrag(at, QPoint(0, -10), 3);
+    QCOMPARE(contentY(m_list), before + 30);
+    touchRelease(at + QPoint(0, -30));
 }
 
 void PressThroughTest::touchDuringFlingStopsIt()
