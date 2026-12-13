@@ -254,6 +254,19 @@ class PlatformScroller : public QQuickItem
     // by the parallax but not its touch area (SlideTransition with transformHitTests: false)
     Q_PROPERTY(qreal hitShift READ hitShift WRITE setHitShift NOTIFY hitShiftChanged)
     Q_PROPERTY(bool scrolling READ scrolling NOTIFY scrollingChanged)
+    // whether a finger or a trackpad drags the content now; unlike `scrolling` false while the
+    // content runs on after the lift
+    Q_PROPERTY(bool dragging READ dragging NOTIFY draggingChanged FINAL)
+    // How far the content has gone down since the drag began, with what a drag asked for beyond
+    // the edge and did not get: what Flutter's RefreshIndicator adds up (_dragOffset). It is 0 when
+    // `dragging` turns true, before the content moves, goes on after the lift until `scrolling`
+    // turns false, and stays until the next drag. With Bouncing the friction beyond the edge
+    // makes it shorter than the finger's way, as in Flutter.
+    Q_PROPERTY(qreal dragDistance READ dragDistance NOTIFY dragDistanceChanged FINAL)
+    // Whether the content stretches (Clamping) when it is pulled beyond its start. A pull to
+    // refresh sets false until it is armed, as Flutter's; the stretch then begins at zero.
+    Q_PROPERTY(bool stretchAtStart READ stretchAtStart WRITE setStretchAtStart
+               NOTIFY stretchAtStartChanged FINAL)
 
 public:
     enum Physics { Platform, Bouncing, Clamping };
@@ -270,6 +283,10 @@ public:
     void setAlwaysScrollable(bool on);
     bool edgeDragging() const { return m_touch.state == Touch::Edge; }
     bool scrolling() const { return m_activity == Activity::Drag || m_activity == Activity::Ballistic; }
+    bool dragging() const { return m_activity == Activity::Drag; }
+    qreal dragDistance() const { return m_dragDistance; }
+    bool stretchAtStart() const { return m_stretchAtStart; }
+    void setStretchAtStart(bool on);
     bool contentIgnored() const { return m_contentIgnored; }
     void setContentIgnored(bool ignored);
     qreal hitShift() const { return m_hitShift; }
@@ -302,6 +319,9 @@ signals:
     void contentIgnoredChanged();
     void hitShiftChanged();
     void scrollingChanged();
+    void draggingChanged();
+    void dragDistanceChanged();
+    void stretchAtStartChanged();
     // a tap that won: x, y in the target's content coordinates (ListView.itemAt)
     void tapped(qreal x, qreal y);
     // horizontal edge drag won the arena; x, y in window (scene) coordinates, since the
@@ -343,6 +363,7 @@ private:
     friend class ExactTouchTest;
     friend class FlingStartTest;
     friend class EditMenuTest;
+    friend class PullTest;
     friend class PressCatcher;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
@@ -385,6 +406,10 @@ private:
     void dropRefusedDrag();
 
     void setActivity(Activity activity, bool ignorePointer);
+    // false: this item is gone (see setPixels)
+    bool addDragDistance(double distance);
+    // a step of a drag or of what follows it, as setPixels
+    bool scrollTo(double pixels);
     bool hold();
     bool startDrag(double timestamp);
     bool endDrag(double timestamp);
@@ -504,6 +529,8 @@ private:
     double m_tickFrame = qQNaN();        // inside frameTick: its frame time
 
     Activity m_activity = Activity::Idle;
+    double m_dragDistance = 0;
+    bool m_stretchAtStart = true;
     // the position the scroller wrote last: ScrollPosition.pixels as the scroller knows it.
     // contentY differs from it after a move of Qt's that was not undone (an in-range
     // rounding, which the next frame overwrites) until the activity follows.

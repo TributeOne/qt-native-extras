@@ -134,6 +134,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Physics)
     add_test(NAME shortcontent COMMAND NativeExtrasShortContentTest -platform offscreen)
 
+    # What a pull to refresh reads from PlatformScroller, with Flutter's numbers; runs on the
+    # offscreen platform.
+    qt_add_executable(NativeExtrasPullTest pulltest.cpp)
+    target_link_libraries(NativeExtrasPullTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics)
+    add_test(NAME pull COMMAND NativeExtrasPullTest -platform offscreen)
+
     # The finger's exact position and time behind Qt's rounded touches, and the scroller by
     # them; runs on the offscreen platform.
     qt_add_executable(NativeExtrasExactTouchTest exacttouchtest.cpp)

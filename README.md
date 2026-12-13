@@ -185,6 +185,10 @@ Things to know:
   to have one of them on every platform. With `Clamping`, a list that does not fill the
   window should have `clip: true`: the stretch draws its content up to 3.2 % of the list's
   height beyond the far edge.
+- For a pull to refresh, `PlatformScroller` has `dragging` and `dragDistance`: how far the
+  list was pulled down since the drag began, counted like Flutter's `RefreshIndicator` does.
+  With `Clamping`, set `stretchAtStart: false` until the indicator is armed, so that the list
+  does not stretch under it.
 - A two-finger scroll on a Mac trackpad drags the list like a finger: past an edge with
   friction, and on lift it flings or springs back with the physics Flutter uses on macOS
   (quicker to stop than a touch's fling); the system's own momentum is not used. Fingers

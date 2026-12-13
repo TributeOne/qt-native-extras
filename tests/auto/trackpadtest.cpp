@@ -49,6 +49,8 @@ private slots:
     void cleanup();
 
     void dragScrollsWithoutSlop();
+    void pulls_data();
+    void pulls();
     void endFlingsWithMacOSPhysics();
     void overscrollHasFrictionAndSpringsBack();
     void beginStopsFling();
@@ -152,6 +154,34 @@ void TrackpadTest::cleanup()
     delete m_list;
     m_list = nullptr;
     m_view.reset();
+}
+
+void TrackpadTest::pulls_data()
+{
+    QTest::addColumn<PlatformScroller::Physics>("physics");
+    QTest::newRow("bouncing") << PlatformScroller::Bouncing;
+    QTest::newRow("clamping") << PlatformScroller::Clamping;
+}
+
+// PlatformScroller.dragging and dragDistance, as with a finger (pulltest.cpp)
+void TrackpadTest::pulls()
+{
+    QFETCH(PlatformScroller::Physics, physics);
+    m_s->setPhysics(physics);
+    wheel(Qt::ScrollBegin, 0, 1000);
+    QVERIFY(m_s->dragging());
+    QCOMPARE(m_s->dragDistance(), 0.0);
+    for (int i = 1; i <= 5; ++i)
+        wheel(Qt::ScrollUpdate, 10, 1000 + 8 * i);
+    if (physics == PlatformScroller::Clamping) {
+        QCOMPARE(m_s->dragDistance(), 50.0);
+        QCOMPARE(contentY(), 0.0);
+    } else {
+        QVERIFY(m_s->dragDistance() > 10);
+        QCOMPARE(m_s->dragDistance(), -contentY());
+    }
+    wheel(Qt::ScrollEnd, 0, 1100);
+    QVERIFY(!m_s->dragging());
 }
 
 // the drag wins at ScrollBegin (nothing else takes a pan-zoom): the 3.5 lp start threshold

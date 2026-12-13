@@ -633,11 +633,13 @@ double PlatformScroller::clampedMove(double value, double velocity, bool drag)
             return 0.0;
         m_stretch.scrollUpdated();
     }
-    if (std::abs(overscroll) > kPrecisionErrorTolerance)
-        m_stretch.overscrolled(overscroll, velocity, drag, viewport());
-    else
+    if (std::abs(overscroll) <= kPrecisionErrorTolerance)
         overscroll = 0.0;
+    else if (overscroll > 0.0 || m_stretchAtStart) // OverscrollIndicatorNotification.accepted
+        m_stretch.overscrolled(overscroll, velocity, drag, viewport());
     syncStretch();
+    // last: what hears of it may allow the stretch from the next step on
+    addDragDistance(p - value);
     return overscroll;
 }
 
@@ -718,6 +720,13 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
     }
     if (activity != Activity::Drag)
         m_drag.reset();
+    if (wasDrag != dragging()) {
+        if (dragging() && m_dragDistance != 0.0) {
+            m_dragDistance = 0.0;
+            emit dragDistanceChanged();
+        }
+        emit draggingChanged();
+    }
     if (wasScrolling != scrolling()) {
         emit scrollingChanged();
         syncIndicators();
@@ -731,6 +740,30 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
         syncStretch();
     }
     m_dragEndVelocity = 0.0;
+}
+
+bool PlatformScroller::addDragDistance(double distance)
+{
+    if (distance == 0.0)
+        return true;
+    const QPointer<PlatformScroller> self(this);
+    m_dragDistance += distance;
+    emit dragDistanceChanged();
+    return !self.isNull();
+}
+
+bool PlatformScroller::scrollTo(double pixels)
+{
+    const double before = this->pixels();
+    return setPixels(pixels) && addDragDistance(before - pixels);
+}
+
+void PlatformScroller::setStretchAtStart(bool on)
+{
+    if (on == m_stretchAtStart)
+        return;
+    m_stretchAtStart = on;
+    emit stretchAtStartChanged();
 }
 
 // ScrollPositionWithSingleContext.hold: stop where we are, remember the fling's velocity
@@ -856,7 +889,7 @@ void PlatformScroller::frameTick(double frameTime)
     const int serial = m_simSerial;
     const bool done = m_sim->isDone(t);
     m_tickFrame = frameTime; // a rebuild inside the write starts at this frame
-    if (!setPixels(m_sim->x(t)))
+    if (!scrollTo(m_sim->x(t)))
         return;
     m_tickFrame = qQNaN();
     if (m_frameLog)
@@ -991,8 +1024,8 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
             if (clamping()) { // applyPhysicsToUserOffset is the identity there
                 clampedMove(p - offset, 0.0, true);
             } else {
-                setPixels(p - applyPhysicsToUserOffset(p, minExtent(), maxExtent(), viewport(),
-                                                       offset));
+                scrollTo(p - applyPhysicsToUserOffset(p, minExtent(), maxExtent(), viewport(),
+                                                      offset));
             }
         }
         return;
@@ -1358,8 +1391,8 @@ void PlatformScroller::trackpadUpdate(double dy, double timestamp)
     if (clamping()) {
         clampedMove(p - offset, 0.0, true);
     } else {
-        setPixels(p - applyPhysicsToUserOffset(p, minExtent(), maxExtent(), viewport(), offset,
-                                               rate()));
+        scrollTo(p - applyPhysicsToUserOffset(p, minExtent(), maxExtent(), viewport(), offset,
+                                              rate()));
     }
 }
 
