@@ -1044,3 +1044,27 @@ What the port does differently, on purpose or for lack of an equivalent:
 ### 18.8 Reference script and comparison
 
 `tools/flutter_ref.py`: `overdrag --rate fast` (the trackpad's drag has no slop: leave out `--slop`), `fling --rate fast`, and the `macos_v`, `macos_offset`, `scroll_fling_v_macos` columns of `velocity`; `selftest` checks the fast spring, the fling with constant deceleration and its end, the fast friction and easing, the 64000 limit and the macOS weights. `tools/compare_physics.py` runs the scenarios `trackpad-*` of the test host: drags past both edges and back, flings and a spring back with the fast rate, and three swipes (one beyond 8000 lp/s, one lifted after 45 ms) through the trackpad's drag, its tracker and its fling. `NativeExtrasTrackpadTest` sends wheel events with phases to a window (offscreen): the drag, the fling, the overscroll and spring back, a begin during a fling, both ways to end with momentum, the touch taking over, and the mouse wheel. The fast rate and the macOS tracker of the script were not cross-checked with `flutter test`.
+
+## 19. Pages side by side: TabBarView
+
+A `TabBarView` is a `PageView` with `PageScrollPhysics` over `ClampingScrollPhysics` (material/tabs.dart, `_TabBarViewState.build`), on every platform. The physics of the platform stay below them, and what `ClampingScrollPhysics` does not define itself comes from there. Read and measured with Flutter 3.47.9.
+
+| Question | Flutter | `PageScroller` |
+|---|---|---|
+| When the drag wins | 18 lp sideways, also with a trackpad; the travel so far is dropped | the same |
+| A vertical list in the page | wins at 18 lp up or down, and a tie, as it lies deeper | the same |
+| A horizontal list in the page | always wins, also at its end; not if its content fits | the same |
+| The back swipe's strip | wins a tie, as its recognizer lies over the page | a press there is the navigator's |
+| Start threshold 3.5 lp, carried momentum, velocity tracker, least speed of a fling | the platform's: Bouncing's on iOS, Clamping's on Android | the same |
+| The first and the last page | `ClampingScrollPhysics.applyBoundaryConditions`: the pages stop, and what was pulled beyond is not given back first | the same |
+| The lift | `PageScrollPhysics._getTargetPixels` (widgets/page_view.dart:590): half a page further in the direction of a velocity beyond the tolerance, then the nearest page | the same |
+| The way there | `ScrollSpringSimulation` with the physics' spring and the finger's velocity | the same |
+| A finger on moving pages | holds them; their content ignores pointers, so the drag wins at the touch down | the same |
+| A tap on a tab | `animateToPage`, 300 ms, `Curves.ease` (bisection, error 0.001) | `goTo(page, 300)` |
+| A tab further away | jumps next to it first (`_warpToNonAdjacentTab`) | left to the app |
+| Another width | keeps the page (`_PagePosition.applyViewportDimension`) | the same; pages on their way are there at once |
+| Android's stretch at the first and the last page | `StretchingOverscrollIndicator` | not ported |
+
+Flutter on macOS uses the fast rate for a finger, too; the port does so only for the trackpad, see section 18.7.
+
+`NativeExtrasPageScrollerTest` has Flutter's positions for 11 moves of a finger on iOS and on Android, 5 of a trackpad on macOS and a tap on a tab, each with the frames after it; the port meets them to 0.0015 lp. They were read with a widget test that moves a `TabBarView` of three lists and logs the position after every event and every frame of 16 ms.

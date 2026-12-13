@@ -24,6 +24,7 @@
 namespace NativeExtras {
 
 class EditMenuWhileScrolling;
+class PageScroller;
 class PlatformScrollerAttached;
 class PressCatcher;
 class StretchTransform;
@@ -62,7 +63,9 @@ class WindowPointerFilter;
 //   No rival may surround the list either: an ancestor with a child event filter (a
 //   SwipeView, a MouseArea, the overlay of a Drawer or a Popup) or a pointer handler other
 //   than HoverHandler and WheelHandler. Qt Quick 3D scenes in the list are not looked into.
-//   In the edge strip the edge drag still competes. In every other case the press is held:
+//   In the edge strip the edge drag still competes, and a PageScroller around the list always
+//   does, in every mode and for a trackpad, too: then the finger has to go 18 lp up or down.
+//   In every other case the press is held:
 // - A finger's press that reaches the layer (nothing above it in the window took it) is
 //   held for Flutter's kPressTimeout (100 ms): accepted by the layer, then sent to the
 //   window again, past every PlatformScroller, when the timeout ends or the finger lifts
@@ -366,6 +369,7 @@ private:
     friend class PullTest;
     friend class PressCatcher;
     friend class HeldPresses; // NativeExtras.Navigation
+    friend class PageScroller;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
 
@@ -380,7 +384,9 @@ private:
     bool pointerCancel(double timestamp); // false: this item is gone (see setPixels)
     // the trackpad's drag after unpacking the wheel event's phase (the test mode calls these
     // directly); dy is the finger's travel, positive downwards, timestamps in ms
-    void trackpadBegin(double timestamp);
+    void trackpadBegin(double timestamp, bool competes = false);
+    void startPan(double timestamp);
+    bool trackpadCompetes(QPointF delta, double timestamp);
     void trackpadUpdate(double dy, double timestamp);
     bool trackpadEnd(double timestamp); // false: this item is gone (see setPixels)
     // ScrollMomentum: the finger was lifted (or the begin was the momentum's own)
@@ -477,7 +483,10 @@ private:
     // whether anything could take a press at scenePos besides the drag: an item or a pointer
     // handler in the target, or a rival around it (see the class comment)
     bool pressIsContested(QPointF scenePos) const;
-    bool isOverSidewaysList(QPointF scenePos, bool mouse) const;
+    // whether the press lies on a list in the content of `target` that scrolls sideways
+    static bool hasSidewaysList(const QQuickItem *target, QPointF scenePos, bool mouse);
+    // the pages around the target that may take a touch or a trackpad gesture that begins there
+    const PageScroller *pagesAround(QPointF scenePos) const;
     void syncIndicators();
     // the running drag moves the content: the indicators show from here on
     void dragMoves();
@@ -567,8 +576,10 @@ private:
         // Dragging: began with ScrollBegin, the drag runs. Lifted: the drag has ended on
         // the first ScrollMomentum, the rest of the momentum is dropped. Lost: a touch or a
         // plain wheel took over, the rest of the gesture is dropped.
-        enum State { None, Dragging, Lifted, Lost } state = None;
+        // Possible: in pages that turn sideways, before the arena has decided. Left: theirs.
+        enum State { None, Possible, Dragging, Lifted, Lost, Left } state = None;
         bool moved = false;   // a ScrollUpdate came since ScrollBegin
+        double pendingX = 0;  // before the arena has decided
         double y = 0;         // Flutter's PointerPanZoomUpdateEvent.pan: travel since the begin
         // the fling ScrollBegin held, to go on with if the begin was the momentum's
         struct Held {
@@ -591,6 +602,7 @@ private:
         double pendingX = 0, pendingY = 0; // movement before the arena decided
         bool tap = false, edge = false;    // competing recognizers still in the arena
         bool sideways = false;             // the same: a list in the content, see there
+        bool pages = false;                // the same: a PageScroller around the target
         bool refused = false;              // the content cannot be dragged: no vertical drag
         bool stripOnly = false;            // in the edge strip outside this item: edge drag only
         bool filtered = false;             // pressThrough: followed through the window filter

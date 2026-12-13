@@ -1820,7 +1820,7 @@ void PressThroughTest::benchmarkSidewaysList()
     QVERIFY(many);
     bool found = false;
     QBENCHMARK {
-        found |= m_scroller->isOverSidewaysList(QPointF(350, 150), false);
+        found |= PlatformScroller::hasSidewaysList(m_list, QPointF(350, 150), false);
     }
     QVERIFY(!found);
 }

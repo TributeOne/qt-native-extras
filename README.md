@@ -87,7 +87,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | QML module | Link target | What it has |
 |---|---|---|
 | `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames) and `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks). See [docs/core.md](docs/core.md) |
-| `NativeExtras.Physics` | `NativeExtras::Physics` | `PlatformScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping` |
+| `NativeExtras.Physics` | `NativeExtras::Physics` | `PlatformScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping`. `PageScroller`: turns pages that lie side by side, a port of Flutter's `TabBarView` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute`; on Android by default with Android's transition and its predictive back transition, a port of Flutter's `MaterialPageRoute` there (`pageTransition` selects either) |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. `Keyboard`: the software keyboard as an inset of the window. See [docs/shell.md](docs/shell.md) |
 | `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. `AudioSession` (C++, iOS): the audio session led by the app, with the system's answer to an activation, and the output volume. `SystemVolume` (C++, iOS): sets the system's volume, without a documented interface of iOS. See [docs/media.md](docs/media.md) |
@@ -189,6 +189,10 @@ Things to know:
   list was pulled down since the drag began, counted like Flutter's `RefreshIndicator` does.
   With `Clamping`, set `stretchAtStart: false` until the indicator is armed, so that the list
   does not stretch under it.
+- Pages side by side (tabs) go into a `PageScroller`, which lies around their horizontal
+  `ListView`. A finger that goes sideways turns the page, one that goes up or down scrolls the
+  `PlatformScroller` in it. `page` tells where the pages are, also between two, and `goTo()`
+  moves there. See `pagescroller.h` and `examples/gallery/SidePagesPage.qml`.
 - A two-finger scroll on a Mac trackpad drags the list like a finger: past an edge with
   friction, and on lift it flings or springs back with the physics Flutter uses on macOS
   (quicker to stop than a touch's fling); the system's own momentum is not used. Fingers

@@ -9,7 +9,8 @@ endif()
 
 nativeextras_add_module(Physics
     SOURCES flutterphysics.h flutterphysics.cpp platformscroller.h platformscroller.cpp
-        pressrival_p.h editmenu_p.h editmenu.cpp texttaps_p.h texttaps.cpp ${platform_sources}
+        pagescroller.h pagescroller.cpp pressrival_p.h editmenu_p.h editmenu.cpp
+        texttaps_p.h texttaps.cpp ${platform_sources}
     PRIVATE_LIBRARIES NativeExtrasCore
     IMPORT_MODULES Core
 )

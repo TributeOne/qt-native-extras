@@ -12,6 +12,7 @@
 #include "editmenu_p.h"
 #include "frameclock.h"
 #include "framelog.h"
+#include "pagescroller.h"
 #include "pressrival_p.h"
 #include "touchprecision_p.h"
 
@@ -614,7 +615,7 @@ void PlatformScroller::dropRefusedDrag()
     } else if (m_touch.state == Touch::Possible) {
         m_touch.refused = true;
     }
-    if (m_pan.state == Pan::Dragging)
+    if (m_pan.state == Pan::Dragging || m_pan.state == Pan::Possible)
         m_pan.state = Pan::Lost;
     goBallistic(0.0);
 }
@@ -951,12 +952,14 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     if (m_pressThrough) {
         m_touch.tap = !m_ignorePointer && m_content
                 && (m_touch.refused || pressIsContested(scene));
-        m_touch.sideways = m_touch.tap && !m_touch.refused && isOverSidewaysList(scene, false);
+        m_touch.sideways = m_touch.tap && !m_touch.refused
+                && hasSidewaysList(m_target, scene, false);
     } else if (m_tapEnabled && !m_ignorePointer && m_content) {
         const QPointF c = mapToItem(m_content, pos);
         m_touch.tap = m_content->childAt(c.x(), c.y()) != nullptr;
     }
     m_touch.edge = inStrip;
+    m_touch.pages = pagesAround(scene) != nullptr;
     if (m_touch.refused && !m_touch.tap && !m_touch.edge) {
         m_touch.state = Touch::None; // nothing here wants the touch: it goes further down
         return false;
@@ -967,14 +970,14 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
     // a touch: iOS's physics again, and a trackpad gesture still running is left
     m_fastRate = false;
-    if (m_pan.state == Pan::Dragging)
+    if (m_pan.state == Pan::Dragging || m_pan.state == Pan::Possible)
         m_pan.state = Pan::Lost;
     if (m_touch.refused) // no drag recognizer, so no onDown either
         return true;
     if (!hold()) // onDown comes before the arena decides
         return false;
     // alone in the arena: accepted at once, nothing to drop
-    if (!m_touch.tap && !m_touch.edge)
+    if (!m_touch.tap && !m_touch.edge && !m_touch.pages)
         return startDrag(timestamp);
     return true;
 }
@@ -1066,7 +1069,7 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
     // (DragStartBehavior.start: the travel so far is dropped)
     if (std::abs(m_touch.pendingY) > kTouchSlop) {
         startDrag(timestamp);
-    } else if (!m_touch.tap && !m_touch.edge && !m_touch.sideways) {
+    } else if (!m_touch.tap && !m_touch.edge && !m_touch.sideways && !m_touch.pages) {
         // pressThrough: the content's grabber may take the touch itself on this move (a
         // slider keeps its grab only from the move that passes its own threshold), which
         // stands in for its own recognizer that Flutter would have in the arena; once per
@@ -1214,7 +1217,7 @@ void PlatformScroller::mousePressEvent(QMouseEvent *event)
         }
         m_touch.id = m_mouseTouchId;
         m_touch.sideways = m_touch.sideways
-                && isOverSidewaysList(mapToScene(event->position()), true);
+                && hasSidewaysList(m_target, mapToScene(event->position()), true);
         m_touch.device = event->pointingDevice();
         m_touch.filtered = true;
         // no press timeout for the mouse: the press goes on to the content at once, unless
@@ -1280,10 +1283,25 @@ void PlatformScroller::wheelEvent(QWheelEvent *event)
             event->ignore();
             return;
         }
+        // pages that turn sideways have a drag recognizer of their own in the arena
+        if (const PageScroller *pages = pagesAround(event->scenePosition())) {
+            if (pages->moving()) { // and what is in them ignores pointers
+                m_pan = Pan();
+                m_pan.state = Pan::Left;
+            } else {
+                trackpadBegin(timestamp, true);
+            }
+            event->ignore(); // for them
+            return;
+        }
         trackpadBegin(timestamp);
         event->accept();
         return;
     case Qt::ScrollUpdate:
+        if (m_pan.state == Pan::Possible) {
+            event->setAccepted(trackpadCompetes(event->pixelDelta(), timestamp));
+            return;
+        }
         if (m_pan.state == Pan::Dragging) {
             // pixelDelta is NSEvent.scrollingDeltaY, which already follows the system's
             // scroll direction, as the pan of Flutter's events does (inverted() not needed)
@@ -1295,22 +1313,32 @@ void PlatformScroller::wheelEvent(QWheelEvent *event)
             event->accept();
             return;
         }
-        if (m_pan.state == Pan::Lost) {
+        if (m_pan.state == Pan::Lost || m_pan.state == Pan::Left) {
             event->ignore();
             return;
         }
         break; // outside a gesture that began here: as a mouse wheel
     case Qt::ScrollMomentum:
-        if (m_pan.state == Pan::Dragging)
+        if (m_pan.state == Pan::Left) {
+            event->ignore();
+            return;
+        }
+        if (m_pan.state == Pan::Dragging || m_pan.state == Pan::Possible)
             trackpadMomentum(timestamp);
         event->accept(); // the OS's momentum is dropped: the scroller flings itself
         return;
     case Qt::ScrollEnd:
+        if (m_pan.state == Pan::Possible) {
+            m_pan = Pan();
+            rejectTouch();
+            event->ignore();
+            return;
+        }
         if (m_pan.state == Pan::Dragging && !trackpadEnd(timestamp)) {
             event->accept();
             return;
         }
-        event->setAccepted(m_pan.state != Pan::Lost);
+        event->setAccepted(m_pan.state != Pan::Lost && m_pan.state != Pan::Left);
         m_pan = Pan();
         return;
     case Qt::NoScrollPhase:
@@ -1329,7 +1357,7 @@ void PlatformScroller::plainWheel(QWheelEvent *event)
     }
     const double delta = !event->pixelDelta().isNull() ? event->pixelDelta().y()
                                                        : event->angleDelta().y() / 120.0 * 60.0;
-    if (m_pan.state == Pan::Dragging)
+    if (m_pan.state == Pan::Dragging || m_pan.state == Pan::Possible)
         m_pan.state = Pan::Lost;
     if (!settlePending()) {
         event->accept();
@@ -1346,21 +1374,26 @@ void PlatformScroller::plainWheel(QWheelEvent *event)
 // in the arena, which closes with the start event (gestures/binding.dart:529-530) and gives
 // it the win (arena.dart:254-255): onDown (the hold), then onStart without a slop
 // (monodrag.dart:796-815). The tracker takes the pan from the start, which is (0, 0)
-// (monodrag.dart:656-667).
-void PlatformScroller::trackpadBegin(double timestamp)
+// (monodrag.dart:656-667). In pages that turn sideways (competes) the drag waits for the slop.
+void PlatformScroller::trackpadBegin(double timestamp, bool competes)
 {
     std::optional<Pan::Held> held;
     if (m_activity == Activity::Ballistic && m_sim)
         held = Pan::Held { *m_sim, m_simStart, m_simLastT, m_ignorePointer, m_fastRate };
     m_pan = Pan();
-    m_pan.state = Pan::Dragging;
+    m_pan.state = competes ? Pan::Possible : Pan::Dragging;
     m_pan.held = std::move(held);
     m_panTracker.reset();
     m_panTracker.addPosition(timestamp, 0.0, 0.0);
     m_plainTracker.reset();
     m_plainTracker.addPosition(timestamp, 0.0, 0.0);
-    if (!hold())
-        return;
+    if (hold() && !competes)
+        startPan(timestamp);
+}
+
+void PlatformScroller::startPan(double timestamp)
+{
+    m_pan.state = Pan::Dragging;
     // the physics of macOS from here on (widgets/scroll_configuration.dart:230-232, 249-250)
     m_fastRate = true;
     // ScrollPositionWithSingleContext.drag: the same carried momentum and start threshold
@@ -1371,6 +1404,27 @@ void PlatformScroller::trackpadBegin(double timestamp)
     m_heldVelocity = 0.0;
     setActivity(Activity::Drag, false);
     m_drag.emplace(timestamp, carried, !clamp);
+}
+
+// A move before the arena has decided; true when it is this item's. The list lies deeper than
+// the pages, so it wins a tie.
+bool PlatformScroller::trackpadCompetes(QPointF delta, double timestamp)
+{
+    m_pan.moved = true;
+    m_pan.pendingX += delta.x();
+    m_pan.y += delta.y();
+    m_panTracker.addPosition(timestamp, 0.0, m_pan.y);
+    m_plainTracker.addPosition(timestamp, 0.0, m_pan.y);
+    if (std::abs(m_pan.y) > kTouchSlop) {
+        if (settlePending())
+            startPan(timestamp);
+        return true;
+    }
+    if (std::abs(m_pan.pendingX) > kTouchSlop) {
+        m_pan.state = Pan::Left;
+        rejectTouch();
+    }
+    return false;
 }
 
 // PointerPanZoomUpdateEvent: panDelta is the update's delta (monodrag.dart:672-676)
@@ -1428,6 +1482,11 @@ void PlatformScroller::trackpadMomentum(double timestamp)
         m_heldVelocity = 0.0;
         if (!m_testMode)
             startClock();
+        return;
+    }
+    if (m_pan.state == Pan::Possible) {
+        m_pan.state = Pan::Lifted;
+        rejectTouch();
         return;
     }
     if (trackpadEnd(timestamp))
@@ -1653,7 +1712,7 @@ bool scrollsSideways(const QQuickItem *item)
                     > item->width();
 }
 
-bool hasSidewaysList(const QQuickItem *item, QPointF scenePos, bool mouse)
+bool scrollsSidewaysAt(const QQuickItem *item, QPointF scenePos, bool mouse)
 {
     if (!item->isVisible() || !item->isEnabled())
         return false;
@@ -1666,7 +1725,7 @@ bool hasSidewaysList(const QQuickItem *item, QPointF scenePos, bool mouse)
         return false;
     const QList<QQuickItem *> children = item->childItems();
     return std::any_of(children.begin(), children.end(), [&](const QQuickItem *child) {
-        return hasSidewaysList(child, scenePos, mouse);
+        return scrollsSidewaysAt(child, scenePos, mouse);
     });
 }
 
@@ -1690,11 +1749,21 @@ bool PlatformScroller::pressIsContested(QPointF scenePos) const
     return false;
 }
 
-bool PlatformScroller::isOverSidewaysList(QPointF scenePos, bool mouse) const
+const PageScroller *PlatformScroller::pagesAround(QPointF scenePos) const
 {
-    const QList<QQuickItem *> children = m_target->childItems();
+    for (const QQuickItem *item = m_target->parentItem(); item; item = item->parentItem()) {
+        const auto *pages = qobject_cast<const PageScroller *>(item);
+        if (pages && pages->mayTakePressAt(scenePos))
+            return pages;
+    }
+    return nullptr;
+}
+
+bool PlatformScroller::hasSidewaysList(const QQuickItem *target, QPointF scenePos, bool mouse)
+{
+    const QList<QQuickItem *> children = target->childItems();
     return std::any_of(children.begin(), children.end(), [&](const QQuickItem *child) {
-        return hasSidewaysList(child, scenePos, mouse);
+        return scrollsSidewaysAt(child, scenePos, mouse);
     });
 }
 

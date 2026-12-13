@@ -141,6 +141,12 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Physics)
     add_test(NAME pull COMMAND NativeExtrasPullTest -platform offscreen)
 
+    # Pages side by side with a vertical list in each; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasPageScrollerTest pagescrollertest.cpp)
+    target_link_libraries(NativeExtrasPageScrollerTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics NativeExtras::Navigation)
+    add_test(NAME pagescroller COMMAND NativeExtrasPageScrollerTest -platform offscreen)
+
     # The finger's exact position and time behind Qt's rounded touches, and the scroller by
     # them; runs on the offscreen platform.
     qt_add_executable(NativeExtrasExactTouchTest exacttouchtest.cpp)

@@ -80,6 +80,13 @@ Window {
             page: Component {
                 TrackListPage {}
             }
+        },
+        PageEntry {
+            title: qsTr("Pages side by side")
+            description: qsTr("PageScroller: lists turned with a finger, like tabs")
+            page: Component {
+                SidePagesPage {}
+            }
         }
     ]
 
