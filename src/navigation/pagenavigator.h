@@ -360,6 +360,7 @@ private:
     // properties and the clock subscription
     void finish();
     void layout();
+    void tellPages();
     void focusTopPage(bool byGesture);
     void releaseFocus();
     void pageTookFocus(QQuickItem *frame);
@@ -376,6 +377,7 @@ private:
     int m_userGestures = 0;
     bool m_focusReleased = false; // by a gesture, and no page has had it since
     bool m_movingFocus = false;
+    int m_tellings = 0; // of tellPages(), as one may begin within another
     int m_lastDepth = 0;
     QQuickItem *m_lastCurrent = nullptr;
     bool m_lastGesture = false;
@@ -438,19 +440,39 @@ class PageNavigatorAttached : public QObject
     // would have gone. In Flutter only the gesture's start counts, so a page could go that
     // began to save under the finger.
     Q_PROPERTY(bool canPop READ canPop WRITE setCanPop NOTIFY canPopChanged FINAL)
+    // Whether this is the page of currentItem, as Flutter's ModalRoute.isCurrent: from the start
+    // of its push, and again from the start of the pop that uncovers it. A back swipe changes it
+    // when the page really goes, not before. In a navigator inside a page it is about that
+    // navigator only, also while the page around it is covered.
+    Q_PROPERTY(bool isCurrent READ isCurrent NOTIFY isCurrentChanged FINAL)
+    // Whether the page has come in once; it stays so while the page is covered. What should wait
+    // for the first transition, loading a list say, binds to isCurrent && arrived.
+    // Both are still false in the page's Component.onCompleted and turn true with a signal, also
+    // for a first page; without a transition arrived does so right before isCurrent.
+    Q_PROPERTY(bool arrived READ arrived NOTIFY arrivedChanged FINAL)
 
 public:
     explicit PageNavigatorAttached(QObject *parent = nullptr) : QObject(parent) { }
 
     bool canPop() const { return m_canPop; }
     void setCanPop(bool can);
+    bool isCurrent() const { return m_isCurrent; }
+    bool arrived() const { return m_arrived; }
 
 signals:
     void canPopChanged();
+    void isCurrentChanged();
+    void arrivedChanged();
     void popRefused(); // the user wanted to go back
 
 private:
+    friend class PageNavigator;
+    void setIsCurrent(bool current);
+    void setArrived();
+
     bool m_canPop = true;
+    bool m_isCurrent = false;
+    bool m_arrived = false;
 };
 
 } // namespace NativeExtras

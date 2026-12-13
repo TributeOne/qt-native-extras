@@ -198,6 +198,8 @@ Things to know:
   item stops the back swipe, the system's back and the native bar's back button, and
   `PageNavigator.onPopRefused` reports a refused back. `pop()` from code is not asked, so a
   back button of the app's own looks at `canPop` itself.
+- A page knows whether it is the one on top: `PageNavigator.isCurrent` on its root item, from the
+  start of its push. `PageNavigator.arrived` turns true once its first transition has finished.
 - Give a `PageNavigator` `focus: true`, also one inside a page. The page that comes in then has
   the keys from the start, in the item that asks for them (`focus: true`), and the page below
   gets them back when a pop begins, in the item that had them. A back swipe closes the keyboard

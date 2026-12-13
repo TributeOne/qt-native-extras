@@ -438,6 +438,22 @@ void PageNavigatorAttached::setCanPop(bool can)
     emit canPopChanged();
 }
 
+void PageNavigatorAttached::setIsCurrent(bool current)
+{
+    if (current == m_isCurrent)
+        return;
+    m_isCurrent = current;
+    emit isCurrentChanged();
+}
+
+void PageNavigatorAttached::setArrived()
+{
+    if (m_arrived)
+        return;
+    m_arrived = true;
+    emit arrivedChanged();
+}
+
 // _RouteEntry.handlePop with TransitionRoute.didPop, then didPopNext on the route below
 void PageNavigator::popRoute(Route *r)
 {
@@ -1300,6 +1316,40 @@ void PageNavigator::pageTookFocus(QQuickItem *frame)
         top->frame->setFocus(true);
 }
 
+// isCurrent and arrived of every page. The page that is covered or goes hears of it first, and a
+// page that comes without a transition has arrived when it becomes the current one.
+void PageNavigator::tellPages()
+{
+    struct Told {
+        QPointer<PageNavigatorAttached> page;
+        bool arrived;
+    };
+    std::vector<Told> others;
+    Told current {};
+    const Route *top = topPresent();
+    for (const auto &r : m_routes) {
+        const Told told { r->attached, r->controller.status() == Status::Completed };
+        if (r.get() == top)
+            current = told;
+        else
+            others.push_back(told);
+    }
+    others.push_back(current);
+    // what hears of it may push or pop, which tells the pages anew
+    const QPointer<PageNavigator> self(this);
+    const int telling = ++m_tellings;
+    for (const Told &told : others) {
+        if (told.page && told.arrived)
+            told.page->setArrived();
+        if (!self || telling != m_tellings)
+            return;
+        if (told.page)
+            told.page->setIsCurrent(&told == &others.back());
+        if (!self || telling != m_tellings)
+            return;
+    }
+}
+
 void PageNavigator::finish()
 {
     // the upper page goes first: it may use what a lower one owns
@@ -1353,6 +1403,7 @@ void PageNavigator::finish()
         focusTopPage(byGesture);
         emit currentItemChanged();
     }
+    tellPages();
     if (transitionDiffers)
         emit transitionChanged(transition.top, transition.below, transition.routes, transition.running);
     if (gestureDiffers)

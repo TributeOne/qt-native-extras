@@ -34,6 +34,14 @@ Item {
     property int refusals: 0
     PageNavigator.canPop: allowed
     PageNavigator.onPopRefused: refusals++
+    readonly property bool current: PageNavigator.isCurrent
+    readonly property bool arrived: PageNavigator.arrived
+    readonly property bool active: current && arrived
+    property string log
+    onCurrentChanged: log += current ? "C" : "c"
+    onArrivedChanged: log += "A"
+    property int activations: 0
+    onActiveChanged: if (active) activations++
 }
 )";
 
@@ -55,6 +63,15 @@ private slots:
     void replaceAll();
     void replaceAllFails();
     void replaceAllFromNothing();
+    void pageIsCurrent();
+    void pageIsCurrentWithoutMotion();
+    void pageIsCurrentDuringASwipe_data();
+    void pageIsCurrentDuringASwipe();
+    void pageIsPoppedOnItsWay();
+    void pageIsCoveredOnItsWay_data();
+    void pageIsCoveredOnItsWay();
+    void pageThatPushesWhenItIsCurrent();
+    void pageThatPushesWhenItIsCovered();
     void barrierColor_data();
     void barrierColor();
 
@@ -62,6 +79,8 @@ private:
     QQuickItem *push(const QString &name, bool immediate = true);
     QVariantMap properties(const QString &name);
     QPoint swipe();
+    static QString log(const QQuickItem *page) { return page->property("log").toString(); }
+    static bool active(const QQuickItem *page) { return page->property("active").toBool(); }
     double x(const QQuickItem *page) const { return page->mapToScene({}).x(); }
     // the deleted pages since the last call, in order
     QStringList deleted();
@@ -361,6 +380,133 @@ void PageStackTest::replaceAllFromNothing()
     QQmlEngine::setContextForObject(&empty, m_view->engine()->rootContext());
     QVERIFY(empty.replaceAll(m_page.get(), { { "name", "a" } }));
     QCOMPARE(empty.depth(), 1);
+}
+
+void PageStackTest::pageIsCurrent()
+{
+    QCOMPARE(log(m_d), "AC");
+    QQuickItem *e = push("e", false);
+    QVERIFY(m_navigator->running());
+    QCOMPARE(log(e), "C"); // from the start
+    QCOMPARE(log(m_d), "ACc");
+    QVERIFY(!active(e));
+    QTRY_VERIFY(active(e));
+    QVERIFY(!m_navigator->running());
+    QCOMPARE(log(e), "CA");
+    const QPointer<QQuickItem> gone(e);
+    QVERIFY(m_navigator->pop());
+    QVERIFY(m_navigator->running());
+    QCOMPARE(log(e), "CAc");
+    QCOMPARE(log(m_d), "ACcC");
+    QCOMPARE(m_d->property("activations").toInt(), 2);
+    QTRY_VERIFY(!m_navigator->running());
+    QCOMPARE(log(m_d), "ACcC");
+    for (QQuickItem *covered : { m_a.data(), m_b.data(), m_c.data() })
+        QCOMPARE(log(covered), "ACc");
+}
+
+void PageStackTest::pageIsCurrentWithoutMotion()
+{
+    QVERIFY(m_navigator->popTo(m_b, true));
+    QCOMPARE(log(m_b), "ACcC");
+    QQuickItem *fresh = m_navigator->replaceAll(m_page.get(), { { "name", "new" } });
+    QVERIFY(fresh);
+    QCOMPARE(log(fresh), "AC");
+    QCOMPARE(fresh->property("activations").toInt(), 1);
+}
+
+void PageStackTest::pageIsCurrentDuringASwipe_data()
+{
+    QTest::addColumn<bool>("goes");
+    QTest::newRow("let go") << true;
+    QTest::newRow("given up") << false;
+}
+
+void PageStackTest::pageIsCurrentDuringASwipe()
+{
+    QFETCH(bool, goes);
+    QPoint at = swipe();
+    QVERIFY(m_navigator->userGestureInProgress());
+    QCOMPARE(log(m_d), "AC");
+    QCOMPARE(log(m_c), "ACc");
+    while (goes ? at.x() < 350 : at.x() > 40) {
+        QTest::qWait(8);
+        at += QPoint(goes ? 12 : -12, 0);
+        QTest::touchEvent(m_view.get(), m_device).move(0, at);
+    }
+    QTest::qWait(60); // at rest: the position decides
+    QTest::touchEvent(m_view.get(), m_device).release(0, at);
+    QTRY_VERIFY(!m_navigator->running());
+    QCOMPARE(log(m_c), goes ? "ACcC" : "ACc");
+    if (!goes) {
+        QCOMPARE(log(m_d), "AC");
+        QCOMPARE(m_d->property("activations").toInt(), 1);
+    }
+}
+
+void PageStackTest::pageIsPoppedOnItsWay()
+{
+    QQuickItem *e = push("e", false);
+    QTRY_VERIFY(x(e) < 300);
+    QVERIFY(m_navigator->pop());
+    QCOMPARE(log(e), "Cc");
+    QCOMPARE(log(m_d), "ACcC");
+}
+
+void PageStackTest::pageIsCoveredOnItsWay_data()
+{
+    QTest::addColumn<bool>("backAtOnce");
+    QTest::newRow("back at rest") << false;
+    QTest::newRow("back at once") << true;
+}
+
+void PageStackTest::pageIsCoveredOnItsWay()
+{
+    QFETCH(bool, backAtOnce);
+    QQuickItem *e = push("e", false);
+    QVERIFY(push("f", false));
+    QCOMPARE(log(e), "Cc");
+    if (!backAtOnce)
+        QTRY_VERIFY(!m_navigator->running());
+    QVERIFY(m_navigator->pop());
+    QTRY_VERIFY(!m_navigator->running());
+    QVERIFY(active(e));
+    QCOMPARE(e->property("activations").toInt(), 1);
+}
+
+void PageStackTest::pageThatPushesWhenItIsCurrent()
+{
+    const auto pushOnce = [this, done = false]() mutable {
+        if (!std::exchange(done, true))
+            push("f");
+    };
+    QObject *attached = qmlAttachedPropertiesObject<PageNavigator>(m_c);
+    connect(static_cast<PageNavigatorAttached *>(attached),
+            &PageNavigatorAttached::isCurrentChanged, this, pushOnce);
+    QVERIFY(m_navigator->pop(true));
+    QCOMPARE(m_navigator->depth(), 4);
+    QCOMPARE(log(m_c), "ACcCc");
+    QVERIFY(active(m_navigator->currentItem()));
+}
+
+// the push that covered it is told further after that, and is not the last one any more
+void PageStackTest::pageThatPushesWhenItIsCovered()
+{
+    QPointer<QQuickItem> top = m_navigator->currentItem();
+    const auto pushOnce = [this, done = false]() mutable {
+        if (!std::exchange(done, true))
+            push("g");
+    };
+    QObject *attached = qmlAttachedPropertiesObject<PageNavigator>(top);
+    connect(static_cast<PageNavigatorAttached *>(attached),
+            &PageNavigatorAttached::isCurrentChanged, this, pushOnce);
+    const int depth = m_navigator->depth();
+    QQuickItem *covering = push("f");
+    QCOMPARE(m_navigator->depth(), depth + 2);
+    QVERIFY(covering && covering != m_navigator->currentItem());
+    QVERIFY(active(m_navigator->currentItem()));
+    QVERIFY(!active(covering));
+    QVERIFY(!active(top));
 }
 
 void PageStackTest::barrierColor_data()
