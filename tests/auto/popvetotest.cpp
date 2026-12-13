@@ -27,6 +27,7 @@ Item {
     property bool declares: false
     property int refusals: 0
     property int clicks: 0
+    property alias handle: handle
     property PlatformScroller scroller: declares ? listScroller : null
     PageNavigator.canPop: allowed
     PageNavigator.onPopRefused: refusals++
@@ -40,6 +41,17 @@ Item {
         }
     }
     PlatformScroller { id: listScroller; target: list; pressThrough: true }
+    // beside the scroller, follows a finger wherever it goes
+    MouseArea {
+        id: handle
+        property int moves: 0
+        property int cancels: 0
+        property int releases: 0
+        y: 500; width: 40; height: 60
+        onPositionChanged: moves++
+        onCanceled: cancels++
+        onReleased: releases++
+    }
 }
 )";
 
@@ -52,6 +64,13 @@ private slots:
     void cleanup();
     void swipeDoesNotStart_data();
     void swipeDoesNotStart();
+    void swipeIsRefusedOnce_data();
+    void swipeIsRefusedOnce();
+    void touchInTheStripIsNotRefused_data();
+    void touchInTheStripIsNotRefused();
+    void mouseSwipeIsRefused();
+    void refusedTouchIsTaken_data();
+    void refusedTouchIsTaken();
     void refusedDuringTheSwipe_data();
     void refusedDuringTheSwipe();
     void systemBack_data();
@@ -155,10 +174,131 @@ void PopVetoTest::swipeDoesNotStart()
     QCOMPARE(x(), 0.0);
     release(at);
     QCOMPARE(m_navigator->depth(), 2);
-    QCOMPARE(refusals(), 0); // nothing was recognized
+    QCOMPARE(refusals(), 1);
     m_second->setProperty("allowed", true); // at any time
     swipe(300);
     QCOMPARE(m_navigator->depth(), 1);
+}
+
+void PopVetoTest::swipeIsRefusedOnce_data()
+{
+    swipeDoesNotStart_data();
+}
+
+// as the finger has passed the slop, and whatever it does then; a second one counts anew
+void PopVetoTest::swipeIsRefusedOnce()
+{
+    QFETCH(bool, declares);
+    make(declares);
+    m_second->setProperty("allowed", false);
+    for (int gesture = 1; gesture <= 2; ++gesture) {
+        QPoint at(8, 300);
+        QTest::touchEvent(m_view.get(), m_device).press(0, at);
+        at.setX(24);
+        QTest::touchEvent(m_view.get(), m_device).move(0, at);
+        QTest::qWait(20);
+        QCOMPARE(refusals(), gesture - 1);
+        for (int x : { 30, 120, 300, 20, 300 }) {
+            at.setX(x);
+            QTest::touchEvent(m_view.get(), m_device).move(0, at);
+            QTest::qWait(20);
+            QCOMPARE(refusals(), gesture);
+            QCOMPARE(m_second->mapToScene({}).x(), 0.0);
+        }
+        release(at);
+        QTest::qWait(20);
+        QCOMPARE(refusals(), gesture);
+        QCOMPARE(m_second->property("clicks").toInt(), 0); // what lay under it was canceled
+    }
+    QCOMPARE(m_navigator->depth(), 2);
+    QVERIFY(!m_navigator->running());
+    // what lies elsewhere works as before
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(200, 300));
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(200, 300));
+    QTRY_COMPARE(m_second->property("clicks").toInt(), 1);
+}
+
+void PopVetoTest::touchInTheStripIsNotRefused_data()
+{
+    swipeDoesNotStart_data();
+}
+
+void PopVetoTest::touchInTheStripIsNotRefused()
+{
+    QFETCH(bool, declares);
+    make(declares);
+    m_second->setProperty("allowed", false);
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(8, 300));
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(8, 300));
+    QTRY_COMPARE(m_second->property("clicks").toInt(), 1);
+    QPoint at(8, 300);
+    QTest::touchEvent(m_view.get(), m_device).press(0, at);
+    for (int i = 0; i < 10; ++i) {
+        QTest::qWait(8);
+        at += QPoint(1, -12);
+        QTest::touchEvent(m_view.get(), m_device).move(0, at);
+    }
+    QTest::touchEvent(m_view.get(), m_device).release(0, at);
+    QTest::qWait(20);
+    QCOMPARE(refusals(), 0);
+}
+
+void PopVetoTest::mouseSwipeIsRefused()
+{
+    make(false);
+    m_second->setProperty("allowed", false);
+    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, QPoint(8, 300));
+    for (int x = 20; x <= 300; x += 20)
+        QTest::mouseMove(m_view.get(), QPoint(x, 300));
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, QPoint(300, 300));
+    QTRY_COMPARE(refusals(), 1);
+    QCOMPARE(x(), 0.0);
+    QCOMPARE(m_second->property("clicks").toInt(), 0);
+}
+
+void PopVetoTest::refusedTouchIsTaken_data()
+{
+    QTest::addColumn<bool>("touch");
+    QTest::newRow("touch") << true;
+    QTest::newRow("mouse") << false;
+}
+
+// what lay under the finger does not follow it any further, and the navigator lets go after it
+void PopVetoTest::refusedTouchIsTaken()
+{
+    QFETCH(bool, touch);
+    make(false);
+    m_second->setProperty("allowed", false);
+    QObject *handle = m_second->property("handle").value<QObject *>();
+    QPoint at(8, 530);
+    if (touch)
+        QTest::touchEvent(m_view.get(), m_device).press(0, at);
+    else
+        QTest::mousePress(m_view.get(), Qt::LeftButton, {}, at);
+    const auto move = [&](int x) {
+        at.setX(x);
+        if (touch)
+            QTest::touchEvent(m_view.get(), m_device).move(0, at);
+        else
+            QTest::mouseMove(m_view.get(), at);
+    };
+    move(30);
+    QTRY_COMPARE(refusals(), 1);
+    QCOMPARE(handle->property("cancels").toInt(), 1);
+    const int moves = handle->property("moves").toInt();
+    QVERIFY(m_navigator->keepTouchGrab() || m_navigator->keepMouseGrab());
+    for (int x = 60; x <= 300; x += 30)
+        move(x);
+    QCOMPARE(handle->property("moves").toInt(), moves);
+    if (touch)
+        QTest::touchEvent(m_view.get(), m_device).release(0, at);
+    else
+        QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, at);
+    QCOMPARE(handle->property("releases").toInt(), 0);
+    QVERIFY(!m_navigator->keepTouchGrab());
+    QVERIFY(!m_navigator->keepMouseGrab());
+    QTest::qWait(20);
+    QCOMPARE(refusals(), 1);
 }
 
 void PopVetoTest::refusedDuringTheSwipe_data()

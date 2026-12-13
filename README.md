@@ -196,8 +196,8 @@ Things to know:
   horizontal drag that starts there becomes the back swipe once it passes the touch slop.
 - A page can refuse to be left, say while it saves: `PageNavigator.canPop: false` on its root
   item stops the back swipe, the system's back and the native bar's back button, and
-  `PageNavigator.onPopRefused` reports a refused back. `pop()` from code is not asked, so a
-  back button of the app's own looks at `canPop` itself.
+  `PageNavigator.onPopRefused` reports each refused one, so that the page can ask. `pop()` from
+  code is not asked, so a back button of the app's own looks at `canPop` itself.
 - A page knows whether it is the one on top: `PageNavigator.isCurrent` on its root item, from the
   start of its push. `PageNavigator.arrived` turns true once its first transition has finished.
 - Give a `PageNavigator` `focus: true`, also one inside a page. The page that comes in then has

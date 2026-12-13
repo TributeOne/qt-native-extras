@@ -224,8 +224,6 @@ bool PageNavigator::innerGoesFirst(const Route *r) const
         const Route *top = inner->topPresent();
         if (!top)
             return false;
-        if (inner->refusing(top))
-            return true;
         const QRectF other(0, 0, std::min(inner->m_edgeWidth, inner->width()), inner->height());
         return !inner->isFirst(top) && strip.intersects(inner->mapRectToItem(this, other));
     });
@@ -328,7 +326,11 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
     const int id = r->id;
     r->controller.onStatusChanged = [this, id](Status status) { onStatus(id, status); };
     if (PlatformScroller *s = r->scroller) {
-        connect(s, &PlatformScroller::edgeDragStarted, this, [this, id](qreal x, qreal, qreal) { onEdgeStart(id, x); });
+        connect(s, &PlatformScroller::edgeDragStarted, this, [this, id](qreal x, qreal, qreal) {
+            const Route *r = find(id);
+            if (r && !refuseSwipe(r))
+                onEdgeStart(id, x);
+        });
         connect(s, &PlatformScroller::edgeDragUpdated, this, [this, id](qreal x, qreal, qreal) { onEdgeUpdate(id, x); });
         connect(s, &PlatformScroller::edgeDragEnded, this, [this, id, s](qreal, qreal, qreal t) {
             LsqVelocityTracker tracker;
@@ -343,10 +345,8 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
     }
     r->attached = qobject_cast<PageNavigatorAttached *>(
             qmlAttachedPropertiesObject<PageNavigator>(page, true));
-    connect(r->attached, &PageNavigatorAttached::canPopChanged, this, [this] {
-        layout(); // the scroller's edge strip
-        updateSystemBack();
-    });
+    connect(r->attached, &PageNavigatorAttached::canPopChanged, this,
+            &PageNavigator::updateSystemBack);
     m_routes.push_back(std::move(route));
     return r;
 }
@@ -925,10 +925,25 @@ bool PageNavigator::popGestureEnabled(const Route *r) const
 // system's gesture owns the screen's edges.
 bool PageNavigator::edgeGestureEnabled(const Route *r) const
 {
-    if (fade())
-        return false;
-    return popGestureEnabled(r)
-            || (!isFirst(r) && r->attached && r->attached->canPop() && pushGrabbable(r));
+    return hasEdgeStrip(r) && r->attached && r->attached->canPop();
+}
+
+// The same for a page that refuses: its strip is there to tell it so.
+bool PageNavigator::hasEdgeStrip(const Route *r) const
+{
+    return !fade() && !isFirst(r)
+            && (r->controller.status() == Status::Completed || pushGrabbable(r));
+}
+
+// A finger would begin to swipe this route: whether a page says no, which hears of it
+bool PageNavigator::refuseSwipe(const Route *r) const
+{
+    PageNavigatorAttached *page = refusing(r);
+    // queued: what hears of it may open a dialog or take the page away, and the touch is being
+    // delivered
+    if (page)
+        QMetaObject::invokeMethod(page, &PageNavigatorAttached::popRefused, Qt::QueuedConnection);
+    return page;
 }
 
 // The route whose strip a touch at `pos` (in this item) reaches and that has no scroller
@@ -942,7 +957,7 @@ PageNavigator::Route *PageNavigator::edgeRouteAt(QPointF pos) const
         Route *r = it->get();
         if (r->removed)
             continue;
-        if (edgeGestureEnabled(r))
+        if (hasEdgeStrip(r))
             // a scroller has the strip in its arena, and asks edgeStripFree()
             return r->scroller || innerGoesFirst(r) ? nullptr : r;
         if (r->controller.status() != Status::Reverse)
@@ -956,7 +971,7 @@ PageNavigator::Route *PageNavigator::edgeRouteAt(QPointF pos) const
 // Else the touch stays with the item under it until the slop decides.
 bool PageNavigator::edgePress(QPointF scene, double timestamp, int point, bool mouse)
 {
-    if (m_edgeTouch.state == EdgeTouch::Dragging)
+    if (m_edgeTouch.state >= EdgeTouch::Dragging)
         return false; // one finger at a time
     m_edgeTouch = EdgeTouch();
     Route *r = edgeRouteAt(mapFromScene(scene));
@@ -969,7 +984,7 @@ bool PageNavigator::edgePress(QPointF scene, double timestamp, int point, bool m
     m_edgeTouch.lastScene = scene;
     m_edgeTouch.lastTimestamp = timestamp;
     m_edgeTouch.tracker.addPosition(timestamp, scene.x(), scene.y());
-    if (!linear())
+    if (!linear() || refusing(r))
         return false;
     m_edgeTouch.state = EdgeTouch::Dragging;
     onEdgeStart(r->id, scene.x());
@@ -980,7 +995,7 @@ bool PageNavigator::edgePress(QPointF scene, double timestamp, int point, bool m
 // grab); later moves update the back swipe.
 bool PageNavigator::edgeMove(QPointF scene, double timestamp)
 {
-    if (m_edgeTouch.state == EdgeTouch::None)
+    if (m_edgeTouch.state == EdgeTouch::None || m_edgeTouch.state == EdgeTouch::Refused)
         return false;
     const QPointF delta = scene - m_edgeTouch.lastScene;
     m_edgeTouch.lastScene = scene;
@@ -996,9 +1011,13 @@ bool PageNavigator::edgeMove(QPointF scene, double timestamp)
     if (std::abs(m_edgeTouch.pendingX) > kTouchSlop) {
         const Route *r = find(m_edgeTouch.route);
         // the route may have changed since the touch down (popped by a button, a pop ended)
-        if (!r || r->gesture || !edgeGestureEnabled(r) || innerGoesFirst(r)) {
+        if (!r || r->gesture || !hasEdgeStrip(r) || innerGoesFirst(r)) {
             m_edgeTouch.state = EdgeTouch::None;
             return false;
+        }
+        if (refuseSwipe(r)) {
+            m_edgeTouch.state = EdgeTouch::Refused;
+            return true;
         }
         m_edgeTouch.state = EdgeTouch::Dragging;
         onEdgeStart(m_edgeTouch.route, scene.x());
@@ -1015,10 +1034,12 @@ void PageNavigator::edgeRelease(double timestamp)
 {
     const EdgeTouch touch = m_edgeTouch;
     m_edgeTouch.state = EdgeTouch::None;
-    if (touch.state != EdgeTouch::Dragging)
+    if (touch.state != EdgeTouch::Dragging && touch.state != EdgeTouch::Refused)
         return;
     setKeepTouchGrab(false);
     setKeepMouseGrab(false);
+    if (touch.state == EdgeTouch::Refused)
+        return;
     onEdgeEnd(touch.route, touch.tracker, timestamp);
 }
 
@@ -1027,10 +1048,12 @@ void PageNavigator::edgeCancel()
 {
     const EdgeTouch touch = m_edgeTouch;
     m_edgeTouch.state = EdgeTouch::None;
-    if (touch.state != EdgeTouch::Dragging)
+    if (touch.state != EdgeTouch::Dragging && touch.state != EdgeTouch::Refused)
         return;
     setKeepTouchGrab(false);
     setKeepMouseGrab(false);
+    if (touch.state == EdgeTouch::Refused)
+        return;
     onEdgeCancel(touch.route);
 }
 
@@ -1151,7 +1174,7 @@ bool PageNavigator::filterEdgeMouse(QMouseEvent *event)
 // the rest of a touch the edge drag won; any other touch is not the navigator's
 void PageNavigator::touchEvent(QTouchEvent *event)
 {
-    if (m_edgeTouch.state != EdgeTouch::Dragging || m_edgeTouch.mouse) {
+    if (m_edgeTouch.state < EdgeTouch::Dragging || m_edgeTouch.mouse) {
         event->ignore();
         return;
     }
@@ -1178,7 +1201,7 @@ void PageNavigator::touchUngrabEvent()
 
 void PageNavigator::mouseMoveEvent(QMouseEvent *event)
 {
-    if (m_edgeTouch.state != EdgeTouch::Dragging || !m_edgeTouch.mouse) {
+    if (m_edgeTouch.state < EdgeTouch::Dragging || !m_edgeTouch.mouse) {
         event->ignore();
         return;
     }
@@ -1187,7 +1210,7 @@ void PageNavigator::mouseMoveEvent(QMouseEvent *event)
 
 void PageNavigator::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (m_edgeTouch.state != EdgeTouch::Dragging || !m_edgeTouch.mouse) {
+    if (m_edgeTouch.state < EdgeTouch::Dragging || !m_edgeTouch.mouse) {
         event->ignore();
         return;
     }
@@ -1547,7 +1570,7 @@ void PageNavigator::layout()
             s->setContentIgnored(ps == Status::Reverse || lin);
             s->setHitShift(hitShift);
             // the strip at the navigator's left edge, which is the page's once it has arrived
-            s->setEdgeGesture(edgeGestureEnabled(r), m_edgeWidth, this);
+            s->setEdgeGesture(hasEdgeStrip(r), m_edgeWidth, this);
         }
         if (ps == Status::Completed)
             covered = true;
@@ -1583,7 +1606,7 @@ void PageNavigator::itemChange(ItemChange change, const ItemChangeData &value)
         for (const QPointer<PlatformScroller> &s : scrollers)
             if (s)
                 s->cancelTouch();
-        if (m_edgeTouch.state == EdgeTouch::Dragging) {
+        if (m_edgeTouch.state >= EdgeTouch::Dragging) {
             ungrabTouchPoints();
             ungrabMouse();
             edgeCancel(); // if the ungrab did not report it

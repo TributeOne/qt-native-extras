@@ -224,6 +224,7 @@ void NestedTest::refusedInsideHoldsTheOuter()
     QVERIFY(!m_inner->userGestureInProgress());
     QVERIFY(!m_outer->userGestureInProgress());
     release(at);
+    QTRY_COMPARE(m_leaf->property("refusals").toInt(), 1);
     QCOMPARE(m_inner->depth(), 2);
     QCOMPARE(m_outer->depth(), 2);
     m_inner->popToRoot(); // also on the inner navigator's first page
@@ -232,6 +233,8 @@ void NestedTest::refusedInsideHoldsTheOuter()
     at = swipe();
     QVERIFY(!m_outer->userGestureInProgress());
     release(at);
+    QTRY_COMPARE(m_leaf->property("refusals").toInt(), 1);
+    QCOMPARE(m_outer->depth(), 2);
     m_leaf->setProperty("allowed", true);
     release(swipe());
     QCOMPARE(m_outer->depth(), 1);

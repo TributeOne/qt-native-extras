@@ -89,9 +89,9 @@ class PlatformScroller;
 // A navigator inside a page of another one: the innermost one that can go back does, so the outer
 // one's strip rests while the inner one shows a page above its first and has its strip there too,
 // even if it covers only a part of the outer one's height. A page inside that refuses (canPop)
-// keeps the outer page as well, wherever the inner navigator lies. In Flutter the inner strip wins
-// the arena likewise, but only a NavigatorPopHandler around the inner navigator makes its "no"
-// count outside. Navigators that are hidden or disabled do not count.
+// keeps the outer page as well, wherever the inner navigator lies, and gets popRefused(). In
+// Flutter the inner strip wins the arena likewise, but only a NavigatorPopHandler around the inner
+// navigator makes its "no" count outside. Navigators that are hidden or disabled do not count.
 //
 // FadeTransition (MaterialPageRoute on Android: PredictiveBackPageTransitionsBuilder, which
 // draws FadeForwardsPageTransitionsBuilder's transition unless a back gesture runs):
@@ -339,6 +339,8 @@ private:
 
     // the navigator's own edge strip, for pages without a scroller
     bool edgeGestureEnabled(const Route *r) const;
+    bool hasEdgeStrip(const Route *r) const;
+    bool refuseSwipe(const Route *r) const;
     Route *edgeRouteAt(QPointF pos) const;
     bool edgePress(QPointF scene, double timestamp, int point, bool mouse);
     bool edgeMove(QPointF scene, double timestamp);
@@ -387,7 +389,7 @@ private:
 
     // the touch (or mouse press) the navigator's own edge strip follows
     struct EdgeTouch {
-        enum State { None, Possible, Dragging } state = None;
+        enum State { None, Possible, Dragging, Refused } state = None;
         int route = -1;
         int point = -1;     // id of the touch point
         bool mouse = false;
@@ -429,7 +431,9 @@ class PageNavigatorAttached : public QObject
     QML_ANONYMOUS
     // Whether the user may go back from this page, as Flutter's PopScope.canPop: false while a
     // form has unsaved input or something is being saved, say. May change at any time.
-    // - The back swipe does not start then; the touch stays with the page.
+    // - A back swipe does not move the page then. The page gets popRefused() once, as the finger
+    //   has passed the touch slop, so that it can ask what to do; what lies under the finger is
+    //   canceled, as by any back swipe. Deliberate deviation from Flutter, where nothing happens.
     // - The system's back (Android) and the back button of an AppShell's bar keep the page and
     //   send popRefused(). On a first page a system back then does not leave the app.
     // - In a navigator inside a page of another one, that page stays too.

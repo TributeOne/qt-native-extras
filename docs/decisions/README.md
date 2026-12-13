@@ -38,6 +38,7 @@ before changing it.
 | [0030](0030-focus-moves-with-the-pages.md) | The focus moves with the pages of a `PageNavigator`, as in Flutter |
 | [0031](0031-composed-layers-with-the-keyboard.md) | While the keyboard comes or goes, Qt's layers go through the compositor, too |
 | [0032](0032-sideways-lists-compete.md) | A list that scrolls sideways in a `PlatformScroller`'s content competes for the finger |
+| [0033](0033-refused-swipes-are-told.md) | A page hears of a back swipe it refuses |
 
 ## Adding a record
 
