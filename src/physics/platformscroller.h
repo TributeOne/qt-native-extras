@@ -365,6 +365,7 @@ private:
     friend class EditMenuTest;
     friend class PullTest;
     friend class PressCatcher;
+    friend class HeldPresses; // NativeExtras.Navigation
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
 
@@ -459,6 +460,7 @@ private:
     bool pressThroughTouch(QTouchEvent *event);
     // sends the held press to the window, past this item; false if this item is gone
     bool replayPress();
+    static bool replaying(); // a held press is on its way again
     void stealTouch(QPointerEvent *event, const QEventPoint &point);
     // a grabber in the content that keeps the touch from the scroller, as with Flickable: an
     // input handler, or an item with keepTouchGrab or keepMouseGrab; false for none, this

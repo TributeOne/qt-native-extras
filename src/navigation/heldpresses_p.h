@@ -39,6 +39,7 @@ private:
     QPointer<QQuickWindow> m_window;
     QPointer<const QPointingDevice> m_device;
     QSet<int> m_fingers; // that went down in the area
+    QSet<int> m_lifting; // of these, the ones that lift with the event being delivered
     QPointer<const QPointingDevice> m_mouse; // between a press and its release
 };
 

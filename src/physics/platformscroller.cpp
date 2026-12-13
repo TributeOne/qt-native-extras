@@ -1928,6 +1928,11 @@ bool PlatformScroller::replayPress()
     return !self.isNull();
 }
 
+bool PlatformScroller::replaying()
+{
+    return s_replaying;
+}
+
 void PlatformScroller::stealTouch(QPointerEvent *event, const QEventPoint &point)
 {
     // a held press is dropped: the content never saw the touch, and this item holds it

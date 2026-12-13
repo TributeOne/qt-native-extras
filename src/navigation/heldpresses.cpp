@@ -2,12 +2,12 @@
 // Derived from Flutter, see heldpresses_p.h.
 #include "heldpresses_p.h"
 
+#include "platformscroller.h"
+
 #include <QCoreApplication>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTouchEvent>
-
-#include <utility>
 
 namespace NativeExtras {
 
@@ -34,19 +34,19 @@ void releaseListeners(QPointerEvent *event, const QQuickItem *area)
 
 HeldPresses::HeldPresses(QQuickItem *area) : QObject(area), m_area(area)
 {
+    // Not a filter on the window: Qt Quick Controls' overlay has one, too, which is installed later
+    // and so asked first. While the window has a Drawer or an open popup it delivers touches and
+    // presses itself and keeps them (QQuickOverlay::eventFilter, Qt 6.11.3).
+    QCoreApplication::instance()->installEventFilter(this);
     connect(area, &QQuickItem::windowChanged, this, &HeldPresses::watch);
     watch(area->window());
 }
 
 void HeldPresses::watch(QQuickWindow *window)
 {
-    if (m_window)
-        m_window->removeEventFilter(this);
     m_window = window;
     m_fingers.clear();
     m_mouse = nullptr;
-    if (window)
-        window->installEventFilter(this);
 }
 
 void HeldPresses::cancel()
@@ -62,12 +62,15 @@ void HeldPresses::cancel()
         releaseListeners(&release, m_area);
         m_mouse = nullptr;
     }
-    if (m_fingers.isEmpty() || !m_device)
+    // The finger that lifts has changed the page with its tap, and is over. If others lift with the
+    // same event, what they press has not heard of it yet.
+    if (!m_device || (m_fingers.isEmpty() && m_lifting.size() < 2))
         return;
     QList<QEventPoint> points;
-    for (int id : std::as_const(m_fingers))
+    for (int id : m_fingers + m_lifting)
         points.append(QEventPoint(id, QEventPoint::Released, kNowhere, kNowhere));
     m_fingers.clear();
+    m_lifting.clear();
     QTouchEvent release(QEvent::TouchEnd, m_device, Qt::NoModifier, points);
     releaseListeners(&release, m_area);
     // without points: all that are down, as when the system takes them
@@ -75,20 +78,27 @@ void HeldPresses::cancel()
     QCoreApplication::sendEvent(m_window, &cancel);
 }
 
-bool HeldPresses::eventFilter(QObject *, QEvent *event)
+bool HeldPresses::eventFilter(QObject *watched, QEvent *event)
 {
+    // A press that a PlatformScroller held back and sends again was seen when it came. The finger
+    // may be up by now: the scroller sends it from a filter of its own, when it hears of the lift.
+    if (!m_window || watched != m_window || PlatformScroller::replaying())
+        return false;
     switch (event->type()) {
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd: {
         const auto *touch = static_cast<QTouchEvent *>(event);
         m_device = touch->pointingDevice();
+        m_lifting.clear();
         for (const QEventPoint &point : touch->points()) {
-            if (point.state() == QEventPoint::Released)
-                m_fingers.remove(point.id());
-            else if (point.state() == QEventPoint::Pressed && m_area->isVisible()
-                     && m_area->contains(m_area->mapFromScene(point.position())))
+            if (point.state() == QEventPoint::Released) {
+                if (m_fingers.remove(point.id()))
+                    m_lifting.insert(point.id());
+            } else if (point.state() == QEventPoint::Pressed && m_area->isVisible()
+                     && m_area->contains(m_area->mapFromScene(point.position()))) {
                 m_fingers.insert(point.id());
+            }
         }
         break;
     }

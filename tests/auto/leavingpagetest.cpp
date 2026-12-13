@@ -69,6 +69,7 @@ public slots:
     void noteClick() { ++m_clicks; }
     void popAll() { m_navigator->popToRoot(); }
     void pushAnother() { m_navigator->push(m_page.get(), {}, true); }
+    void slideAnotherIn() { m_navigator->push(m_page.get()); }
 
 private slots:
     void initTestCase();
@@ -85,8 +86,15 @@ private slots:
     void fingerHeldOnAList();
     void tapThatChangesThePage();
     void pressThatChangesThePage();
+    void fingerBesideTheNavigator_data();
     void fingerBesideTheNavigator();
     void secondFingerChangesThePage();
+    void tapWhileAFingerRestsBeside();
+    void twoFingersLiftTogether_data();
+    void twoFingersLiftTogether();
+    void pressHeldUnderAnOverlay_data();
+    void pressHeldUnderAnOverlay();
+    void pressInAnotherWindow();
     void nothingChanges();
     void canceledPressChangesThePage();
     void changeDuringABackSwipe();
@@ -106,6 +114,9 @@ private:
     int count(QQuickItem *page, const char *what) const { return page->property(what).toInt(); }
 
     QPointingDevice *m_device = nullptr;
+    void makeNavigator();
+    std::unique_ptr<QObject> addDrawer();
+
     std::unique_ptr<QQuickView> m_view;
     std::unique_ptr<QQmlComponent> m_page;
     std::unique_ptr<PageNavigator> m_navigator;
@@ -125,6 +136,14 @@ void LeavingPageTest::init()
     m_view->resize(400, 600);
     m_page = std::make_unique<QQmlComponent>(m_view->engine());
     m_page->setData(kPage, QUrl("leavingpagetest.qml"));
+    makeNavigator();
+    QVERIFY2(m_first && m_second, qPrintable(m_page->errorString()));
+    m_view->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_view.get()));
+}
+
+void LeavingPageTest::makeNavigator()
+{
     m_navigator = std::make_unique<PageNavigator>();
     QQmlEngine::setContextForObject(m_navigator.get(), m_view->engine()->rootContext());
     m_navigator->setPageTransition(PageNavigator::SlideTransition);
@@ -132,9 +151,20 @@ void LeavingPageTest::init()
     m_navigator->setParentItem(m_view->contentItem());
     m_first = m_navigator->push(m_page.get(), {}, true);
     m_second = m_navigator->push(m_page.get(), {}, true);
-    QVERIFY2(m_first && m_second, qPrintable(m_page->errorString()));
-    m_view->show();
-    QVERIFY(QTest::qWaitForWindowExposed(m_view.get()));
+}
+
+// Qt Quick Controls' overlay takes the window's presses itself while a Drawer exists
+std::unique_ptr<QObject> LeavingPageTest::addDrawer()
+{
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\nimport QtQuick.Controls.Basic\nItem { Drawer { } }",
+                      QUrl("leavingpagetest10.qml"));
+    std::unique_ptr<QObject> made(component.create());
+    if (auto *item = qobject_cast<QQuickItem *>(made.get()))
+        item->setParentItem(m_view->contentItem());
+    else
+        qWarning() << component.errorString();
+    return made;
 }
 
 void LeavingPageTest::cleanup()
@@ -482,9 +512,24 @@ void LeavingPageTest::pressThatChangesThePage()
     QCOMPARE(count(m_second, "cancels"), 2);
 }
 
+void LeavingPageTest::fingerBesideTheNavigator_data()
+{
+    QTest::addColumn<bool>("late"); // the navigator comes when there is a scroller already
+    QTest::newRow("navigator first") << false;
+    QTest::newRow("scroller first") << true;
+}
+
 // in a bar, say
 void LeavingPageTest::fingerBesideTheNavigator()
 {
+    QFETCH(bool, late);
+    PlatformScroller scroller;
+    if (late) {
+        m_navigator.reset();
+        scroller.setParentItem(m_view->contentItem());
+        scroller.setPressThrough(true);
+        makeNavigator();
+    }
     m_navigator->setHeight(400);
     QQmlComponent bar(m_view->engine());
     bar.setData(R"(
@@ -536,6 +581,111 @@ MouseArea { y: 400; width: 400; height: 200 })", QUrl("leavingpagetest6.qml"));
         QVERIFY(m_navigator->pop(true));
     }
     QCOMPARE(count(m_second, "presses"), 2);
+}
+
+// Fingers that have lifted are over: there is nothing to cancel, and the one in the bar keeps
+// its press.
+void LeavingPageTest::tapWhileAFingerRestsBeside()
+{
+    m_navigator->setHeight(400);
+    QQmlComponent bar(m_view->engine());
+    bar.setData(R"(
+import QtQuick
+MouseArea {
+    property int clicks: 0
+    y: 400; width: 400; height: 200
+    onClicked: clicks++
+})", QUrl("leavingpagetest13.qml"));
+    const std::unique_ptr<QObject> made(bar.create());
+    auto *item = qobject_cast<QQuickItem *>(made.get());
+    QVERIFY(item);
+    item->setParentItem(m_view->contentItem());
+    auto touch = [this] { return QTest::touchEvent(m_view.get(), m_device); };
+    touch().press(0, QPoint(150, 500));
+    touch().stationary(0).press(1, QPoint(350, 300));
+    touch().stationary(0).release(1, QPoint(350, 300));
+    QCOMPARE(count(m_second, "clicks"), 1);
+    connect(m_second, SIGNAL(clicksChanged()), this, SLOT(slideAnotherIn()));
+    touch().stationary(0).press(2, QPoint(350, 300));
+    touch().stationary(0).release(2, QPoint(350, 300));
+    QCOMPARE(m_navigator->depth(), 3);
+    touch().release(0, QPoint(150, 500));
+    QCOMPARE(count(item, "clicks"), 1);
+}
+
+void LeavingPageTest::twoFingersLiftTogether_data()
+{
+    QTest::addColumn<bool>("drawer");
+    QTest::newRow("no overlay") << false;
+    QTest::newRow("under an overlay") << true;
+}
+
+// with one event: the first one's tap changes the page, so the second one's is none
+void LeavingPageTest::twoFingersLiftTogether()
+{
+    QFETCH(bool, drawer);
+    const std::unique_ptr<QObject> overlay = drawer ? addDrawer() : nullptr;
+    QQuickItem *page = pushPage(R"(
+import QtQuick
+Item {
+    id: page
+    property int taps: 0
+    Repeater {
+        model: 2
+        Item {
+            x: 200 * index; width: 200; height: 600
+            TapHandler { onTapped: page.taps++ }
+        }
+    }
+})", "leavingpagetest9.qml");
+    QVERIFY(page);
+    const int depth = m_navigator->depth();
+    connect(page, SIGNAL(tapsChanged()), this, SLOT(slideAnotherIn()));
+    auto touch = [this] { return QTest::touchEvent(m_view.get(), m_device); };
+    touch().press(0, QPoint(100, 300));
+    touch().stationary(0).press(1, QPoint(300, 300));
+    touch().release(0, QPoint(100, 300)).release(1, QPoint(300, 300));
+    QCOMPARE(count(page, "taps"), 1);
+    QCOMPARE(m_navigator->depth(), depth + 1);
+}
+
+void LeavingPageTest::pressHeldUnderAnOverlay_data()
+{
+    popped_data();
+}
+
+void LeavingPageTest::pressHeldUnderAnOverlay()
+{
+    QFETCH(bool, touch);
+    QFETCH(int, x);
+    const std::unique_ptr<QObject> overlay = addDrawer();
+    press(touch, QPoint(x, 300));
+    QCOMPARE(count(m_second, "presses"), 1);
+    QVERIFY(m_navigator->push(m_page.get()));
+    release(touch, QPoint(x, 300));
+    QCOMPARE(count(m_second, "clicks"), 0);
+    QVERIFY(!m_second->property("held").toBool());
+}
+
+// is not this navigator's
+void LeavingPageTest::pressInAnotherWindow()
+{
+    QQuickView other;
+    other.resize(400, 600);
+    PageNavigator navigator;
+    QQmlEngine::setContextForObject(&navigator, m_view->engine()->rootContext());
+    navigator.setSize(QSizeF(400, 600));
+    navigator.setParentItem(other.contentItem());
+    QVERIFY(navigator.push(m_page.get(), {}, true));
+    other.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&other));
+    for (bool touch : { true, false }) {
+        press(touch, QPoint(150, 300));
+        QVERIFY(navigator.push(m_page.get()));
+        release(touch, QPoint(150, 300));
+    }
+    QCOMPARE(count(m_second, "clicks"), 2);
+    QCOMPARE(count(m_second, "cancels"), 0);
 }
 
 void LeavingPageTest::nothingChanges()
