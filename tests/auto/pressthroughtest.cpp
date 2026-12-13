@@ -317,6 +317,7 @@ private slots:
     void mouseBlankRowStaysInList();
     void mouseMovesWithoutButton();
     void mouseReleaseLost();
+    void hiddenUnderTheMouse();
     void popupGetsPressesAtOnce_data();
     void popupGetsPressesAtOnce();
     void onlyTheHitScrollerTakesTheTouch();
@@ -1084,6 +1085,24 @@ void PressThroughTest::mouseBlankRowStaysInList()
 }
 
 // ---------------------------------------------------------------- what lies above
+
+// a page change takes the list away while the button is down: the row loses the mouse, and the
+// list stays where it is
+void PressThroughTest::hiddenUnderTheMouse()
+{
+    const QPoint p = onButton(5);
+    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, p);
+    QVERIFY(pressed(button(5)));
+    const double before = contentY(m_list);
+    m_list->parentItem()->setVisible(false);
+    QVERIFY(!tracking(m_scroller));
+    for (int i = 1; i <= 8; ++i)
+        QTest::mouseMove(m_view.get(), p - QPoint(0, 12 * i));
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, p - QPoint(0, 96));
+    m_list->parentItem()->setVisible(true);
+    QCOMPARE(contentY(m_list), before);
+    QCOMPARE(count(button(5), "clicks"), 0);
+}
 
 void PressThroughTest::popupGetsPressesAtOnce_data()
 {

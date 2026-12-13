@@ -1501,6 +1501,9 @@ void PlatformScroller::itemChange(ItemChange change, const ItemChangeData &value
         if (self)
             setFilterWindow(value.window);
     }
+    // Qt Quick takes the pointer from hidden items, but the window filter would go on with it
+    if (change == ItemVisibleHasChanged && !value.boolValue && m_touch.filtered)
+        cancelTouch();
 }
 
 void PlatformScroller::syncCatcher()
