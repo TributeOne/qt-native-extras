@@ -34,6 +34,12 @@ bool editMenuOffers(EditMenuEntry entry, QObject *field)
     return !known;
 }
 
+bool editMenuTapGoesOn(const QPointF &point)
+{
+    // the rectangle by which Qt tells the same (QIOSTapRecognizer)
+    return !QGuiApplication::inputMethod()->inputItemClipRectangle().contains(point);
+}
+
 EditMenuWhileScrolling::Text EditMenuWhileScrolling::textOf(const QQuickItem *field)
 {
     return { field->inputMethodQuery(Qt::ImSurroundingText).toString(),

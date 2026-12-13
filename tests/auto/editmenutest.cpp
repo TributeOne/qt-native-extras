@@ -88,6 +88,7 @@ private slots:
     void entries_data();
     void entries();
     void entriesOfOtherObjects();
+    void tapGoesOn();
 
 private:
     void scrollTo(double y)
@@ -403,6 +404,19 @@ void EditMenuTest::entriesOfOtherObjects()
                                      EditMenuEntry::Copy, EditMenuEntry::Cut })
             QVERIFY(editMenuOffers(entry, field));
     }
+}
+
+void EditMenuTest::tapGoesOn()
+{
+    QVERIFY(!editMenuTapGoesOn({ 100, 220 })); // the field
+    QVERIFY(editMenuTapGoesOn({ 100, 190 })); // above it in the list
+    QVERIFY(editMenuTapGoesOn({ 100, 520 })); // another field
+    m_list->setProperty("contentY", 120);
+    QTRY_VERIFY(!editMenuTapGoesOn({ 100, 100 }));
+    QVERIFY(editMenuTapGoesOn({ 100, 220 }));
+    m_list->setProperty("contentY", 220); // its upper half is clipped by the list
+    QTRY_VERIFY(!editMenuTapGoesOn({ 100, 10 }));
+    QVERIFY(editMenuTapGoesOn({ 100, 100 }));
 }
 
 } // namespace NativeExtras

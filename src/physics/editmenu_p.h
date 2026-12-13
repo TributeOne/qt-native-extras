@@ -8,6 +8,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointF>
 #include <QPointer>
 #include <QString>
 
@@ -45,6 +46,11 @@ public:
 // Select stays where there is text.
 enum class EditMenuEntry { Select, SelectAll, Copy, Cut };
 bool editMenuOffers(EditMenuEntry entry, QObject *field);
+
+// Whether a tap at `point` of the focus window, which closes the open menu, also goes on to what
+// lies there: outside the focused field, as in Flutter. In the field Qt keeps it, so that it only
+// closes the menu and leaves the cursor where it is.
+bool editMenuTapGoesOn(const QPointF &point);
 
 // Qt places the system's menu once, when it opens: the field scrolls away under it. While a list
 // scrolls, the menu of a field in it is hidden. Once the list is at rest it comes back at the

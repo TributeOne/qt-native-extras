@@ -126,7 +126,8 @@ class WindowPointerFilter;
 // On iOS the menu the system shows at a text field in the list (Paste, Select) goes while the
 // list scrolls and comes back at the field's new place, as in Flutter. Once the app has a
 // scroller, the menu also leaves out, at every field, what does nothing there: Select and
-// Select All without text, Copy and Cut for a password (editmenu_p.h).
+// Select All without text, Copy and Cut for a password; and a tap outside the field that closes
+// the menu also reaches what lies there (editmenu_p.h).
 //
 // Gestures follow Flutter's arena for a Scrollable: the vertical drag recognizer competes
 // with a tap recognizer when the touch lands on a content child (`tapEnabled`) and, when

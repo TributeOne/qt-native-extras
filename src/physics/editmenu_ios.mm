@@ -9,6 +9,13 @@
 // (qiostextresponder.mm:295 and :482). That answer is asked for as before, and only a yes that
 // makes no sense at the field is turned down (editMenuOffers). The classes are found by name; if a
 // later Qt has none of that name, its menu stays as it is.
+//
+// While the menu is open, Qt's tap recognizer (QIOSTapRecognizer, qiostextinputoverlay.mm:891)
+// follows a tap anywhere to close the menu, and as it leaves cancelsTouchesInView at UIKit's YES,
+// the tap never reaches the button or row it was meant for. Qt sets no delegate on it, so one is
+// set here when the menu opens: UIKit asks it before each touch, which is the moment to say whether
+// the tap goes on (editMenuTapGoesOn). Not needed any longer once a button outside the field reacts
+// to the first tap without it.
 #include "editmenu_p.h"
 
 #include <QDebug>
@@ -24,6 +31,20 @@
 #include <utility>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+// The delegate of Qt's tap recognizer; only there to know of a touch before the recognizer does
+@interface NativeExtrasMenuTap : NSObject <UIGestureRecognizerDelegate>
+@end
+
+@implementation NativeExtrasMenuTap
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch
+{
+    const QPointF at = QPointF::fromCGPoint([touch locationInView:recognizer.view]);
+    recognizer.cancelsTouchesInView = !UIMenuController.sharedMenuController.menuVisible
+            || !NativeExtras::editMenuTapGoesOn(at);
+    return YES;
+}
+@end
 
 namespace NativeExtras {
 
@@ -71,6 +92,30 @@ void filterEntries(NSString *className)
         method_setImplementation(method, filtered);
 }
 
+void letTapsGoOn()
+{
+    static Class tapRecognizer = NSClassFromString(@"QIOSTapRecognizer");
+    static NativeExtrasMenuTap *delegate = [[NativeExtrasMenuTap alloc] init];
+    if (!tapRecognizer) {
+        qWarning("PlatformScroller: Qt's class QIOSTapRecognizer not found, a tap that closes the "
+                 "edit menu does nothing else");
+        return;
+    }
+    // Qt adds the recognizer to the view of the focus window while a text field has the focus
+    [NSNotificationCenter.defaultCenter
+            addObserverForName:UIMenuControllerWillShowMenuNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *) {
+                        QWindow *window = QGuiApplication::focusWindow();
+                        if (!window || !window->handle())
+                            return;
+                        UIView *view = (__bridge UIView *)reinterpret_cast<void *>(window->winId());
+                        for (UIGestureRecognizer *recognizer in view.gestureRecognizers) {
+                            if ([recognizer isMemberOfClass:tapRecognizer] && !recognizer.delegate)
+                                recognizer.delegate = delegate;
+                        }
+                    }];
+}
+
 class IosEditMenu : public EditMenu
 {
 public:
@@ -78,6 +123,7 @@ public:
     {
         filterEntries(@"QIOSTextInputResponder");
         filterEntries(@"QIOSTextResponder"); // of a read-only field
+        letTapsGoOn();
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         [center addObserverForName:UIMenuControllerWillHideMenuNotification object:nil queue:nil
                         usingBlock:^(NSNotification *) { m_closing = true; }];
