@@ -7,6 +7,7 @@
 #include <QLineF>
 #include <QMouseEvent>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QScopedValueRollback>
 #include <QTextBoundaryFinder>
 #include <QTimer>
@@ -20,6 +21,7 @@ namespace {
 constexpr qint64 kDoubleTapTimeout = 300; // ms, from a lift to the next touch
 constexpr double kDoubleTapSlop = 100.0;
 constexpr double kTouchSlop = 18.0;
+constexpr qint64 kLongPressTimeout = 500; // ms
 constexpr int kEchoNormal = 0; // TextInput.Normal
 
 TextRange allOf(const QString &text) { return { 0, int(text.size()) }; }
@@ -116,12 +118,37 @@ TextRange paragraphAt(const QString &text, int position)
 TextTaps::TextTaps(EditMenu *menu, QObject *parent)
     : QObject(parent), m_menu(menu), m_menuAtField(menu)
 {
+    m_hold.setSingleShot(true);
+    connect(&m_hold, &QTimer::timeout, this, &TextTaps::held);
     qGuiApp->installEventFilter(this);
 }
 
 bool TextTaps::eventFilter(QObject *watched, QEvent *event)
 {
     switch (event->type()) {
+    case QEvent::TouchBegin:
+        // a scroller that holds a press back sends it to the window again later
+        if (const auto *touch = static_cast<QTouchEvent *>(event);
+            watched->isWindowType() && touch->timestamp() != m_touchTime) {
+            m_touchTime = touch->timestamp();
+            m_touch.start();
+        }
+        break;
+    // At the window and not at the field, which does not hear of it when a list takes the finger
+    case QEvent::TouchUpdate:
+        if (m_field && watched == m_field->window())
+            slidTo(static_cast<QTouchEvent *>(event)->point(0).position());
+        break;
+    case QEvent::TouchEnd: // released() follows, unless someone else has the finger by now
+        if (watched->isWindowType())
+            m_hold.stop();
+        break;
+    case QEvent::TouchCancel:
+        if (watched->isWindowType()) {
+            m_hold.stop();
+            liftedAfterHold();
+        }
+        break;
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonRelease: {
         auto *item = qobject_cast<QQuickItem *>(watched);
@@ -160,6 +187,7 @@ void TextTaps::reset()
     m_field = nullptr;
     m_taps = 0;
     m_lifted = -1;
+    m_hold.stop();
 }
 
 void TextTaps::pressed(QQuickItem *field, const QMouseEvent *event)
@@ -172,35 +200,87 @@ void TextTaps::pressed(QQuickItem *field, const QMouseEvent *event)
     m_at = at;
     m_taps = next ? std::min(m_taps + 1, 3) : 1;
     m_lifted = -1;
-    if (m_taps < 2)
+    m_range = {};
+    m_isHeld = false;
+    m_hasSlid = false;
+    if (m_taps < 2) {
+        if (!field->hasActiveFocus() && m_touch.isValid())
+            m_hold.start(int(std::max<qint64>(0, kLongPressTimeout - m_touch.elapsed())));
         return;
+    }
     // After the field has had the event: it remembers whether something was selected before, and
     // takes the selection away at the end of the touch if so.
     QMetaObject::invokeMethod(this, [this, at] {
-        choose(at);
+        m_range = rangeAt(at, m_taps);
         select();
     }, Qt::QueuedConnection);
 }
 
 void TextTaps::released(const QMouseEvent *event)
 {
+    if (m_isHeld) {
+        liftedAfterHold();
+        return;
+    }
     if (QLineF(m_at, event->scenePosition()).length() > kTouchSlop) { // a drag
         reset();
         return;
     }
     m_lifted = qint64(event->timestamp());
-    if (m_taps < 2)
-        return;
+    if (m_taps > 1)
+        settle();
+}
+
+// The field takes the selection away as the finger lifts, if it was there before the field had the
+// press: at a tap in one, and in a field of Qt Quick Controls, which keeps the press back itself.
+void TextTaps::settle()
+{
     QMetaObject::invokeMethod(this, &TextTaps::select, Qt::QueuedConnection);
     // Qt opens or closes its menu at each tap in the field; what it does is done by then
     QTimer::singleShot(100, this, &TextTaps::openMenu);
 }
 
-void TextTaps::choose(const QPointF &at)
+void TextTaps::held()
 {
-    m_range = {};
     if (!m_field)
         return;
+    m_isHeld = true;
+    // the list must not take the finger any more
+    m_field->setKeepMouseGrab(true);
+    m_field->setKeepTouchGrab(true);
+    m_field->forceActiveFocus(Qt::MouseFocusReason);
+    m_heldWord = m_range = rangeAt(m_at, 2);
+    select();
+}
+
+void TextTaps::slidTo(const QPointF &at)
+{
+    if (!m_hasSlid && QLineF(m_at, at).length() <= kTouchSlop)
+        return;
+    m_hasSlid = true;
+    m_hold.stop();
+    if (!m_isHeld || m_heldWord.isEmpty())
+        return;
+    const TextRange word = rangeAt(at, 2);
+    m_range = { std::min(m_heldWord.start, word.start), std::max(m_heldWord.end, word.end) };
+    select();
+}
+
+void TextTaps::liftedAfterHold()
+{
+    if (!m_isHeld || !m_field)
+        return;
+    m_isHeld = false;
+    m_field->setKeepMouseGrab(false);
+    m_field->setKeepTouchGrab(false);
+    settle();
+}
+
+// what that many taps select; two and a long press take the word
+TextRange TextTaps::rangeAt(const QPointF &at, int taps) const
+{
+    if (!m_field)
+        return {};
     QGuiApplication::inputMethod()->commit(); // what is being composed is not in the text yet
     QString text;
     QMetaObject::invokeMethod(m_field, "getText", Q_RETURN_ARG(QString, text), Q_ARG(int, 0),
@@ -218,18 +298,16 @@ void TextTaps::choose(const QPointF &at)
             character = position - 1;
     }
     if (isHidden(m_field))
-        m_range = position < text.size() || m_taps == 3 ? allOf(text) : TextRange();
-    else if (m_taps == 2)
-        m_range = wordAt(text, position, character);
-    else if (m_field->property("lineCount").isValid()) // a TextEdit
-        m_range = paragraphAt(text, position);
-    else
-        m_range = allOf(text);
+        return position < text.size() || taps == 3 ? allOf(text) : TextRange();
+    if (taps == 2)
+        return wordAt(text, position, character);
+    const bool isPage = m_field->property("lineCount").isValid(); // a TextEdit
+    return isPage ? paragraphAt(text, position) : allOf(text);
 }
 
 void TextTaps::select()
 {
-    if (!m_field || m_taps < 2 || m_range.isEmpty())
+    if (!m_field || m_range.isEmpty())
         return;
     m_menuAtField.leave();
     QMetaObject::invokeMethod(m_field, "select", Q_ARG(int, m_range.start),

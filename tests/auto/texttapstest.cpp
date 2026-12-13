@@ -4,6 +4,7 @@
 #include "platformscroller.h"
 #include "texttaps_p.h"
 
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPointingDevice>
@@ -102,6 +103,17 @@ private slots:
     void mouse();
     void typedAfterwards();
     void typedAtOnce();
+    void longPress();
+    void longPressInAControl();
+    void longPressSlides();
+    void longPressWithFocus();
+    void longPressTooShort();
+    void longPressInAHiddenText();
+    void longPressBehindTheEnd();
+    void longPressBecomesADrag();
+    void longPressSlidesTooEarly();
+    void longPressTakenAway();
+    void longPressTrembles();
     void menuClosedByTheSecondTap();
 
 private:
@@ -124,6 +136,9 @@ private:
         QTest::touchEvent(m_view.get(), m_device).release(0, at);
         QTest::qWait(40);
     }
+    void press(QPoint at) { QTest::touchEvent(m_view.get(), m_device).press(0, at); }
+    void move(QPoint at) { QTest::touchEvent(m_view.get(), m_device).move(0, at); }
+    void lift(QPoint at) { QTest::touchEvent(m_view.get(), m_device).release(0, at); }
     QString selected(const char *name) const
     {
         return item(name)->property("selectedText").toString();
@@ -513,6 +528,168 @@ void TextTapsTest::menuClosedByTheSecondTap()
     m_menu.open = false;
     QCOMPARE(selected("a"), "plain");
     QTRY_VERIFY(m_menu.open);
+}
+
+// in a field without the focus: while the finger is still down, and the menu when it lifts
+void TextTapsTest::longPress()
+{
+    const QPoint place = at("a", 7);
+    QElapsedTimer since;
+    since.start();
+    press(place);
+    while (selected("a").isEmpty() && since.elapsed() < 1000)
+        QTest::qWait(5);
+    QCOMPARE(selected("a"), "plain");
+    // from the touch, though the scroller held the press back for 100 ms
+    const qint64 took = since.elapsed();
+    QVERIFY2(took >= 480 && took < 580, qPrintable(QString::number(took)));
+    QVERIFY(item("a")->hasActiveFocus());
+    QTest::qWait(150);
+    QVERIFY(!m_menu.open);
+    lift(place);
+    QTRY_VERIFY(m_menu.open);
+    QCOMPARE(selected("a"), "plain");
+    // no tap of a row
+    tap(place);
+    QTest::qWait(50);
+    QVERIFY(selected("a") != "some plain words");
+}
+
+void TextTapsTest::longPressInAControl()
+{
+    const QPoint place = at("control", 7);
+    press(place);
+    QTRY_COMPARE(selected("control"), "plain");
+    lift(place);
+    QTRY_VERIFY(m_menu.open);
+    QCOMPARE(selected("control"), "plain");
+}
+
+void TextTapsTest::longPressSlides()
+{
+    press(at("a", 7));
+    QTRY_COMPARE(selected("a"), "plain");
+    move(at("a", 13));
+    QCOMPARE(selected("a"), "plain words");
+    move(at("a", 1));
+    QCOMPARE(selected("a"), "some plain");
+    move(at("a", 7));
+    QCOMPARE(selected("a"), "plain");
+    move(at("a", 1));
+    move(at("a", 1) + QPoint(0, 200)); // nor does the list take the finger
+    QVERIFY(!m_scroller->scrolling());
+    lift(at("a", 1) + QPoint(0, 200));
+    QCOMPARE(selected("a"), "some plain");
+    QTRY_VERIFY(m_menu.open);
+}
+
+// Qt's plugin moves the cursor there
+void TextTapsTest::longPressWithFocus()
+{
+    item("a")->forceActiveFocus();
+    press(at("a", 7));
+    QTest::qWait(650);
+    QCOMPARE(selected("a"), QString());
+    lift(at("a", 7));
+}
+
+void TextTapsTest::longPressTooShort()
+{
+    press(at("a", 7));
+    QTest::qWait(350);
+    lift(at("a", 7));
+    QTest::qWait(300);
+    QCOMPARE(selected("a"), QString());
+}
+
+void TextTapsTest::longPressInAHiddenText()
+{
+    press(at("password", 1));
+    QTRY_COMPARE(item("password")->property("selectionStart").toInt(), 0);
+    move(at("password", 7));
+    QCOMPARE(item("password")->property("selectionStart").toInt(), 0);
+    QCOMPARE(item("password")->property("selectionEnd").toInt(), 9);
+    lift(at("password", 7));
+    QTest::qWait(150);
+    QVERIFY(!m_menu.open);
+}
+
+void TextTapsTest::longPressBehindTheEnd()
+{
+    const QPoint place = item("a")->mapToScene({ 350, 10 }).toPoint();
+    press(place);
+    QTRY_VERIFY(item("a")->hasActiveFocus());
+    lift(place);
+    QTest::qWait(150);
+    QCOMPARE(selected("a"), QString());
+    QVERIFY(!m_menu.open);
+}
+
+void TextTapsTest::longPressBecomesADrag()
+{
+    QPoint finger = at("page", 20);
+    press(finger);
+    QTest::qWait(150); // the field has the press
+    for (int i = 0; i < 5; ++i) {
+        QTest::qWait(8);
+        finger -= QPoint(0, 10);
+        move(finger);
+    }
+    QVERIFY(m_scroller->scrolling());
+    QTest::qWait(500);
+    QCOMPARE(selected("page"), QString());
+    QVERIFY(m_scroller->scrolling());
+    QVERIFY(!item("page")->keepMouseGrab());
+    lift(finger);
+}
+
+void TextTapsTest::longPressSlidesTooEarly()
+{
+    press(at("a", 1));
+    QTest::qWait(200);
+    move(at("a", 7)); // beside the list's direction
+    QTest::qWait(500);
+    QCOMPARE(selected("a"), QString());
+    lift(at("a", 7));
+}
+
+// by the system, before and after the word is selected
+void TextTapsTest::longPressTakenAway()
+{
+    const auto cancel = [this] {
+        QTouchEvent event(QEvent::TouchCancel, m_device);
+        QCoreApplication::sendEvent(m_view.get(), &event);
+    };
+    press(at("a", 7));
+    QTest::qWait(200);
+    cancel();
+    QTest::qWait(500);
+    QCOMPARE(selected("a"), QString());
+    lift(at("a", 7));
+    QTest::qWait(310);
+
+    press(at("b", 1));
+    QTRY_COMPARE(selected("b"), "other");
+    QVERIFY(item("b")->keepMouseGrab() && item("b")->keepTouchGrab());
+    cancel();
+    QVERIFY(!item("b")->keepMouseGrab() && !item("b")->keepTouchGrab());
+    QCOMPARE(selected("b"), "other");
+    QTRY_VERIFY(m_menu.open);
+    lift(at("b", 1));
+}
+
+// at the edge of a word
+void TextTapsTest::longPressTrembles()
+{
+    const QPoint place = at("a", 5);
+    const QPoint beside = place - QPoint(12, 0); // the space or the word before
+    press(place);
+    QTRY_COMPARE(selected("a"), "plain");
+    move(beside);
+    QCOMPARE(selected("a"), "plain");
+    lift(beside);
+    QTRY_VERIFY(m_menu.open);
+    QCOMPARE(selected("a"), "plain");
 }
 
 } // namespace NativeExtras

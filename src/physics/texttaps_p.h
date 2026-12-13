@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Derived from Flutter (https://github.com/flutter/flutter): what two and three quick taps select
-// in a text field, version 3.47.9 (rendering/editable.dart, getWordAtOffset on iOS;
-// widgets/text_selection.dart, onDoubleTapDown and onTripleTapDown; gestures/tap_and_drag.dart,
-// _TapStatusTrackerMixin).
+// Derived from Flutter (https://github.com/flutter/flutter), version 3.47.9: what two and three
+// quick taps and a long press select in a text field (rendering/editable.dart, getWordAtOffset on
+// iOS; widgets/text_selection.dart, onDoubleTapDown, onTripleTapDown and onSingleLongTapStart;
+// gestures/tap_and_drag.dart, _TapStatusTrackerMixin).
 // Copyright 2014 The Flutter Authors. All rights reserved. Used under the BSD 3-Clause
 // License, see THIRD_PARTY_NOTICES.md. The Qt integration and all changes are part of this
 // project (BSD-3-Clause, see LICENSE).
@@ -10,10 +10,12 @@
 
 #include "editmenu_p.h"
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
 #include <QString>
+#include <QTimer>
 
 class QMouseEvent;
 class QQuickItem;
@@ -42,6 +44,10 @@ TextRange paragraphAt(const QString &text, int position);
 // either selects all of it, so that the selection tells nothing about the words. A field without
 // selectByMouse is left alone. The system's handles appear by themselves, its menu is opened.
 //
+// A finger held on a word of a field without the focus gives it the focus and selects the word;
+// sliding on, it selects word by word. Where the field has the focus, Qt's plugin moves the cursor
+// instead, as Flutter does.
+//
 // It listens to the presses Qt Quick delivers to the field, so it knows only of those that reach
 // it: not of one that stops a list or that a drag takes away.
 class TextTaps : public QObject
@@ -55,9 +61,13 @@ protected:
 private:
     void pressed(QQuickItem *field, const QMouseEvent *event);
     void released(const QMouseEvent *event);
-    void choose(const QPointF &at);
+    TextRange rangeAt(const QPointF &at, int taps) const;
     void select();
+    void settle();
     void openMenu();
+    void held();
+    void slidTo(const QPointF &at);
+    void liftedAfterHold();
     void reset();
 
     EditMenu *m_menu;
@@ -67,6 +77,12 @@ private:
     QPointF m_at;                 // in the window
     qint64 m_lifted = -1;         // the event's time, -1 while the finger is down
     TextRange m_range;
+    TextRange m_heldWord;
+    bool m_isHeld = false;
+    bool m_hasSlid = false;       // it trembled only, until then
+    QTimer m_hold;
+    QElapsedTimer m_touch;        // since the finger came down; the field may get it later
+    quint64 m_touchTime = 0;      // the same touch, the event's time
     bool m_passingOn = false;
 };
 
