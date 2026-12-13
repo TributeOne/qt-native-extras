@@ -35,6 +35,7 @@ before changing it.
 | [0027](0027-touch-rate-with-the-refresh-rate.md) | The high refresh rate includes the rate of touches |
 | [0028](0028-exact-touch-positions.md) | Exact touch positions come from a gesture recognizer of our own |
 | [0029](0029-composed-layers-after-an-activation.md) | After an activation, Qt's layers go through the compositor |
+| [0030](0030-focus-moves-with-the-pages.md) | The focus moves with the pages of a `PageNavigator`, as in Flutter |
 
 ## Adding a record
 

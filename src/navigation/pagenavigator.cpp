@@ -18,8 +18,10 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QOperatingSystemVersion>
+#include <QPointer>
 #include <QQmlProperty>
 #include <QQuickWindow>
+#include <QScopedValueRollback>
 #include <QTouchEvent>
 
 #include <algorithm>
@@ -32,6 +34,7 @@ PageNavigator::PageNavigator(QQuickItem *parent) : QQuickItem(parent)
 {
     // the edge strip of pages without a scroller: see childMouseEventFilter()
     setFiltersChildMouseEvents(true);
+    setFlag(ItemIsFocusScope);
     setAcceptTouchEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
     applyPageTransition();
@@ -288,6 +291,10 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
     QQmlEngine::setObjectOwnership(frame, QQmlEngine::CppOwnership);
     frame->setParent(this);
     frame->setParentItem(this);
+    connect(frame, &QQuickItem::focusChanged, this, [this, frame](bool focus) {
+        if (focus)
+            pageTookFocus(frame);
+    });
     frame->setProperty("pageColor", m_pageColor);
     frame->setProperty("barrierColor", m_barrierColor);
 
@@ -307,6 +314,8 @@ PageNavigator::Route *PageNavigator::createRoute(QQmlComponent *component, const
     auto *slot = frame->property("slot").value<QQuickItem *>();
     page->setParentItem(slot);
     QQmlProperty(page, "anchors.fill").write(QVariant::fromValue(slot));
+    if (page->isFocusScope()) // a Page of Qt Quick Controls, say: the way to its items
+        page->setFocus(true);
 
     auto route = std::make_unique<Route>();
     Route *r = route.get();
@@ -1206,6 +1215,77 @@ void PageNavigator::frameTick(double frameTime)
     finish();
 }
 
+// _ModalScopeState's setFirstFocus (routes.dart:1137, 1166, 1691), in Qt Quick's terms: focus
+// within a scope is active only where the scope has it, and a scope remembers its item.
+void PageNavigator::focusTopPage(bool byGesture)
+{
+    const Route *top = topPresent();
+    if (!top)
+        return;
+    // after a back swipe the focus stays where releaseFocus() put it
+    if (byGesture && hasActiveFocus())
+        return;
+    m_focusReleased = false;
+    {
+        const QScopedValueRollback<bool> own(m_movingFocus, true); // also while a swipe ends
+        top->frame->setFocus(true);
+    }
+    if (byGesture || hasFocus())
+        return;
+    // Without focus: true at the navigator, a page's item that asks for the focus took it where
+    // nothing else had it, when the pages were no scopes.
+    const QQuickItem *wish = top->frame;
+    while (wish->isFocusScope() && wish->scopedFocusItem())
+        wish = wish->scopedFocusItem();
+    const QQuickItem *scope = parentItem();
+    while (scope && !scope->isFocusScope() && scope->parentItem())
+        scope = scope->parentItem();
+    if (!wish->isFocusScope() && scope && !scope->scopedFocusItem())
+        setFocus(true);
+}
+
+// While a user gesture moves the pages none of them can have the focus (canRequestFocus,
+// routes.dart:1220), so the keyboard closes as the gesture begins. Nothing gives the focus back
+// when it ends, in Flutter neither: it stays with the navigator until a page comes or goes by
+// itself or the user taps a field. The page's scope still knows its item.
+void PageNavigator::releaseFocus()
+{
+    QQuickItem *page = scopedFocusItem();
+    if (page && hasActiveFocus()) {
+        m_focusReleased = true;
+        page->setFocus(false);
+    }
+}
+
+// A page that is covered, that leaves or that a gesture moves may ask for the focus: a field in
+// it does when an answer arrives, and a Qt Quick Controls popup gives it back, as it closes, to
+// the field that had it before. The page only notes its item, and the focus goes back to where it
+// was.
+void PageNavigator::pageTookFocus(QQuickItem *frame)
+{
+    const Route *top = topPresent();
+    if (!top || m_movingFocus)
+        return;
+    const bool gesture = userGestureInProgress();
+    if (top->frame == frame && !gesture) {
+        m_focusReleased = false;
+        return;
+    }
+    // Outside the navigator: forceActiveFocus(), which got us here, is on its way up through the
+    // scopes and takes the focus from there next.
+    QQuickItem *outside = window() ? window()->activeFocusItem() : nullptr;
+    if (outside && outside != this && !isAncestorOf(outside)) {
+        QMetaObject::invokeMethod(this, [this, outside = QPointer<QQuickItem>(outside)] {
+            if (outside && outside->isVisible() && outside->isEnabled() && hasActiveFocus())
+                outside->forceActiveFocus();
+        }, Qt::QueuedConnection);
+    }
+    if (gesture || m_focusReleased)
+        frame->setFocus(false);
+    else
+        top->frame->setFocus(true);
+}
+
 void PageNavigator::finish()
 {
     // the upper page goes first: it may use what a lower one owns
@@ -1246,13 +1326,19 @@ void PageNavigator::finish()
     const bool depthDiffers = d != m_lastDepth;
     const bool currentDiffers = current != m_lastCurrent;
     const bool gestureDiffers = gesture != m_lastGesture;
+    const bool gestureBegins = gesture && !m_lastGesture;
+    const bool byGesture = gesture || m_lastGesture;
     m_lastDepth = d;
     m_lastCurrent = current;
     m_lastGesture = gesture;
     if (depthDiffers)
         emit depthChanged();
-    if (currentDiffers)
+    if (gestureBegins)
+        releaseFocus();
+    if (currentDiffers) {
+        focusTopPage(byGesture);
         emit currentItemChanged();
+    }
     if (transitionDiffers)
         emit transitionChanged(transition.top, transition.below, transition.routes, transition.running);
     if (gestureDiffers)

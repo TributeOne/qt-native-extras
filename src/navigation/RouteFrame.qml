@@ -18,7 +18,7 @@ import QtQuick.Effects
 // (Flutter's FadeTransition, Transform.scale and ClipRRect around the page), and shows the
 // page color behind a page that fades while the route above it moves (the ColoredBox of
 // FadeForwardsPageTransitionsBuilder).
-Item {
+FocusScope {
     id: frame
 
     property real pageX: 0

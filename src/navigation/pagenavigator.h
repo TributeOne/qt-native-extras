@@ -108,6 +108,15 @@ class PlatformScroller;
 //   400 ms; canceled, it returns in 450 ms times the progress. Not during a transition:
 //   then there is no preview and the back is a plain pop.
 //
+// Focus: the navigator and every page are focus scopes. A new top page gets the focus when it
+// begins to come in, and within it the item that had it last or asks for it (focus: true); the
+// page below gets it back when a pop begins, in the same item, so its keyboard opens again. A
+// back swipe takes it from the pages as it begins, and none gets it back when the swipe ends.
+// A page that is covered cannot take it: what it asks for is noted for when it is back.
+// Only where the navigator has the focus itself: a field beside it or a dialog keeps it. An app
+// sets focus: true on the navigator, also on one inside a page; without that the navigator takes
+// the focus only for a page that asks for it, and if nothing else around it has it.
+//
 // The system's own back (Android's back gesture, button and key; systemback_p.h) pops the
 // top page with either transition. Where the system previews a back gesture and the
 // transition is SlideTransition, its progress moves the top page like a finger in the edge
@@ -347,6 +356,9 @@ private:
     // properties and the clock subscription
     void finish();
     void layout();
+    void focusTopPage(bool byGesture);
+    void releaseFocus();
+    void pageTookFocus(QQuickItem *frame);
 
     QQmlComponent *m_initialPage = nullptr;
     QVariantMap m_initialProperties;
@@ -357,6 +369,8 @@ private:
     std::vector<std::unique_ptr<Route>> m_routes;
     int m_nextId = 1;
     int m_userGestures = 0;
+    bool m_focusReleased = false; // by a gesture, and no page has had it since
+    bool m_movingFocus = false;
     int m_lastDepth = 0;
     QQuickItem *m_lastCurrent = nullptr;
     bool m_lastGesture = false;

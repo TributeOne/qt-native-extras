@@ -174,6 +174,12 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Gui NativeExtras::Core)
     add_test(NAME touchactivity COMMAND NativeExtrasTouchActivityTest -platform offscreen)
 
+    # Which page of a PageNavigator gets the keys; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasFocusTest focustest.cpp)
+    target_link_libraries(NativeExtrasFocusTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Navigation)
+    add_test(NAME focus COMMAND NativeExtrasFocusTest -platform offscreen)
+
     # When Qt's layers are not opaque, for the first pictures after an activation; runs on
     # the offscreen platform.
     qt_add_executable(NativeExtrasComposedLayersTest composedlayerstest.cpp)
