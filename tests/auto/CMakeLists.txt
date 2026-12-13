@@ -114,6 +114,12 @@ if(NOT IOS AND NOT ANDROID)
     add_test(NAME scrollerlifetime
         COMMAND NativeExtrasScrollerLifetimeTest -platform offscreen)
 
+    # The system's edit menu while a list scrolls; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasEditMenuTest editmenutest.cpp)
+    target_link_libraries(NativeExtrasEditMenuTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Physics)
+    add_test(NAME editmenu COMMAND NativeExtrasEditMenuTest -platform offscreen)
+
     # PlatformScroller on content that fits into its list (alwaysScrollable); runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasShortContentTest shortcontenttest.cpp)

@@ -9,6 +9,7 @@
 
 #include "platformscroller.h"
 
+#include "editmenu_p.h"
 #include "frameclock.h"
 #include "framelog.h"
 #include "pressrival_p.h"
@@ -98,7 +99,8 @@ private:
     PlatformScroller *m_scroller;
 };
 
-PlatformScroller::PlatformScroller(QQuickItem *parent) : QQuickItem(parent)
+PlatformScroller::PlatformScroller(QQuickItem *parent)
+    : QQuickItem(parent), m_editMenu(std::make_unique<EditMenuWhileScrolling>())
 {
     setAcceptTouchEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
@@ -509,6 +511,8 @@ bool PlatformScroller::setPixels(double pixels)
     if (!self)
         return false;
     m_writing = wasWriting;
+    if (scrolling())
+        m_editMenu->scrolled(m_target);
     if (m_movedWhileWriting && this->pixels() != pixels)
         foreignMove();
     return !self.isNull();
@@ -712,6 +716,8 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
     if (wasScrolling != scrolling()) {
         emit scrollingChanged();
         syncIndicators();
+        if (!scrolling())
+            m_editMenu->scrollEnded(m_target);
     }
     // ScrollPosition.beginActivity: leaving a scrolling activity for one that is not sends
     // a ScrollEndNotification; only a drag's carries the finger's velocity

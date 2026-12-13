@@ -23,6 +23,7 @@
 
 namespace NativeExtras {
 
+class EditMenuWhileScrolling;
 class PlatformScrollerAttached;
 class PressCatcher;
 class StretchTransform;
@@ -121,6 +122,9 @@ class WindowPointerFilter;
 //
 // tapEnabled and tapped() do not apply in this mode; the edge strip, hitShift,
 // cancelTouch() and the wheel behave as without it.
+//
+// On iOS the menu the system shows at a text field in the list (Paste, Select) goes while the
+// list scrolls and comes back at the field's new place, as in Flutter (editmenu_p.h).
 //
 // Gestures follow Flutter's arena for a Scrollable: the vertical drag recognizer competes
 // with a tap recognizer when the touch lands on a content child (`tapEnabled`) and, when
@@ -325,6 +329,7 @@ private:
     friend class ShortContentTest;
     friend class ExactTouchTest;
     friend class FlingStartTest;
+    friend class EditMenuTest;
     friend class PressCatcher;
     friend class WindowPointerFilter;
     enum class Activity { Idle, Hold, Drag, Ballistic };
@@ -475,6 +480,7 @@ private:
 
     Physics m_physics = Platform;
     bool m_alwaysScrollable = true;
+    std::unique_ptr<EditMenuWhileScrolling> m_editMenu; // the menu of a text field in the list
     flutter::StretchController m_stretch;
     int m_stretchSerial = 0;             // the animation m_stretchStart belongs to
     double m_stretchStart = qQNaN();     // frame time of its t = 0, NaN: the next frame
