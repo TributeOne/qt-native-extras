@@ -16,6 +16,9 @@ public:
     virtual ~PressRival() = default;
     // whether a touch that begins at scenePos may be taken by this item
     virtual bool mayTakePressAt(QPointF scenePos) const = 0;
+    // whether the edge strip a PlatformScroller has for this item (setEdgeGesture) may take a
+    // touch that begins now
+    virtual bool edgeStripFree() const { return true; }
 };
 
 } // namespace NativeExtras

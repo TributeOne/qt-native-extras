@@ -874,7 +874,8 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
 {
     if (!m_target || m_touch.state != Touch::None)
         return false; // one finger at a time
-    const bool inStrip = inEdgeStrip(pos);
+    const auto *host = qobject_cast<PressRival *>(m_edgeReference.data());
+    const bool inStrip = inEdgeStrip(pos) && (!host || host->edgeStripFree());
     // the route ignores pointers: only the edge strip, which then is alone in the arena
     if (m_contentIgnored && !inStrip)
         return false;

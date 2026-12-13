@@ -165,10 +165,59 @@ bool PageNavigator::isFirst(const Route *r) const
     return false;
 }
 
-// PopScope.canPop, as ModalRoute.popDisposition asks it
-bool PageNavigator::mayPop(const Route *r) const
+// a navigator the user sees in the route's page
+template<typename Predicate>
+const PageNavigator *PageNavigator::findInner(const Route *r, Predicate predicate) const
 {
-    return !r->attached || r->attached->canPop();
+    const SystemBack *back = SystemBack::instance();
+    if (!back)
+        return nullptr;
+    for (const PageNavigator *inner : back->navigators()) {
+        if (inner->isVisible() && inner->isEnabled() && r->page->isAncestorOf(inner)
+            && predicate(inner)) {
+            return inner;
+        }
+    }
+    return nullptr;
+}
+
+// PopScope.canPop, as ModalRoute.popDisposition asks it: the page that says no to popping the
+// route, its own or one in a navigator inside it
+PageNavigatorAttached *PageNavigator::refusing(const Route *r) const
+{
+    if (r->attached && !r->attached->canPop())
+        return r->attached;
+    PageNavigatorAttached *page = nullptr;
+    findInner(r, [&page](const PageNavigator *inner) {
+        const Route *top = inner->topPresent();
+        page = top ? inner->refusing(top) : nullptr;
+        return page != nullptr;
+    });
+    return page;
+}
+
+// Whether a navigator inside the route's page is in the way of its back swipe: one that can go
+// back itself, with its strip over this one, or one whose page says no. Asked for each touch and
+// not kept: it also depends on where the other navigator lies.
+bool PageNavigator::innerGoesFirst(const Route *r) const
+{
+    const QRectF strip(0, 0, m_edgeWidth, height());
+    return findInner(r, [this, &strip](const PageNavigator *inner) {
+        const Route *top = inner->topPresent();
+        if (!top)
+            return false;
+        if (inner->refusing(top))
+            return true;
+        const QRectF other(0, 0, std::min(inner->m_edgeWidth, inner->width()), inner->height());
+        return !inner->isFirst(top) && strip.intersects(inner->mapRectToItem(this, other));
+    });
+}
+
+// for the scroller of the top page (PressRival)
+bool PageNavigator::edgeStripFree() const
+{
+    const Route *r = topPresent();
+    return !r || !innerGoesFirst(r);
 }
 
 int PageNavigator::depth() const
@@ -332,8 +381,8 @@ void PageNavigator::popAbove(const Route *keep, bool immediate)
 bool PageNavigator::goBack()
 {
     const Route *r = topPresent();
-    if (r && !mayPop(r)) {
-        emit r->attached->popRefused();
+    if (PageNavigatorAttached *page = r ? refusing(r) : nullptr) {
+        emit page->popRefused();
         return false;
     }
     return pop();
@@ -620,7 +669,8 @@ void PageNavigator::settleGesture(Route *r, bool forward)
 {
     r->gesture = false;
     const bool isCurrent = r == topPresent();
-    const bool refused = !forward && isCurrent && !mayPop(r);
+    const QPointer<PageNavigatorAttached> refused
+            = !forward && isCurrent ? refusing(r) : nullptr;
     if (refused)
         forward = true;
     if (forward) {
@@ -643,7 +693,7 @@ void PageNavigator::settleGesture(Route *r, bool forward)
     }
     armTickers();
     if (refused)
-        emit r->attached->popRefused(); // last: a handler may remove the page
+        emit refused->popRefused(); // last: a handler may remove the page
 }
 
 // ---------------------------------------------------------------- the system's back
@@ -653,7 +703,7 @@ void PageNavigator::settleGesture(Route *r, bool forward)
 bool PageNavigator::canHandleSystemBack() const
 {
     const Route *r = topPresent();
-    return m_completed && r && (!isFirst(r) || !mayPop(r));
+    return m_completed && r && (!isFirst(r) || refusing(r));
 }
 
 void PageNavigator::updateSystemBack()
@@ -745,7 +795,8 @@ void PageNavigator::settlePreview(Route *r, bool commit)
 {
     r->gesture = false;
     const bool isCurrent = r == topPresent();
-    const bool refused = commit && isCurrent && !mayPop(r); // as in settleGesture()
+    const QPointer<PageNavigatorAttached> refused // as in settleGesture()
+            = commit && isCurrent ? refusing(r) : nullptr;
     if (refused)
         commit = false;
     if (commit) {
@@ -779,7 +830,7 @@ void PageNavigator::settlePreview(Route *r, bool commit)
     }
     armTickers();
     if (refused)
-        emit r->attached->popRefused();
+        emit refused->popRefused();
 }
 
 // The system decided for the back: the page the gesture moved goes on from where it is,
@@ -812,7 +863,8 @@ void PageNavigator::systemBackInvoked()
 // own animation completed, and the page does not refuse
 bool PageNavigator::popGestureEnabled(const Route *r) const
 {
-    return !isFirst(r) && mayPop(r) && r->controller.status() == Status::Completed;
+    return !isFirst(r) && r->attached && r->attached->canPop()
+            && r->controller.status() == Status::Completed;
 }
 
 // popGestureEnabled, plus a running push (deliberate deviation, see the header). Never with
@@ -822,7 +874,8 @@ bool PageNavigator::edgeGestureEnabled(const Route *r) const
 {
     if (fade())
         return false;
-    return popGestureEnabled(r) || (!isFirst(r) && mayPop(r) && pushGrabbable(r));
+    return popGestureEnabled(r)
+            || (!isFirst(r) && r->attached && r->attached->canPop() && pushGrabbable(r));
 }
 
 // The route whose strip a touch at `pos` (in this item) reaches and that has no scroller
@@ -837,7 +890,8 @@ PageNavigator::Route *PageNavigator::edgeRouteAt(QPointF pos) const
         if (r->removed)
             continue;
         if (edgeGestureEnabled(r))
-            return r->scroller ? nullptr : r; // a scroller has the strip in its arena
+            // a scroller has the strip in its arena, and asks edgeStripFree()
+            return r->scroller || innerGoesFirst(r) ? nullptr : r;
         if (r->controller.status() != Status::Reverse)
             return nullptr;
     }
@@ -889,7 +943,7 @@ bool PageNavigator::edgeMove(QPointF scene, double timestamp)
     if (std::abs(m_edgeTouch.pendingX) > kTouchSlop) {
         const Route *r = find(m_edgeTouch.route);
         // the route may have changed since the touch down (popped by a button, a pop ended)
-        if (!r || r->gesture || !edgeGestureEnabled(r)) {
+        if (!r || r->gesture || !edgeGestureEnabled(r) || innerGoesFirst(r)) {
             m_edgeTouch.state = EdgeTouch::None;
             return false;
         }

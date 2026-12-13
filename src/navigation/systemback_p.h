@@ -48,6 +48,7 @@ public:
 
     void add(PageNavigator *navigator);
     void remove(PageNavigator *navigator);
+    const QList<PageNavigator *> &navigators() const { return m_navigators; }
     // a navigator is in this window now
     void watch(const QQuickWindow *window);
     // a navigator began or stopped to qualify as a target

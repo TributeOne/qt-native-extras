@@ -155,6 +155,12 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Navigation)
     add_test(NAME pagestack COMMAND NativeExtrasPageStackTest -platform offscreen)
 
+    # A PageNavigator in a page of another one; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasNestedTest nestedtest.cpp)
+    target_link_libraries(NativeExtrasNestedTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
+    add_test(NAME nested COMMAND NativeExtrasNestedTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)

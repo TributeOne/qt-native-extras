@@ -83,6 +83,13 @@ class PlatformScroller;
 //   page. The page needs nothing for this.
 // Popped routes stay visible until their animation ends.
 //
+// A navigator inside a page of another one: the innermost one that can go back does, so the outer
+// one's strip rests while the inner one shows a page above its first and has its strip there too,
+// even if it covers only a part of the outer one's height. A page inside that refuses (canPop)
+// keeps the outer page as well, wherever the inner navigator lies. In Flutter the inner strip wins
+// the arena likewise, but only a NavigatorPopHandler around the inner navigator makes its "no"
+// count outside. Navigators that are hidden or disabled do not count.
+//
 // FadeTransition (MaterialPageRoute on Android: PredictiveBackPageTransitionsBuilder, which
 // draws FadeForwardsPageTransitionsBuilder's transition unless a back gesture runs):
 //
@@ -199,6 +206,7 @@ protected:
     // the edge strip of pages without a scroller (see above)
     bool childMouseEventFilter(QQuickItem *item, QEvent *event) override;
     bool mayTakePressAt(QPointF scenePos) const override;
+    bool edgeStripFree() const override;
     void touchEvent(QTouchEvent *event) override;
     void touchUngrabEvent() override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -263,7 +271,10 @@ private:
     Route *topPresent() const;
     Route *presentBelow(const Route *r) const;
     bool isFirst(const Route *r) const;
-    bool mayPop(const Route *r) const;
+    PageNavigatorAttached *refusing(const Route *r) const;
+    template<typename Predicate>
+    const PageNavigator *findInner(const Route *r, Predicate predicate) const;
+    bool innerGoesFirst(const Route *r) const;
     bool linear() const { return m_userGestures > 0; }
     double trainValue(int id) const;
     Status trainStatus(int id) const;
@@ -391,6 +402,7 @@ class PageNavigatorAttached : public QObject
     // - The back swipe does not start then; the touch stays with the page.
     // - The system's back (Android) and the back button of an AppShell's bar keep the page and
     //   send popRefused(). On a first page a system back then does not leave the app.
+    // - In a navigator inside a page of another one, that page stays too.
     // - Code is not asked: PageNavigator's pop(), popTo() and popToRoot() work as always. A back
     //   button of the app's own has to look at canPop itself.
     // Deliberate deviation from Flutter: when canPop turns false while a finger or the system's
