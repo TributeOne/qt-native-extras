@@ -123,6 +123,9 @@ class PageNavigator : public QQuickItem, public PressRival
     Q_PROPERTY(QQuickItem *currentItem READ currentItem NOTIFY currentItemChanged)
     // Navigator.userGestureInProgress: a back swipe or its release animation runs
     Q_PROPERTY(bool userGestureInProgress READ userGestureInProgress NOTIFY userGestureInProgressChanged)
+    // whether pages move or a user gesture holds one: from the start of a push, a pop or a back
+    // swipe until all pages are at rest (the last value of transitionChanged)
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged FINAL)
     // how the pages move (see above); a change during a user gesture applies when it ends
     Q_PROPERTY(PageTransition pageTransition READ pageTransition WRITE setPageTransition
                NOTIFY pageTransitionChanged FINAL)
@@ -148,6 +151,7 @@ public:
     // bar outside the navigator mirrors (NativeExtras.Shell)
     QList<QQuickItem *> pages() const;
     bool userGestureInProgress() const { return m_userGestures > 0; }
+    bool running() const { return m_transition.running; }
     PageTransition pageTransition() const { return m_pageTransition; }
     void setPageTransition(PageTransition transition);
 
@@ -170,6 +174,7 @@ signals:
     void depthChanged();
     void currentItemChanged();
     void userGestureInProgressChanged();
+    void runningChanged();
     void pageTransitionChanged();
     // the back swipe decided to pop the route (navigator.pop in dragEnd); an app
     // with a native navigation bar pops that here. Not emitted for pop().

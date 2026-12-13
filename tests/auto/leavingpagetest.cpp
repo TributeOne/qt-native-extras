@@ -10,6 +10,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickView>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <memory>
@@ -54,6 +55,7 @@ private slots:
     void fingerDownBeforeThePop();
     void duringABackSwipe();
     void scrollerTheNavigatorDoesNotKnow();
+    void running();
 
 private:
     void press(bool touch, QPoint at);
@@ -270,6 +272,42 @@ Item {
     QCOMPARE(contentY(), before);
     release(true, at);
     QCOMPARE(third->property("clicks").toInt(), 1);
+}
+
+// from the start of a push, a pop or a back swipe until the pages are at rest
+void LeavingPageTest::running()
+{
+    const auto running = [this] { return m_navigator->property("running"); };
+    QSignalSpy changed(m_navigator.get(), SIGNAL(runningChanged()));
+    QVERIFY(changed.isValid());
+    QCOMPARE(running(), QVariant(false)); // pushed without an animation
+
+    QQuickItem *third = m_navigator->push(m_page.get());
+    QCOMPARE(running(), QVariant(true));
+    QCOMPARE(changed.count(), 1);
+    QTRY_COMPARE(running(), QVariant(false));
+    QCOMPARE(third->mapToScene({}).x(), 0.0);
+    QCOMPARE(changed.count(), 2); // once each, not with every frame
+
+    QVERIFY(m_navigator->pop());
+    QCOMPARE(running(), QVariant(true));
+    QTRY_COMPARE(running(), QVariant(false));
+    QCOMPARE(m_second->mapToScene({}).x(), 0.0);
+    QCOMPARE(changed.count(), 4);
+
+    QPoint at(8, 300);
+    press(true, at);
+    for (int i = 0; i < 8; ++i) {
+        QTest::qWait(8);
+        at += QPoint(12, 0);
+        QTest::touchEvent(m_view.get(), m_device).move(0, at);
+    }
+    QTest::qWait(60); // the finger rests: no animation, but the page is not at rest
+    QCOMPARE(running(), QVariant(true));
+    release(true, at);
+    QCOMPARE(running(), QVariant(true));
+    QTRY_COMPARE(running(), QVariant(false));
+    QCOMPARE(changed.count(), 6);
 }
 
 } // namespace NativeExtras

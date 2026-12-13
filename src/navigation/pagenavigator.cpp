@@ -1133,6 +1133,7 @@ void PageNavigator::finish()
     }
     const bool transitionDiffers = transition.top != m_transition.top || transition.below != m_transition.below
             || transition.routes != m_transition.routes || transition.running != m_transition.running;
+    const bool runningDiffers = transition.running != m_transition.running;
     m_transition = transition;
     const int d = depth();
     QQuickItem *current = currentItem();
@@ -1151,6 +1152,8 @@ void PageNavigator::finish()
         emit transitionChanged(transition.top, transition.below, transition.routes, transition.running);
     if (gestureDiffers)
         emit userGestureInProgressChanged();
+    if (runningDiffers)
+        emit runningChanged();
     updateSystemBack();
 }
 
