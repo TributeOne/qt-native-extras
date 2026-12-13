@@ -20,6 +20,9 @@ endif()
 qt_add_library(NativeExtrasGalleryQml STATIC)
 qt_add_qml_module(NativeExtrasGalleryQml
     URI NativeExtrasGallery
+    # not the default, <binary dir>/NativeExtrasGallery: on Linux that is where the program
+    # itself goes
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qml/NativeExtrasGallery"
     QML_FILES
         Main.qml
         PageEntry.qml
@@ -55,7 +58,7 @@ target_link_libraries(NativeExtrasGallery PRIVATE
 # Where the app's deployment tools find the QML modules it imports (Android's package tool
 # reads this from the app's target, not from the library that has the QML files).
 set_target_properties(NativeExtrasGallery PROPERTIES
-    QT_QML_IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH};${CMAKE_CURRENT_BINARY_DIR}")
+    QT_QML_IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH};${CMAKE_CURRENT_BINARY_DIR}/qml")
 
 # Pass your own on the command line: -DNATIVEEXTRAS_GALLERY_BUNDLE_ID=com.yourdomain.gallery
 set(NATIVEEXTRAS_GALLERY_BUNDLE_ID "com.example.nativeextras.gallery" CACHE STRING

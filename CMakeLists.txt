@@ -32,8 +32,8 @@ if(NATIVEEXTRAS_BUILD_SCENARIOS AND NOT NATIVEEXTRAS_BUILD_EXAMPLES)
 endif()
 
 # ShaderTools: a build tool only (qt_add_shaders in src/shell), nothing an app links
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick ShaderTools)
-qt_standard_project_setup(REQUIRES 6.8)
+find_package(Qt6 6.11 REQUIRED COMPONENTS Quick ShaderTools)
+qt_standard_project_setup(REQUIRES 6.11)
 
 if(IOS)
     # The iOS backends are Objective-C++ and Swift. CMake wants a language enabled in the
@@ -171,7 +171,7 @@ add_subdirectory(src/background)
 add_subdirectory(src/shell)
 
 if(NATIVEEXTRAS_BUILD_EXAMPLES)
-    find_package(Qt6 6.8 REQUIRED COMPONENTS QuickControls2) # the gallery's own pages
+    find_package(Qt6 6.11 REQUIRED COMPONENTS QuickControls2) # the gallery's own pages
 endif()
 
 if(IOS AND (NATIVEEXTRAS_BUILD_TESTS OR NATIVEEXTRAS_BUILD_EXAMPLES))

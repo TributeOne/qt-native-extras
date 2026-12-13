@@ -217,8 +217,8 @@ Things to know:
   Flutter's `MaterialPageRoute` on iOS.
 - With `AppShell`, the pages fill the whole window and the bars lie over them: give lists
   `topMargin: AppShell.topInset` and `bottomMargin: AppShell.bottomInset`, and on iOS
-  and Android set the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint`
-  (Qt 6.9 or later). See `examples/gallery/Main.qml`.
+  and Android set the window's `flags` to `Qt.Window | Qt.ExpandedClientAreaHint`.
+  See `examples/gallery/Main.qml`.
 - Android: the system's back pops the `PageNavigator`. For the gesture's preview the app
   enables the system's back callbacks in its `AndroidManifest.xml` and calls
   `nativeextras_add_android_classes(<target>)` in CMake. See
@@ -239,7 +239,7 @@ Things to know:
 
 ## Build and test
 
-Requirements: Qt 6.8 or later with the Qt Shader Tools module (developed with 6.11.3),
+Requirements: Qt 6.11 or later with the Qt Shader Tools module (developed with 6.11.3),
 CMake 3.21 or later, Ninja,
 Python 3; for iOS, Xcode; for Android, the Android SDK and NDK and a JDK. The paths below
 assume Qt in `~/Qt/6.11.3`.
@@ -296,6 +296,19 @@ open build-macos/examples/gallery/NativeExtrasGallery.app
 
 On macOS it uses the Qt Quick backend of the shell. Its Media page plays test tones and
 shows them in the system's Now Playing (`tests/manual/media.md` lists what to check).
+
+### Linux
+
+```sh
+~/Qt/6.11.3/gcc_64/bin/qt-cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux
+QT_QPA_PLATFORM=offscreen ctest --test-dir build-linux
+```
+
+Qt needs the headers of OpenGL and xkbcommon there (Debian: `libgl-dev`, `libxkbcommon-dev`).
+The modules build and their tests pass there with Qt 6.11.0 and 6.11.3 (Debian 13 on arm64,
+without a display). The gallery was built, but not looked at. Shell and Background have no
+native part on Linux, and `MediaSession` does nothing there.
 
 ### iOS (device build)
 

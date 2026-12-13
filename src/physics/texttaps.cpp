@@ -58,17 +58,9 @@ bool isSelectableText(const QQuickItem *item)
 int positionAt(QQuickItem *field, const QPointF &point)
 {
     int position = 0;
-    if (field->metaObject()->indexOfMethod("positionAt(qreal,qreal)") >= 0) {
-        QMetaObject::invokeMethod(field, "positionAt", Q_RETURN_ARG(int, position),
-                                  Q_ARG(qreal, point.x()), Q_ARG(qreal, point.y()));
-        return position;
-    }
-    // before Qt 6.11 TextInput has it for QML only
-    QVariant answer;
-    QMetaObject::invokeMethod(field, "inputMethodQuery", Q_RETURN_ARG(QVariant, answer),
-                              Q_ARG(Qt::InputMethodQuery, Qt::ImCursorPosition),
-                              Q_ARG(QVariant, point));
-    return answer.toInt();
+    QMetaObject::invokeMethod(field, "positionAt", Q_RETURN_ARG(int, position),
+                              Q_ARG(qreal, point.x()), Q_ARG(qreal, point.y()));
+    return position;
 }
 
 QRectF cursorAt(QQuickItem *field, int position)

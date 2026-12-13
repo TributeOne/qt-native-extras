@@ -18,6 +18,9 @@ qt_add_executable(NativeExtrasTestHost main.cpp)
 
 qt_add_qml_module(NativeExtrasTestHost
     URI NativeExtrasTestHost
+    # not the default, <binary dir>/NativeExtrasTestHost: on Linux that is where the program
+    # itself goes
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qml/NativeExtrasTestHost"
     QML_FILES Main.qml
     SOURCES testdriver.h testdriver.cpp physicstest.h physicstest.cpp routetest.h routetest.cpp
         testshellbackend.h
@@ -26,9 +29,7 @@ qt_add_qml_module(NativeExtrasTestHost
 
 # routetest.cpp reports touches like a platform plugin does (QWindowSystemInterface), as
 # Qt's own tests do; that interface is private API of Qt Gui
-if(Qt6_VERSION VERSION_GREATER_EQUAL 6.10)
-    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
-endif()
+find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 
 target_link_libraries(NativeExtrasTestHost PRIVATE
     Qt6::Quick

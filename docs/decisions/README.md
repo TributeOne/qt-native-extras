@@ -39,6 +39,7 @@ before changing it.
 | [0031](0031-composed-layers-with-the-keyboard.md) | While the keyboard comes or goes, Qt's layers go through the compositor, too |
 | [0032](0032-sideways-lists-compete.md) | A list that scrolls sideways in a `PlatformScroller`'s content competes for the finger |
 | [0033](0033-refused-swipes-are-told.md) | A page hears of a back swipe it refuses |
+| [0034](0034-qt-6-11-minimum.md) | Qt 6.11 is the oldest version |
 
 ## Adding a record
 

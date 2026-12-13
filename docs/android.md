@@ -9,8 +9,7 @@ run on a real device or on an older Android yet.
 
 ## Edge to edge
 
-Set the window's flags to `Qt.Window | Qt.ExpandedClientAreaHint` (Qt 6.9 or later), as on
-iOS. The window then extends under the status bar and the gesture bar, and `AppShell`
+Set the window's flags to `Qt.Window | Qt.ExpandedClientAreaHint`, as on iOS. The window then extends under the status bar and the gesture bar, and `AppShell`
 reports what its bars cover through the same `topInset` and `bottomInset`: the Qt Quick
 backend's tool bar grows by the status bar's height and its tab bar by the gesture bar's.
 An app that targets Android 15 or later is drawn edge to edge by the system in any case;

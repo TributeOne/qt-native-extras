@@ -94,14 +94,12 @@ private slots:
             return;
         qreal top = 0;
         qreal bottom = 0;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
         if (const QQuickWindow *window = shell()->window()) {
             const QMargins margins = window->safeAreaMargins();
             const QRectF rect = shell()->mapRectToScene(shell()->boundingRect());
             top = qMax(0.0, margins.top() - rect.top());
             bottom = qMax(0.0, margins.bottom() - (window->height() - rect.bottom()));
         }
-#endif
         m_bars->setProperty("safeTop", top);
         m_bars->setProperty("safeBottom", bottom);
         updateStatusBar();
@@ -120,13 +118,11 @@ private:
         if (m_window)
             m_window->disconnect(this);
         m_window = shell()->window();
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
         if (m_window) {
             connect(m_window, &QWindow::safeAreaMarginsChanged, this,
                     &QuickShellBackend::updateSafeArea);
             connect(m_window, &QWindow::heightChanged, this, &QuickShellBackend::updateSafeArea);
         }
-#endif
         updateSafeArea();
     }
 

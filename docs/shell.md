@@ -136,7 +136,7 @@ Notes:
 | Accessory | `UITabAccessory` (`bottomAccessory`), drawn in the system's glass | a row above the tab bar |
 | Look | the system's (Liquid Glass) | the application's Qt Quick Controls style and palette; no imitation of a native look, no blur |
 | Scroll edge effect | the system's over the Qt content on iOS 27 or later; drawn by Qt Quick on iOS 26 | none: the bars are opaque |
-| Insets | from UIKit's safe area, the accessory, the search field and the keyboard | the bars' heights; they pad for the window's safe area (Qt 6.9 or later) |
+| Insets | from UIKit's safe area, the accessory, the search field and the keyboard | the bars' heights; they pad for the window's safe area |
 
 `backend: AppShell.Native` on a system without native bars uses the Qt Quick backend;
 `activeBackend` says which one runs. Switching the backend at run time is supported: the
@@ -363,8 +363,8 @@ These come from the experiment the backend was taken from
 (https://github.com/TributeOne/qt-native-ios-shell, `docs/findings.md`, measured on an
 iPhone 15 Pro Max with iOS 27.0.1 and Qt 6.11.3).
 
-- **The window must extend under the system bars** (`Qt.ExpandedClientAreaHint`, Qt 6.9
-  or later) and the shell must fill it. The bars lie over the Qt view; the glass shows the
+- **The window must extend under the system bars** (`Qt.ExpandedClientAreaHint`)
+  and the shell must fill it. The bars lie over the Qt view; the glass shows the
   Qt content below it.
 - **Touches**: the tab bar controller covers the whole screen. Its host view returns
   `nil` from `hitTest` unless the touch lands in a bar or a control, so everything else
