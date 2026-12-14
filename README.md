@@ -180,6 +180,8 @@ Things to know:
   that takes no input: the scroller only looks at where the press lies. A control with
   its own horizontal gesture in a row (a `Slider`, an item swiped sideways) needs the mark
   too; without it the list takes a fast horizontal swipe.
+- The mouse drags neither a list nor pages, as in Flutter: it clicks, selects text and moves the
+  `ScrollBar`. The wheel, a trackpad, a finger and a stylus scroll.
 - `PlatformScroller.physics` is `PlatformScroller.Platform` unless set: Android's behavior
   on Android, the iOS one everywhere else, desktop included. Set `Bouncing` or `Clamping`
   to have one of them on every platform. With `Clamping`, a list that does not fill the

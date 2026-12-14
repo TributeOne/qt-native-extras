@@ -342,6 +342,14 @@ bool PageScroller::filterPoint(QPointerEvent *event, const QEventPoint &point, b
     double timestamp = 0;
     const QPointF position = scenePosition(point, &timestamp);
     bool won = false;
+    if (mouse && !PlatformScroller::dragsContent(event)) {
+        // only what is in moving pages does not get the press
+        if (point.state() != QEventPoint::Pressed || !moving() || !competesAt(position, true))
+            return false;
+        event->setExclusiveGrabber(point, this);
+        event->accept();
+        return true;
+    }
     if (point.state() == QEventPoint::Pressed) {
         won = press(position, timestamp, point.id(), mouse);
     } else if (m_touch.state == Touch::None || m_touch.mouse != mouse
@@ -414,9 +422,16 @@ void PageScroller::touchUngrabEvent()
 
 void PageScroller::mousePressEvent(QMouseEvent *event)
 {
-    filterPoint(event, event->points().first(), true);
-    event->setAccepted(m_touch.mouse
-                       && (m_touch.state == Touch::Possible || m_touch.state == Touch::Dragging));
+    const QEventPoint &point = event->points().first();
+    filterPoint(event, point, true);
+    if (PlatformScroller::dragsContent(event)) {
+        event->setAccepted(m_touch.mouse && (m_touch.state == Touch::Possible
+                                             || m_touch.state == Touch::Dragging));
+        return;
+    }
+    // the pages keep it from what lies below them, dragged or not
+    double timestamp = 0;
+    event->setAccepted(competesAt(scenePosition(point, &timestamp), true));
 }
 
 void PageScroller::mouseMoveEvent(QMouseEvent *event)

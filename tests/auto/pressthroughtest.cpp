@@ -303,7 +303,7 @@ private slots:
     void touchBlankRowStaysInList();
     void blankDragKeepsFirstMove();
     void blankDragInSmallSteps();
-    void blankMouseDragKeepsFirstMove();
+    void stylusDrags();
     void blankTapMovesNothing();
     void blankPressOrTaker_data();
     void blankPressOrTaker();
@@ -317,7 +317,9 @@ private slots:
     void keptGrabIsNotStolen();
     void indicatorWhileScrolling();
     void mouseTapIsImmediate();
-    void mouseDragCancels();
+    void mouseDoesNotDrag_data();
+    void mouseDoesNotDrag();
+    void mouseDuringAFling();
     void mouseBlankRowStaysInList();
     void mouseMovesWithoutButton();
     void mouseReleaseLost();
@@ -829,14 +831,36 @@ void PressThroughTest::blankDragInSmallSteps()
     touchRelease(p);
 }
 
-void PressThroughTest::blankMouseDragKeepsFirstMove()
+// a stylus, which Qt Quick's items get as a mouse with another pointer type
+void PressThroughTest::stylusDrags()
 {
-    const QPoint p = onButton(2, 330);
-    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, p);
+    const QPointingDevice pen("pen", 77, QInputDevice::DeviceType::Stylus,
+                              QPointingDevice::PointerType::Pen,
+                              QInputDevice::Capability::Position, 1, 1);
+    const auto send = [&](QEvent::Type type, QPoint at) {
+        const bool up = type == QEvent::MouseButtonRelease;
+        QMouseEvent event(type, at, m_view->mapToGlobal(at),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          up ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier, &pen);
+        QCoreApplication::sendEvent(m_view.get(), &event);
+    };
+    const QPoint blank = onButton(2, 330);
+    send(QEvent::MouseButtonPress, blank);
     QVERIFY(dragging(m_scroller));
-    QTest::mouseMove(m_view.get(), p + QPoint(0, -40));
+    send(QEvent::MouseMove, blank + QPoint(0, -40));
     QCOMPARE(contentY(m_list), 40.0);
-    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, p + QPoint(0, -40));
+    send(QEvent::MouseButtonRelease, blank + QPoint(0, -40));
+    QTRY_VERIFY(!flinging(m_scroller));
+
+    QQuickItem *b = button(4);
+    const QPoint start = b->mapToScene({ 50, 25 }).toPoint();
+    send(QEvent::MouseButtonPress, start);
+    QVERIFY(pressed(b));
+    for (int y = 10; y <= 60; y += 10)
+        send(QEvent::MouseMove, start - QPoint(0, y));
+    QVERIFY(dragging(m_scroller));
+    QCOMPARE(count(b, "cancels"), 1);
+    send(QEvent::MouseButtonRelease, start - QPoint(0, 60));
 }
 
 // the drag that won at the touch down shows no scroll indicator before it moves
@@ -1114,22 +1138,49 @@ void PressThroughTest::mouseTapIsImmediate()
     QCOMPARE(count(b, "clicks"), 1);
 }
 
-void PressThroughTest::mouseDragCancels()
+void PressThroughTest::mouseDoesNotDrag_data()
 {
-    QQuickItem *b = button(2);
-    const QPoint start = onButton(2);
+    QTest::addColumn<bool>("pressThrough");
+    QTest::addColumn<int>("x");
+    QTest::newRow("on a button") << true << 100;
+    QTest::newRow("where nothing is") << true << 330;
+    QTest::newRow("without pressThrough") << false << 100;
+}
+
+void PressThroughTest::mouseDoesNotDrag()
+{
+    QFETCH(bool, pressThrough);
+    QFETCH(int, x);
+    m_scroller->setPressThrough(pressThrough);
+    m_scroller->setProperty("tapEnabled", true);
+    QSignalSpy tapped(m_scroller, &PlatformScroller::tapped);
+    QObject *below = m_root->property("below").value<QObject *>();
+    const QPoint start = onButton(4, x);
     QTest::mousePress(m_view.get(), Qt::LeftButton, {}, start);
-    QVERIFY(pressed(b));
-    QTest::mouseMove(m_view.get(), start + QPoint(0, -10));
-    QVERIFY(pressed(b));
-    QTest::mouseMove(m_view.get(), start + QPoint(0, -30));
-    QVERIFY(dragging(m_scroller));
-    QVERIFY(!pressed(b));
-    QCOMPARE(count(b, "cancels"), 1);
-    QTest::mouseMove(m_view.get(), start + QPoint(0, -60));
-    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, start + QPoint(0, -60));
-    QCOMPARE(count(b, "clicks"), 0);
-    QVERIFY(contentY(m_list) > 0.0);
+    for (int y = 10; y <= 100; y += 10)
+        QTest::mouseMove(m_view.get(), start - QPoint(0, y));
+    QVERIFY(!dragging(m_scroller));
+    QCOMPARE(contentY(m_list), 0.0);
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, start - QPoint(0, 100));
+    QCOMPARE(count(button(4), "clicks"), 0);
+    QCOMPARE(tapped.size(), 0);
+    QCOMPARE(count(below, "presses"), 0);
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, onButton(2));
+    QCOMPARE(count(button(2), "clicks"), pressThrough ? 1 : 0);
+    QCOMPARE(tapped.size(), pressThrough ? 0 : 1);
+}
+
+// what flings ignores pointers, and a mouse holds nothing
+void PressThroughTest::mouseDuringAFling()
+{
+    touchPress(onButton(8));
+    touchRelease(touchDrag(onButton(8), QPoint(0, -15), 10));
+    QVERIFY(flinging(m_scroller));
+    const int row = int(contentY(m_list)) / 60 + 5;
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(100, 300));
+    QVERIFY(flinging(m_scroller));
+    for (int i = row - 1; i <= row + 1; ++i)
+        QVERIFY(pressLog(button(i)).isEmpty());
 }
 
 // The pointer moves with no button down between a press and its release: the real pointer, while
@@ -1736,7 +1787,7 @@ void PressThroughTest::sidewaysListThatCannot()
     touchRelease(end);
 }
 
-// a bar of tabs that only a finger drags: the mouse is the page's, as over a row
+// a bar of tabs that only a finger drags: the mouse drags neither it nor the page
 void PressThroughTest::sidewaysListNotForTheMouse()
 {
     QQuickItem *strip = addStrip("boundsBehavior: Flickable.StopAtBounds\n"
@@ -1753,7 +1804,7 @@ void PressThroughTest::sidewaysListNotForTheMouse()
         p -= QPoint(10, 0);
         QTest::mouseMove(m_view.get(), p);
     }
-    QVERIFY(dragging(m_scroller));
+    QVERIFY(!dragging(m_scroller));
     QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, p);
     QCOMPARE(contentX(strip), before);
 }

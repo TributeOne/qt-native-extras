@@ -47,7 +47,9 @@ class WindowPointerFilter;
 //
 // It sits as a transparent layer over `target` (reparented there),
 // takes every touch, mouse and wheel event over it and sets the target's contentY; the
-// target itself runs with interactive: false.
+// target itself runs with interactive: false. A finger, a stylus, a trackpad and the wheel
+// scroll. The mouse does not drag the content, as in Flutter (ScrollBehavior.dragDevices); what
+// is in the list keeps it, and the edge strip takes it.
 //
 // With `pressThrough` the content's own items (buttons, delegates with handlers) get the
 // presses and give their own feedback; the scroller takes a touch only when its drag wins,
@@ -72,8 +74,9 @@ class WindowPointerFilter;
 //   first (the lift follows it). If the drag wins first, the content never sees the touch.
 //   Moves while the press is held go to the layer only. A finger that lands while others
 //   are down is not held, and one that lands while a press is held sends that press first.
-// - A mouse press goes on to the content at once (the mouse drag is kept, see
-//   docs/flutter-reference.md section 7.1); if the drag wins, the content loses it.
+// - A mouse press goes on to the content at once, and the content keeps it, but for the edge
+//   drag. A press of a stylus that comes as a mouse press goes on at once, too; if the drag
+//   wins, the content loses it.
 // - A filter on the window's events follows the touch from there (an event filter on the
 //   application, so that it runs before every filter on the window, such as the one of
 //   Qt Quick Controls' overlay while a popup is open): it feeds the moves to the
@@ -370,7 +373,8 @@ private:
     // the touch sequence after unpacking the Qt event; positions in this item's
     // coordinates, timestamps in ms (the test mode calls these directly). pointerDown
     // returns false if the touch is not taken (contentIgnored), so it may go further down.
-    bool pointerDown(QPointF pos, double timestamp);
+    // drags: whether the device may drag the content (dragsContent)
+    bool pointerDown(QPointF pos, double timestamp, bool drags = true);
     // deferLastMember (pressThrough): the vertical drag does not win on this move only
     // because the tap gave up; the decision falls at the touch's next event, see eventFilter
     void pointerMove(QPointF pos, double timestamp, bool deferLastMember = false);
@@ -461,6 +465,8 @@ private:
     // sends the held press to the window, past this item; false if this item is gone
     bool replayPress();
     static bool replaying(); // a held press is on its way again
+    // whether what sends the event may drag content: everything but a mouse
+    static bool dragsContent(const QPointerEvent *event);
     void stealTouch(QPointerEvent *event, const QEventPoint &point);
     // a grabber in the content that keeps the touch from the scroller, as with Flickable: an
     // input handler, or an item with keepTouchGrab or keepMouseGrab; false for none, this

@@ -8,6 +8,7 @@
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QPointingDevice>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -145,7 +146,7 @@ private slots:
     void pageWithAButton();
     void listThatCannotScroll_data();
     void listThatCannotScroll();
-    void otherButtonsOfTheMouse();
+    void stylus();
     void lostGrab_data();
     void lostGrab();
     void goToUnderAHeldPress();
@@ -173,6 +174,7 @@ private slots:
 private:
     void touch(const char *what, QPoint at);
     QPoint swipe(QPoint from, QPointF way, int ms, bool mouse = false);
+    void pen(QEvent::Type type, int x, Qt::MouseButton button, Qt::MouseButtons buttons);
     void wheel(Qt::ScrollPhase phase, QPoint delta, quint64 timestamp);
     QString run(int frames); // the positions after so many frames by hand, 16 ms apart
     double contentX() const { return m_pages->property("contentX").toDouble(); }
@@ -180,6 +182,9 @@ private:
     int count(const char *name) const { return m_scroller->property(name).toInt(); }
 
     QPointingDevice *m_device = nullptr;
+    QPointingDevice m_pen { "pen", 77, QInputDevice::DeviceType::Stylus,
+                            QPointingDevice::PointerType::Pen,
+                            QInputDevice::Capability::Position, 1, 2 };
     QPointingDevice m_trackpad { "trackpad", 7, QInputDevice::DeviceType::TouchPad,
                                  QPointingDevice::PointerType::Finger,
                                  QInputDevice::Capability::PixelScroll, 2, 0 };
@@ -555,12 +560,20 @@ void PageScrollerTest::diagonalIsTheLists()
 void PageScrollerTest::mouse()
 {
     swipe(QPoint(320, 300), QPointF(-200, 3), 350, true);
-    QTRY_COMPARE(contentX(), 400.0);
-    QCOMPARE(listY(0), 0.0);
+    QCOMPARE(contentX(), 0.0);
     swipe(QPoint(320, 500), QPointF(3, -200), 350, true);
-    QVERIFY(listY(1) > 100);
+    QCOMPARE(listY(0), 0.0);
+    QVERIFY(!m_scroller->moving());
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(320, 300));
+    const int clicks = count("clicks");
+    QVERIFY(clicks > 0);
+    // what is in moving pages ignores it, and they go on
+    swipe(QPoint(320, 300), QPointF(-200, 0), 350);
+    QVERIFY(m_scroller->moving());
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(200, 300));
+    QVERIFY(m_scroller->moving());
     QTRY_COMPARE(contentX(), 400.0);
-    QCOMPARE(count("clicks"), 0);
+    QCOMPARE(count("clicks"), clicks);
 }
 
 void PageScrollerTest::pressedRowIsCanceled()
@@ -599,7 +612,8 @@ void PageScrollerTest::pageThatTakesNothing()
     swipe(QPoint(320, 300), QPointF(-200, 0), 350);
     QTRY_COMPARE(contentX(), 400.0);
     swipe(QPoint(320, 300), QPointF(-200, 0), 350, true);
-    QTRY_COMPARE(contentX(), 800.0);
+    QVERIFY(!m_scroller->moving());
+    QCOMPARE(contentX(), 400.0);
 }
 
 void PageScrollerTest::pageWithAButton()
@@ -610,10 +624,8 @@ void PageScrollerTest::pageWithAButton()
     QCOMPARE(count("clicks"), 1);
     swipe(QPoint(320, 300), QPointF(-200, 0), 350);
     QTRY_COMPARE(contentX(), 400.0);
-    swipe(QPoint(320, 300), QPointF(-200, 0), 350, true);
-    QTRY_COMPARE(contentX(), 800.0);
     QCOMPARE(count("clicks"), 1);
-    QCOMPARE(count("cancels"), 2);
+    QCOMPARE(count("cancels"), 1);
 }
 
 void PageScrollerTest::listThatCannotScroll_data()
@@ -634,62 +646,71 @@ void PageScrollerTest::listThatCannotScroll()
     QCOMPARE(listY(0), 0.0);
 }
 
-void PageScrollerTest::otherButtonsOfTheMouse()
+// a stylus, which Qt Quick's items get as a mouse with another pointer type
+void PageScrollerTest::pen(QEvent::Type type, int x, Qt::MouseButton button,
+                           Qt::MouseButtons buttons)
 {
-    const auto drag = [this](int from, int to) {
+    const QPoint at(x, 300);
+    QMouseEvent event(type, at, m_view->mapToGlobal(at), button, buttons, Qt::NoModifier, &m_pen);
+    QCoreApplication::sendEvent(m_view.get(), &event);
+}
+
+void PageScrollerTest::stylus()
+{
+    const auto drag = [&](int from, int to, Qt::MouseButton button) {
         for (int x = from; x >= to; x -= 10) {
             QTest::qWait(8);
-            QTest::mouseMove(m_view.get(), QPoint(x, 300));
+            pen(QEvent::MouseMove, x, Qt::NoButton, button);
         }
     };
     m_scroller->setProperty("empty", true);
-    QTest::mousePress(m_view.get(), Qt::RightButton, {}, QPoint(320, 300));
-    drag(310, 200);
+    pen(QEvent::MouseButtonPress, 320, Qt::RightButton, Qt::RightButton);
+    drag(310, 200, Qt::RightButton);
     QVERIFY(!m_scroller->moving());
-    QTest::mouseRelease(m_view.get(), Qt::RightButton, {}, QPoint(200, 300));
-    // one that comes and goes during a drag
-    QTest::mousePress(m_view.get(), Qt::LeftButton, {}, QPoint(320, 300));
-    drag(310, 260);
+    pen(QEvent::MouseButtonRelease, 200, Qt::RightButton, Qt::NoButton);
+    pen(QEvent::MouseButtonPress, 320, Qt::LeftButton, Qt::LeftButton);
+    drag(310, 260, Qt::LeftButton);
     QVERIFY(m_scroller->dragging());
-    QTest::mousePress(m_view.get(), Qt::RightButton, {}, QPoint(260, 300));
-    QTest::mouseRelease(m_view.get(), Qt::RightButton, {}, QPoint(260, 300));
+    // another button that comes and goes during a drag
+    pen(QEvent::MouseButtonPress, 260, Qt::RightButton, Qt::LeftButton | Qt::RightButton);
+    pen(QEvent::MouseButtonRelease, 260, Qt::RightButton, Qt::LeftButton);
     QVERIFY(m_scroller->dragging());
-    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, QPoint(260, 300));
+    pen(QEvent::MouseButtonRelease, 260, Qt::LeftButton, Qt::NoButton);
     QVERIFY(!m_scroller->dragging());
 }
 
 void PageScrollerTest::lostGrab_data()
 {
-    QTest::addColumn<bool>("mouse");
+    QTest::addColumn<bool>("stylus");
     QTest::newRow("touch") << false;
-    QTest::newRow("mouse") << true;
+    QTest::newRow("stylus") << true;
 }
 
 // the pages do not stay between two
 void PageScrollerTest::lostGrab()
 {
-    QFETCH(bool, mouse);
-    if (mouse)
-        QTest::mousePress(m_view.get(), Qt::LeftButton, {}, QPoint(320, 300));
+    QFETCH(bool, stylus);
+    if (stylus)
+        pen(QEvent::MouseButtonPress, 320, Qt::LeftButton, Qt::LeftButton);
     else
         touch("press", QPoint(320, 300));
     for (int x = 310; x >= 260; x -= 10) {
         QTest::qWait(8);
-        if (mouse)
-            QTest::mouseMove(m_view.get(), QPoint(x, 300));
+        if (stylus)
+            pen(QEvent::MouseMove, x, Qt::NoButton, Qt::LeftButton);
         else
             touch("move", QPoint(x, 300));
     }
     QVERIFY(m_scroller->dragging());
-    if (mouse)
+    if (stylus)
         m_scroller->ungrabMouse();
     else
         m_scroller->ungrabTouchPoints();
     QVERIFY(!m_scroller->dragging());
     QTRY_VERIFY(!m_scroller->moving());
     QCOMPARE(m_scroller->page(), std::round(m_scroller->page()));
-    if (mouse)
-        QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, QPoint(260, 300));
+    if (stylus)
+        pen(QEvent::MouseButtonRelease, 260, Qt::LeftButton, Qt::NoButton);
     else
         touch("release", QPoint(260, 300));
 }

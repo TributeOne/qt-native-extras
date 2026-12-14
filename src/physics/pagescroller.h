@@ -19,8 +19,9 @@
 
 namespace NativeExtras {
 
-// Turns pages that lie side by side with a finger, the mouse or a trackpad, like Flutter's
-// TabBarView. The pages are those of a horizontal Flickable or ListView, each as wide as it:
+// Turns pages that lie side by side with a finger, a stylus or a trackpad, like Flutter's
+// TabBarView; the mouse does not drag them. The pages are those of a horizontal Flickable or
+// ListView, each as wide as it:
 //
 //     PageScroller {
 //         target: pages
@@ -52,7 +53,7 @@ class PageScroller : public QQuickItem, public PressRival
     Q_PROPERTY(QQuickItem *target READ target WRITE setTarget NOTIFY targetChanged FINAL)
     // where the pages are: 1.5 is halfway between the second and the third page
     Q_PROPERTY(qreal page READ page NOTIFY pageChanged FINAL)
-    // whether a finger, the mouse or a trackpad drags the pages now
+    // whether a finger, a stylus or a trackpad drags the pages now
     Q_PROPERTY(bool dragging READ dragging NOTIFY draggingChanged FINAL)
     // the same, or they move on by themselves
     Q_PROPERTY(bool moving READ moving NOTIFY movingChanged FINAL)

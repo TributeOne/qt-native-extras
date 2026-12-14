@@ -91,7 +91,7 @@ protected:
     }
     void mousePressEvent(QMouseEvent *event) override
     {
-        event->setAccepted(m_scroller->catchesPress());
+        event->setAccepted(m_scroller->catchesPress() || !PlatformScroller::dragsContent(event));
     }
     void mouseMoveEvent(QMouseEvent *event) override { event->accept(); }
     void mouseReleaseEvent(QMouseEvent *event) override { event->accept(); }
@@ -904,7 +904,7 @@ PlatformScroller::Finger PlatformScroller::finger(const QEventPoint &point) cons
     return { QPointF(), double(point.timestamp()) };
 }
 
-bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
+bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags)
 {
     if (!m_target || m_touch.state != Touch::None)
         return false; // one finger at a time
@@ -937,7 +937,7 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     // hit test: a tappable child joins the arena unless the content ignores pointers. With
     // pressThrough the press goes to the content if something there could take it: its
     // recognizers are in the arena until the first move shows whether anything took it.
-    m_touch.refused = !acceptsUserOffset();
+    m_touch.refused = !drags || !acceptsUserOffset();
     if (m_pressThrough) {
         m_touch.tap = !m_ignorePointer && m_content
                 && (m_touch.refused || pressIsContested(scene));
@@ -953,6 +953,8 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
         m_touch.state = Touch::None; // nothing here wants the touch: it goes further down
         return false;
     }
+    if (m_touch.refused) // no drag recognizer, so no onDown either
+        return true;
     m_tracker.reset();
     m_tracker.addPosition(timestamp, pos.x(), pos.y());
     m_plainTracker.reset();
@@ -961,8 +963,6 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp)
     m_fastRate = false;
     if (m_pan.state == Pan::Dragging || m_pan.state == Pan::Possible)
         m_pan.state = Pan::Lost;
-    if (m_touch.refused) // no drag recognizer, so no onDown either
-        return true;
     if (!hold()) // onDown comes before the arena decides
         return false;
     // alone in the arena: accepted at once, nothing to drop
@@ -1025,8 +1025,10 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
     case Touch::Possible:
         break;
     }
-    m_tracker.addPosition(timestamp, pos.x(), pos.y());
-    m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
+    if (!m_touch.refused) { // else they may be following a trackpad
+        m_tracker.addPosition(timestamp, pos.x(), pos.y());
+        m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
+    }
     m_touch.pendingX += delta.x();
     m_touch.pendingY += delta.y();
     // the tap (deepest, so first) gives up beyond the slop, measured as a distance
@@ -1140,7 +1142,9 @@ bool PlatformScroller::rejectTouch()
 {
     if (!settlePending())
         return false;
-    if (m_activity == Activity::Hold)
+    // a touch without a drag recognizer holds nothing: the fingers on a trackpad do
+    const bool refused = m_touch.state != Touch::None && m_touch.refused;
+    if (m_activity == Activity::Hold && !refused)
         goBallistic(0.0);
     return true;
 }
@@ -1194,11 +1198,32 @@ void PlatformScroller::touchUngrabEvent()
     pointerCancel(m_touch.lastTimestamp);
 }
 
-// the mouse drags like a finger (handy on macOS); trackpads send wheel events
+// ScrollBehavior.dragDevices (widgets/scroll_configuration.dart:29-38, 120): touch, stylus, its
+// other end, trackpad and what is unknown, but not the mouse. A stylus comes as a mouse event
+// with its own device where no item takes its tablet events.
+bool PlatformScroller::dragsContent(const QPointerEvent *event)
+{
+    switch (event->pointerType()) {
+    case QPointingDevice::PointerType::Generic: // a mouse, also a trackpad's click
+    case QPointingDevice::PointerType::Cursor:  // a puck
+        return false;
+    default:
+        return true;
+    }
+}
+
+// Without a drag of the content the edge strip is left, and a tap on a row
 void PlatformScroller::mousePressEvent(QMouseEvent *event)
 {
+    const bool drags = dragsContent(event);
     if (m_pressThrough && QQuickItem::contains(event->position())) {
-        if (m_touch.state != Touch::None || !pointerDown(event->position(), event->timestamp())) {
+        if (!drags && m_touch.state == Touch::None && !m_contentIgnored
+            && !inEdgeStrip(event->position())) {
+            event->setAccepted(m_ignorePointer); // a fling goes on, and its rows get nothing
+            return;
+        }
+        if (m_touch.state != Touch::None
+            || !pointerDown(event->position(), event->timestamp(), drags)) {
             // taken by nobody: the content ignores pointers (IgnorePointer over the page),
             // or another touch runs (one at a time)
             event->accept();
@@ -1209,13 +1234,18 @@ void PlatformScroller::mousePressEvent(QMouseEvent *event)
                 && hasSidewaysList(m_target, mapToScene(event->position()), true);
         m_touch.device = event->pointingDevice();
         m_touch.filtered = true;
-        // no press timeout for the mouse: the press goes on to the content at once, unless
-        // the drag won at once or the content ignores pointers
+        // no press timeout: the press goes on to the content at once, unless the drag won at
+        // once or the content ignores pointers
         event->setAccepted(m_touch.state != Touch::Possible || !m_touch.tap);
         return;
     }
-    if (m_touch.state != Touch::None || !pointerDown(event->position(), event->timestamp())) {
+    if (m_touch.state != Touch::None) {
         event->ignore();
+        return;
+    }
+    if (!pointerDown(event->position(), event->timestamp(), drags)) {
+        // a list that scrolls keeps the press from what lies below it, dragged or not
+        event->setAccepted(!drags && !m_contentIgnored && m_target && acceptsUserOffset());
         return;
     }
     m_touch.id = m_mouseTouchId;
@@ -1800,7 +1830,7 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
     m_pendingPress.reset();
     auto *pe = static_cast<QPointerEvent *>(event);
     // a mouse event made from a touch: the touch itself is followed
-    if (mouse && pe->pointingDevice()->type() != QInputDevice::DeviceType::Mouse)
+    if (mouse && pe->pointingDevice()->type() == QInputDevice::DeviceType::TouchScreen)
         return false;
     if (!m_touch.filtered || m_touch.state == Touch::None) {
         // a lone finger's press inside this item is copied before Qt Quick delivers it, so
