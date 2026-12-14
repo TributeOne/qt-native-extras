@@ -134,17 +134,6 @@ void PlatformScroller::setContentIgnored(bool ignored)
     emit contentIgnoredChanged();
 }
 
-void PlatformScroller::setHitShift(qreal shift)
-{
-    if (shift == m_hitShift)
-        return;
-    m_hitShift = shift;
-    if (m_target)
-        setX(shift);
-    syncCatcher();
-    emit hitShiftChanged();
-}
-
 void PlatformScroller::setPressThrough(bool on)
 {
     if (on == m_pressThrough)
@@ -247,7 +236,7 @@ void PlatformScroller::setTarget(QQuickItem *target)
         target->setProperty("interactive", false);
         // a layer over the content, not inside it
         setParentItem(target);
-        setPosition(QPointF(m_hitShift, 0));
+        setPosition(QPointF());
         setZ(1);
         connect(target, &QQuickItem::widthChanged, this, &PlatformScroller::syncSize);
         connect(target, &QQuickItem::heightChanged, this, &PlatformScroller::syncSize);
@@ -1628,7 +1617,6 @@ void PlatformScroller::syncCatcher()
         m_catcher = new PressCatcher(this);
     m_catcher->setParentItem(m_target); // below the content item, which has z 0
     m_catcher->setVisible(true);
-    m_catcher->setPosition(QPointF(m_hitShift, 0));
     m_catcher->setSize(m_target->size());
 }
 

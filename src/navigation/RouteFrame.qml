@@ -21,7 +21,9 @@ import QtQuick.Effects
 FocusScope {
     id: frame
 
-    property real pageX: 0
+    property real pageX: 0 // where the page is drawn
+    // The part of it that touches do not follow: they reach the page where it will be
+    property real pageParallax: 0
     property real pageY: 0
     property real pageScale: 1
     property real pageOpacity: 1
@@ -74,7 +76,7 @@ FocusScope {
 
     Item {
         id: slot
-        x: frame.pageX
+        x: frame.pageX - frame.pageParallax
         y: frame.pageY
         width: frame.width
         height: frame.height
@@ -89,38 +91,48 @@ FocusScope {
             maskSource: cornerMask
         }
 
-        // _CupertinoEdgeShadowDecoration: 0x04000000 at the page edge to transparent, over
-        // 5 % of the width, outside the page (Flutter paints it in 1 lp bands)
-        Rectangle {
-            x: -width
-            width: 0.05 * frame.width
-            height: parent.height
-            visible: frame.shadowAlpha > 0
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: "transparent" }
-                GradientStop { objectName: "shadowStop"; position: 1; color: Qt.rgba(0, 0, 0, frame.shadowAlpha) }
+        PaintOffset {
+            width: slot.width
+            height: slot.height
+            dx: frame.pageParallax
+
+            // _CupertinoEdgeShadowDecoration: 0x04000000 at the page edge to transparent, over
+            // 5 % of the width, outside the page (Flutter paints it in 1 lp bands)
+            Rectangle {
+                x: -width
+                width: 0.05 * frame.width
+                height: parent.height
+                visible: frame.shadowAlpha > 0
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: "transparent" }
+                    GradientStop {
+                        objectName: "shadowStop"
+                        position: 1
+                        color: Qt.rgba(0, 0, 0, frame.shadowAlpha)
+                    }
+                }
             }
-        }
 
-        Rectangle {
-            anchors.fill: parent
-            color: frame.pageColor
-        }
+            Rectangle {
+                anchors.fill: parent
+                color: frame.pageColor
+            }
 
-        // Qt Quick leaves out an item that clips, with all it holds, for an event outside the
-        // item's bounds grown by the margin of the item's handlers (Qt 6.11.3,
-        // QQuickItemPrivate::eventHandlingBounds). Half the width as a negative margin leaves no
-        // bounds, so the page gets nothing new, stays enabled and looks as before.
-        Item {
-            id: content
+            // Qt Quick leaves out an item that clips, with all it holds, for an event outside the
+            // item's bounds grown by the margin of the item's handlers (Qt 6.11.3,
+            // QQuickItemPrivate::eventHandlingBounds). Half the width as a negative margin leaves
+            // no bounds, so the page gets nothing new, stays enabled and looks as before.
+            Item {
+                id: content
 
-            anchors.fill: parent
-            clip: frame.veiled
+                anchors.fill: parent
+                clip: frame.veiled
 
-            PointHandler {
-                enabled: false
-                margin: frame.veiled ? -content.width / 2 : 0
+                PointHandler {
+                    enabled: false
+                    margin: frame.veiled ? -content.width / 2 : 0
+                }
             }
         }
     }

@@ -130,8 +130,8 @@ class WindowPointerFilter;
 //   does not keep its grab loses the touch when the vertical drag wins, as a mouse press
 //   does. No effect without pressThrough, and none on the mouse.
 //
-// tapEnabled and tapped() do not apply in this mode; the edge strip, hitShift,
-// cancelTouch() and the wheel behave as without it.
+// tapEnabled and tapped() do not apply in this mode; the edge strip, cancelTouch()
+// and the wheel behave as without it.
 //
 // On iOS the menu the system shows at a text field in the list (Paste, Select) goes while the
 // list scrolls and comes back at the field's new place, as in Flutter. Once the app has a
@@ -253,9 +253,6 @@ class PlatformScroller : public QQuickItem
     // With pressThrough such a touch stops at the layer instead: neither the content's
     // items nor what lies below the list get it.
     Q_PROPERTY(bool contentIgnored READ contentIgnored WRITE setContentIgnored NOTIFY contentIgnoredChanged)
-    // horizontal offset of the touch layer within the target: the navigator moves the page
-    // by the parallax but not its touch area (SlideTransition with transformHitTests: false)
-    Q_PROPERTY(qreal hitShift READ hitShift WRITE setHitShift NOTIFY hitShiftChanged)
     Q_PROPERTY(bool scrolling READ scrolling NOTIFY scrollingChanged)
     // whether a finger or a trackpad drags the content now; unlike `scrolling` false while the
     // content runs on after the lift
@@ -292,8 +289,6 @@ public:
     void setStretchAtStart(bool on);
     bool contentIgnored() const { return m_contentIgnored; }
     void setContentIgnored(bool ignored);
-    qreal hitShift() const { return m_hitShift; }
-    void setHitShift(qreal shift);
     bool pressThrough() const { return m_pressThrough; }
     void setPressThrough(bool on);
     // reference: the item whose left edge the strip lies at (nullptr: this item)
@@ -320,7 +315,6 @@ signals:
     void edgeGestureChanged();
     void edgeDraggingChanged();
     void contentIgnoredChanged();
-    void hitShiftChanged();
     void scrollingChanged();
     void draggingChanged();
     void dragDistanceChanged();
@@ -526,7 +520,6 @@ private:
     QPointer<QQuickItem> m_edgeReference;
     QQuickItem *m_edgeCatcher = nullptr;
     bool m_contentIgnored = false;
-    qreal m_hitShift = 0;
 
     Physics m_physics = Platform;
     bool m_alwaysScrollable = true;

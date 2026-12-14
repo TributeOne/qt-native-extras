@@ -55,7 +55,10 @@ class PlatformScroller;
 //   the edge strip works only on a route that is not the first and whose animation is done,
 //   or (deliberate deviation, below) that is being pushed.
 //   A press on a page that ignores it goes to what lies below, so the page a pop uncovers
-//   takes it. Hovering and wheel events reach the top page only, and none during a user gesture.
+//   takes it, and at once where its parts will be: the parallax moves only its picture
+//   (transformHitTests: false), so a second tap on the same Back button goes back again. A page
+//   that is pushed takes touches where it is drawn. Hovering and wheel events reach the top page
+//   only, and none during a user gesture.
 //   What is held down when the page changes is canceled (heldpresses_p.h), except during a user
 //   gesture: the page stays under the finger that moves it.
 //

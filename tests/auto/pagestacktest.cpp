@@ -81,7 +81,9 @@ private:
     QPoint swipe();
     static QString log(const QQuickItem *page) { return page->property("log").toString(); }
     static bool active(const QQuickItem *page) { return page->property("active").toBool(); }
-    double x(const QQuickItem *page) const { return page->mapToScene({}).x(); }
+    QQuickItem *frameOf(QQuickItem *page) const;
+    // where the page is drawn; its items are at their final place when it comes back
+    double x(QQuickItem *page) const { return frameOf(page)->property("pageX").toDouble(); }
     // the deleted pages since the last call, in order
     QStringList deleted();
 
@@ -219,6 +221,14 @@ void PageStackTest::popAtOnceDuringASwipe()
     QTest::qWait(60);
     QTest::touchEvent(m_view.get(), m_device).release(0, end);
     QTRY_VERIFY(!m_navigator->running());
+}
+
+QQuickItem *PageStackTest::frameOf(QQuickItem *page) const
+{
+    QQuickItem *frame = page;
+    while (frame && frame->parentItem() != m_navigator.get())
+        frame = frame->parentItem();
+    return frame;
 }
 
 void PageStackTest::popToPage_data()
@@ -543,9 +553,7 @@ void PageStackTest::barrierColor()
         m_navigator->pop();
     else
         at = swipe();
-    QQuickItem *frame = page;
-    while (frame && frame->parentItem() != m_navigator.get())
-        frame = frame->parentItem();
+    QQuickItem *frame = frameOf(page);
     QVERIFY(frame);
     QPointer<QQuickItem> barrier = frame->findChild<QQuickItem *>("barrier");
     QVERIFY(barrier);

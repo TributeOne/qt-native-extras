@@ -1545,7 +1545,7 @@ void PageNavigator::layout()
         double pageX = 0;
         double shadowAlpha = 0;
         double barrierAlpha = 0; // MaterialPageRoute.barrierColor is null (material/page.dart:136)
-        double hitShift = 0;     // SlideTransition transforms hit tests
+        double parallax = 0;     // the part of pageX that moves the picture only
         PagePlacement placement;
         bool backdrop = false;
         if (fade()) {
@@ -1566,11 +1566,12 @@ void PageNavigator::layout()
             // the first route's barrier lies under its own opaque page
             barrierAlpha = i == 0 ? 0.0
                                   : barrierOpacity * flutter::transform(Curve::Ease, v.barrier);
-            hitShift = -secondaryX; // transformHitTests: false for the parallax
+            parallax = secondaryX; // transformHitTests: false (cupertino/route.dart:566)
         }
         r->frame->setVisible(!covered);
         r->frame->setProperty("veiled", m_pointerSeen && (lin || r != topPresent()));
         r->frame->setProperty("pageX", pageX);
+        r->frame->setProperty("pageParallax", parallax);
         r->frame->setProperty("pageY", placement.scale * placement.dy);
         r->frame->setProperty("pageScale", placement.scale);
         r->frame->setProperty("pageOpacity", placement.opacity);
@@ -1583,7 +1584,6 @@ void PageNavigator::layout()
         r->frame->setProperty("barrierAbsorbs", ps == Status::Forward || ps == Status::Completed);
         if (PlatformScroller *s = r->scroller) {
             s->setContentIgnored(ps == Status::Reverse || lin);
-            s->setHitShift(hitShift);
             // the strip at the navigator's left edge, which is the page's once it has arrived
             s->setEdgeGesture(hasEdgeStrip(r), m_edgeWidth, this);
         }

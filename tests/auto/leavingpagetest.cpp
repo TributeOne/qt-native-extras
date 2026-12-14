@@ -17,9 +17,7 @@
 
 namespace NativeExtras {
 
-// Every page counts what it gets: a MouseArea on the left, a TapHandler on the right. That one
-// is wider than the page, because the page a pop uncovers starts a third of its width to the
-// left.
+// Every page counts what it gets: a MouseArea on the left, a TapHandler on the right.
 static const char *const kPage = R"(
 import QtQuick
 
@@ -69,6 +67,7 @@ public slots:
     void noteClick() { ++m_clicks; }
     void popAll() { m_navigator->popToRoot(); }
     void pushAnother() { m_navigator->push(m_page.get(), {}, true); }
+    void goBack() { m_navigator->goBack(); }
     void slideAnotherIn() { m_navigator->push(m_page.get()); }
 
 private slots:
@@ -77,6 +76,10 @@ private slots:
     void cleanup();
     void popped_data();
     void popped();
+    void secondTapOnBack_data();
+    void secondTapOnBack();
+    void dragBeyondTheEndOfAPop();
+    void parallaxIsDrawn();
     void poppedBesideItsScroller();
     void pushedTakesPresses();
     void pressHeldDuringAChange_data();
@@ -217,6 +220,124 @@ void LeavingPageTest::popped()
     QCOMPARE(count(m_first, "clicks"), 1);
 }
 
+// A Back button at the left edge, and beside it what passes under the finger while the page moves
+static const char *const kBarPage = R"(
+import QtQuick
+
+Rectangle {
+    id: page
+    property int strays: 0
+    signal back()
+    color: "white"
+    MouseArea { width: 56; height: 56; onClicked: page.back() }
+    MouseArea { x: 56; width: 344; height: 56; onPressed: page.strays++ }
+    Item {
+        y: 100; width: 56; height: 56
+        TapHandler { onTapped: page.back() }
+    }
+    Item {
+        x: 56; y: 100; width: 344; height: 56
+        TapHandler { onPressedChanged: if (pressed) page.strays++ }
+    }
+    Flickable {
+        objectName: "list"
+        y: 200; width: 400; height: 400
+        contentHeight: 2000
+    }
+    Rectangle { x: 200; y: 250; width: 200; height: 50; color: "red" }
+}
+)";
+
+void LeavingPageTest::secondTapOnBack_data()
+{
+    QTest::addColumn<bool>("touch");
+    QTest::addColumn<int>("y");
+    QTest::addColumn<int>("wait");
+    for (int wait : { 50, 100, 200 }) {
+        QTest::addRow("touch, MouseArea, %d ms", wait) << true << 28 << wait;
+        QTest::addRow("touch, TapHandler, %d ms", wait) << true << 128 << wait;
+        QTest::addRow("mouse, MouseArea, %d ms", wait) << false << 28 << wait;
+    }
+}
+
+// the page that comes back takes the tap where its button will be, not where it is drawn
+void LeavingPageTest::secondTapOnBack()
+{
+    QFETCH(bool, touch);
+    QFETCH(int, y);
+    QFETCH(int, wait);
+    QQuickItem *pages[] = { pushPage(kBarPage, "leavingpagetest14.qml"),
+                            pushPage(kBarPage, "leavingpagetest14.qml") };
+    for (QQuickItem *page : pages) {
+        QVERIFY(page);
+        connect(page, SIGNAL(back()), this, SLOT(goBack()));
+    }
+    const QPoint at(28, y);
+    press(touch, at);
+    release(touch, at);
+    QCOMPARE(m_navigator->currentItem(), pages[0]);
+    QTest::qWait(wait);
+    QVERIFY(m_navigator->running());
+    press(touch, at);
+    QTest::qWait(30); // the page moves on under the finger
+    release(touch, at);
+    QCOMPARE(count(pages[0], "strays"), 0);
+    QCOMPARE(m_navigator->currentItem(), m_second);
+}
+
+// a finger that goes down while the page comes back and drags on when it has arrived
+void LeavingPageTest::dragBeyondTheEndOfAPop()
+{
+    QQuickItem *page = pushPage(kBarPage, "leavingpagetest14.qml");
+    QVERIFY(page && pushPage(kBarPage, "leavingpagetest14.qml"));
+    auto *list = page->findChild<QQuickItem *>("list");
+    QVERIFY(m_navigator->pop());
+    QTest::qWait(50);
+    QVERIFY(m_navigator->running());
+    press(true, QPoint(390, 500)); // beyond the right edge of what is drawn
+    QTRY_VERIFY(!m_navigator->running());
+    for (int y = 490; y >= 400; y -= 10) {
+        QTest::qWait(8);
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(390, y));
+    }
+    const qreal moved = list->property("contentY").toReal();
+    QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(390, 380));
+    QCOMPARE(list->property("contentY").toReal() - moved, 20.0);
+    release(true, QPoint(390, 380));
+}
+
+// what takes touches at its final place is still drawn a third of the width to the left
+void LeavingPageTest::parallaxIsDrawn()
+{
+    QQuickItem *page = pushPage(kBarPage, "leavingpagetest14.qml");
+    QVERIFY(page);
+    QVERIFY(pushPage("import QtQuick\nItem { }", "leavingpagetest15.qml"));
+    const auto redFrom = [this] {
+        const QImage image = m_view->grabWindow();
+        const qreal scale = image.width() / 400.0;
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor c = image.pixelColor(x, int(275 * scale));
+            if (c.red() > 150 && c.green() < 60)
+                return x / scale;
+        }
+        return -1.0;
+    };
+    QTest::touchEvent(m_view.get(), m_device).press(0, QPoint(5, 400));
+    for (int x = 25; x <= 305; x += 20)
+        QTest::touchEvent(m_view.get(), m_device).move(0, QPoint(x, 400));
+    QVERIFY(m_navigator->userGestureInProgress());
+    QQuickItem *frame = page; // the route's, a child of the navigator
+    while (frame->parentItem() != m_navigator.get())
+        frame = frame->parentItem();
+    const qreal below = frame->property("pageX").toReal();
+    QVERIFY(below < -20);
+    QVERIFY2(qAbs(redFrom() - (200 + below)) <= 1, qPrintable(QString::number(redFrom())));
+    QCOMPARE(page->mapToScene({}).x(), 0.0);
+    QTest::touchEvent(m_view.get(), m_device).release(0, QPoint(305, 400));
+    QTRY_VERIFY(!m_navigator->running());
+    QVERIFY2(qAbs(redFrom() - 200) <= 1, qPrintable(QString::number(redFrom())));
+}
+
 // a page with a scroller over a part of it: the scroller ignores presses by itself, the rest
 // of the page has to as well
 void LeavingPageTest::poppedBesideItsScroller()
@@ -238,8 +359,7 @@ void LeavingPageTest::poppedBesideItsScroller()
     QCOMPARE(count(m_second, "clicks"), 1);
 }
 
-// Only the page on top gets them, from the start of a change. The page below is a third of its
-// width to the left while it is covered, and its item reaches over the right edge.
+// Only the page on top gets them, from the start of a change.
 static const char *const kWheelPage = R"(
 import QtQuick
 
