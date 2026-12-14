@@ -5,6 +5,7 @@
 #include "platformscroller.h"
 
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QPointingDevice>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -78,6 +79,7 @@ private slots:
     void popped();
     void secondTapOnBack_data();
     void secondTapOnBack();
+    void poppedInsideAnotherNavigator();
     void dragBeyondTheEndOfAPop();
     void parallaxIsDrawn();
     void poppedBesideItsScroller();
@@ -283,6 +285,27 @@ void LeavingPageTest::secondTapOnBack()
     release(touch, at);
     QCOMPARE(count(pages[0], "strays"), 0);
     QCOMPARE(m_navigator->currentItem(), m_second);
+}
+
+// The outer navigator sees a press after the inner one has let it through. A mouse that has not
+// moved yet: after that the leaving page is veiled and not even asked.
+void LeavingPageTest::poppedInsideAnotherNavigator()
+{
+    PageNavigator inner;
+    QQmlEngine::setContextForObject(&inner, m_view->engine()->rootContext());
+    inner.setPageTransition(PageNavigator::SlideTransition);
+    inner.setSize(QSizeF(400, 600));
+    inner.setParentItem(m_second);
+    QQuickItem *below = inner.push(m_page.get(), {}, true);
+    QQuickItem *above = inner.push(m_page.get(), {}, true);
+    QVERIFY(inner.pop());
+    const QPoint at(150, 300);
+    QMouseEvent press(QEvent::MouseButtonPress, at, m_view->mapToGlobal(at), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_view.get(), &press);
+    QCOMPARE(count(above, "presses"), 0);
+    QCOMPARE(count(below, "presses"), 1);
+    QTest::mouseRelease(m_view.get(), Qt::LeftButton, {}, at);
 }
 
 // a finger that goes down while the page comes back and drags on when it has arrived

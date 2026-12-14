@@ -1088,7 +1088,10 @@ bool PageNavigator::childMouseEventFilter(QQuickItem *item, QEvent *event)
     const auto letThrough = [this, item, event] {
         if (!static_cast<QPointerEvent *>(event)->isBeginEvent() || !ignoresPointers(item))
             return false;
-        event->ignore();
+        // ignore() leaves the event's points accepted, and Qt Quick sets the event by them after
+        // it has asked the next ancestor that filters, a navigator around this one (Qt 6.11.3,
+        // QQuickDeliveryAgentPrivate::sendFilteredPointerEventImpl): nobody would get the press.
+        event->setAccepted(false);
         return true;
     };
     switch (event->type()) {
