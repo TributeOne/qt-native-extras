@@ -1992,6 +1992,18 @@ bool PlatformScroller::replayPress()
     const QEventPoint &point = press->point(0);
     if (press->exclusiveGrabber(point) == this)
         press->setExclusiveGrabber(point, nullptr);
+    // Pointer handlers under the finger have had the press already and watch the touch. The window
+    // takes their grabs when a press comes, and by that moves the point of this very event to the
+    // place in the handler's item (QQuickWindow::event and QQuickDeliveryAgentPrivate::
+    // onGrabChanged, Qt 6.11.3): the press would go elsewhere. So they go here, with another event.
+    QTouchEvent release(QEvent::TouchBegin, press->pointingDevice(), press->modifiers(),
+                        { QEventPoint(point.id(), point.state(), point.position(),
+                                      point.globalPosition()) });
+    release.clearPassiveGrabbers(release.point(0));
+    if (!self) { // a handler's grabChanged may run anything
+        s_replaying = false;
+        return false;
+    }
     QCoreApplication::sendEvent(window, press.get());
     s_replaying = false;
     return !self.isNull();

@@ -308,6 +308,7 @@ private slots:
     void blankPressOrTaker_data();
     void blankPressOrTaker();
     void handlerFromOutsideIsTapped();
+    void heldPressPastAHandler();
     void blankPressUnderRival_data();
     void blankPressUnderRival();
     void blankPressUnderRivalInParts();
@@ -951,6 +952,24 @@ void PressThroughTest::handlerFromOutsideIsTapped()
     touchRelease(onButton(2, 330));
     QCOMPARE(count(handler.get(), "taps"), 1);
     QCOMPARE(contentY(m_list), 0.0);
+}
+
+// A handler that watches the finger since the touch down does not keep the held press from the
+// control under it
+void PressThroughTest::heldPressPastAHandler()
+{
+    QQuickItem *row = button(2)->parentItem();
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\nDragHandler { target: null }", QUrl("drag.qml"));
+    std::unique_ptr<QObject> handler(component.create());
+    QVERIFY2(handler, qPrintable(component.errorString()));
+    QVERIFY(handler->setProperty("parent", QVariant::fromValue(row)));
+    touchPress(onButton(2));
+    QVERIFY(held());
+    QTRY_VERIFY(!held());
+    QVERIFY(pressed(button(2)));
+    touchRelease(onButton(2));
+    QCOMPARE(count(button(2), "clicks"), 1);
 }
 
 // An item around the list that may take the touch competes as before, wherever the press is
