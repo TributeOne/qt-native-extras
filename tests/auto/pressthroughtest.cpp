@@ -307,6 +307,7 @@ private slots:
     void blankTapMovesNothing();
     void blankPressOrTaker_data();
     void blankPressOrTaker();
+    void blankPressWithHoverOnTheList();
     void handlerFromOutsideIsTapped();
     void heldPressPastAHandler();
     void blankPressUnderRival_data();
@@ -959,6 +960,23 @@ void PressThroughTest::blankPressOrTaker()
     QVERIFY(dragging(m_scroller));
     QCOMPARE(contentY(m_list), taker ? 0.0 : 40.0);
     touchRelease(p + QPoint(0, -40));
+}
+
+// A HoverHandler given to the list, as a scroll bar has one for a mouse near it, lands on the
+// content item; it takes no press
+void PressThroughTest::blankPressWithHoverOnTheList()
+{
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\nHoverHandler {}", QUrl("hover.qml"));
+    std::unique_ptr<QObject> handler(component.create());
+    QVERIFY2(handler, qPrintable(component.errorString()));
+    QVERIFY(handler->setProperty("parent", QVariant::fromValue(m_list)));
+    const QPoint p = onButton(2, 330);
+    touchPress(p);
+    QVERIFY(!held());
+    touchMove(p + QPoint(0, -12));
+    QVERIFY(contentY(m_list) > 0.0);
+    touchRelease(p + QPoint(0, -12));
 }
 
 // a handler that other code attached to the row, in QML or in C++, still gets its tap

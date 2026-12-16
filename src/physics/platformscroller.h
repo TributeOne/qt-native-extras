@@ -61,7 +61,8 @@ class WindowPointerFilter;
 //   finger accepts touch or mouse buttons or has an enabled pointer handler (one attached
 //   from outside is the item's all the same). A Text counts only on a link. An item that
 //   accepts presses and then ignores them counts, and so does one with any handler, a
-//   HoverHandler too: Qt makes such an item accept the mouse.
+//   HoverHandler too: Qt makes such an item accept the mouse. The list itself and its content
+//   item count only with a handler that can take a press.
 //   No rival may surround the list either: an ancestor with a child event filter (a
 //   SwipeView, a MouseArea, the overlay of a Drawer or a Popup) or a pointer handler other
 //   than HoverHandler and WheelHandler. Qt Quick 3D scenes in the list are not looked into.

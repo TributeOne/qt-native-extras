@@ -1688,17 +1688,17 @@ bool takesPress(const QQuickItem *item, QPointF pos)
 }
 
 // Whether a press at scenePos would reach a pointer handler of the item, or the item itself
-// where `itself`, or anything inside it. The same conditions as Qt Quick's choice of the
+// unless it is in `passive`, or anything inside it. The same conditions as Qt Quick's choice of the
 // targets of a press (QQuickDeliveryAgentPrivate::eventTargets and pointerTargets, Qt 6.11.3),
 // but for the ones that need private API, which leave an item in here that Qt would skip.
 bool hasPressTarget(const QQuickItem *item, QPointF scenePos, const QList<const QQuickItem *> &skip,
-                    bool itself = true)
+                    const QList<const QQuickItem *> &passive)
 {
     if (!item->isVisible() || !item->isEnabled() || skip.contains(item))
         return false;
     const QPointF pos = item->mapFromScene(scenePos);
     const bool inside = item->contains(pos);
-    if (itself && inside && takesPress(item, pos))
+    if (inside && !passive.contains(item) && takesPress(item, pos))
         return true;
     const QObjectList &objects = item->children();
     for (const QObject *object : objects) {
@@ -1715,7 +1715,7 @@ bool hasPressTarget(const QQuickItem *item, QPointF scenePos, const QList<const 
         return false;
     const QList<QQuickItem *> children = item->childItems();
     return std::any_of(children.begin(), children.end(), [&](const QQuickItem *child) {
-        return hasPressTarget(child, scenePos, skip);
+        return hasPressTarget(child, scenePos, skip, passive);
     });
 }
 
@@ -1751,8 +1751,10 @@ bool scrollsSidewaysAt(const QQuickItem *item, QPointF scenePos, bool mouse)
 
 bool PlatformScroller::pressIsContested(QPointF scenePos) const
 {
-    // the Flickable accepts presses itself, but is not interactive: only what is in it counts
-    if (hasPressTarget(m_target, scenePos, { this, m_catcher }, false))
+    // The Flickable accepts presses itself, but is not interactive, and its content item accepts
+    // the mouse as soon as it has a handler, also one given to the Flickable, which lands there;
+    // it does nothing with a press. Of both only the handlers and what is in them count.
+    if (hasPressTarget(m_target, scenePos, { this, m_catcher }, { m_target, m_content }))
         return true;
     for (const QQuickItem *item = m_target->parentItem(); item; item = item->parentItem()) {
         if (item->filtersChildMouseEvents()) {
