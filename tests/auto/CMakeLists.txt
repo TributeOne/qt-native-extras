@@ -195,6 +195,14 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
     add_test(NAME nested COMMAND NativeExtrasNestedTest -platform offscreen)
 
+    # Alert against a recording backend, and its Qt Quick backend in a window; runs on the
+    # offscreen platform.
+    find_package(Qt6 REQUIRED COMPONENTS QuickControls2)
+    qt_add_executable(NativeExtrasAlertTest alerttest.cpp testalertbackend.h)
+    target_link_libraries(NativeExtrasAlertTest PRIVATE
+        Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
+    add_test(NAME alert COMMAND NativeExtrasAlertTest -platform offscreen)
+
     # The back swipe that begins beside the scroller a page declares; runs on the offscreen
     # platform.
     qt_add_executable(NativeExtrasBarSwipeTest barswipetest.cpp)

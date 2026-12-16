@@ -35,6 +35,7 @@ qt_add_qml_module(NativeExtrasGalleryQml
         AccessoryPage.qml
         MediaPage.qml
         KeyboardPage.qml
+        AlertPage.qml
         SidePagesPage.qml
     SOURCES toneplayer.h toneplayer.cpp ${toneplayer_sources}
     IMPORT_PATH "${NATIVEEXTRAS_QML_IMPORT_PATH}"
@@ -50,6 +51,7 @@ target_link_libraries(NativeExtrasGalleryQml PUBLIC
     NativeExtras::Navigation
     NativeExtras::Media
     NativeExtras::Shell
+    NativeExtras::Dialogs
 )
 
 qt_add_executable(NativeExtrasGallery main.cpp)

@@ -75,6 +75,13 @@ Window {
             }
         },
         PageEntry {
+            title: qsTr("Alerts")
+            description: qsTr("Alert: a question, a notice, an action sheet")
+            page: Component {
+                AlertPage {}
+            }
+        },
+        PageEntry {
             title: qsTr("Track list")
             description: qsTr("Rows of different heights, a header that grows, a menu")
             page: Component {
