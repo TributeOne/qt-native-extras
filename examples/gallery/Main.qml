@@ -82,6 +82,13 @@ Window {
             }
         },
         PageEntry {
+            title: qsTr("Menus")
+            description: qsTr("PopupMenu: a Menu as the system's menu")
+            page: Component {
+                MenuPage {}
+            }
+        },
+        PageEntry {
             title: qsTr("Track list")
             description: qsTr("Rows of different heights, a header that grows, a menu")
             page: Component {

@@ -170,6 +170,7 @@ add_subdirectory(src/media)
 add_subdirectory(src/background)
 add_subdirectory(src/shell)
 add_subdirectory(src/dialogs)
+add_subdirectory(src/menus)
 
 if(NATIVEEXTRAS_BUILD_EXAMPLES)
     find_package(Qt6 6.11 REQUIRED COMPONENTS QuickControls2) # the gallery's own pages

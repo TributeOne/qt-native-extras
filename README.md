@@ -70,7 +70,7 @@ Early. The APIs are not stable and nothing is packaged.
 | Keyboard inset | iOS: Flutter's keyboard animation, compared with a reference of it in automated tests, and the switch that stops Qt's window scroll; passed its scenario (`tests/scenarios/KeyboardScenario.qml`) on an iPhone and in the iOS 17.5 simulator; the hand test (`tests/manual/keyboard.md`) is not complete. Elsewhere it follows Qt's keyboard rectangle without animation |
 | Android | Edge to edge with the shell's insets, Android's page transition, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
 | Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. macOS backend, run on macOS 15 under the control of a script; its hand test has not been done yet. Automated test of the platform-independent part. No Linux or Windows backend yet |
-| Alerts | `Alert`: the system's alert on iOS and macOS, Qt Quick Controls elsewhere or on request. Automated tests of the interface and of the Qt Quick backend; the system's alerts have not been run by hand yet (`tests/manual/dialogs.md`) |
+| Alerts, menus | `Alert`: the system's alert on iOS and macOS, Qt Quick Controls elsewhere or on request. `PopupMenu`: the system's menu on macOS through Qt, Qt Quick Controls elsewhere or on request. Automated tests of the interface and of the Qt Quick backends; the system's alerts and menus have not been run by hand yet (`tests/manual/dialogs.md`, `tests/manual/menus.md`) |
 | Audio session led by the app, system volume, background time | iOS only. Build and link; not run on a device from this repo yet. Setting the volume has no documented interface on iOS ([docs/media.md](docs/media.md#setting-the-systems-volume-systemvolume)) |
 | Android backend for the bars; Linux, Windows | Not started. The interfaces are designed to take them ([decision 0004](docs/decisions/0004-one-interface-per-feature.md)) |
 
@@ -95,9 +95,11 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 
 | `NativeExtras.Background` | `NativeExtras::Background` | `BackgroundTask`: time to finish something after the app left the foreground. Backend: iOS; elsewhere a task is granted and never expires. See [docs/background.md](docs/background.md) |
 | `NativeExtras.Dialogs` | `NativeExtras::Dialogs` | `Alert` with `AlertButton`: a question or a notice with a few buttons, also as an action sheet. Backends: the system's alert on iOS and macOS, Qt Quick Controls in the app's style everywhere; switchable while the app runs. See [docs/dialogs.md](docs/dialogs.md) |
+| `NativeExtras.Menus` | `NativeExtras::Menus` | `PopupMenu`: opens a `Menu` of Qt Quick Controls as the system's menu (macOS) or as itself; switchable while the app runs. See [docs/menus.md](docs/menus.md) |
 
-Dependencies: Core ← Physics ← Navigation ← Shell. Media, Background and Dialogs stand alone. Linking a module
-brings the ones it depends on. The Qt Quick backends of Shell and Dialogs use Qt Quick Controls.
+Dependencies: Core ← Physics ← Navigation ← Shell. Media, Background, Dialogs and Menus stand alone. Linking a module
+brings the ones it depends on. The Qt Quick backends of Shell and Dialogs use Qt Quick Controls; Menus
+opens a Menu of Qt Quick Controls.
 
 The scroll and transition code follows Flutter 3.41.7 (see `docs/flutter-reference.md` and
 `THIRD_PARTY_NOTICES.md`). The tests compare it with a Python port of the Flutter
@@ -264,7 +266,7 @@ cmake --build build-macos
 
 python3 tools/compare_physics.py    # scroll physics vs. the Flutter reference
 python3 tools/compare_route.py      # page transitions and back swipe vs. the reference
-ctest --test-dir build-macos        # media session, audio session, background task, scroller presses, trackpad, edges, alerts
+ctest --test-dir build-macos        # media session, audio session, background task, scroller presses, trackpad, edges, alerts, menus
 python3 tools/flutter_ref.py selftest
 ```
 
@@ -443,12 +445,12 @@ adb shell am force-stop org.qtproject.example.NativeExtrasGallery
 
 | Path | What |
 |---|---|
-| `src/core`, `src/physics`, `src/navigation`, `src/shell`, `src/media`, `src/background`, `src/dialogs` | The modules |
+| `src/core`, `src/physics`, `src/navigation`, `src/shell`, `src/media`, `src/background`, `src/dialogs`, `src/menus` | The modules |
 | `tests/auto` | Test host app with the comparison tests, the media session's test and the scroller's press and trackpad tests |
-| `tests/manual` | Hand tests on a device (the shell's native backend, the media session, the keyboard, alerts) |
+| `tests/manual` | Hand tests on a device (the shell's native backend, the media session, the keyboard, alerts, menus) |
 | `tools` | Python reference of the Flutter behavior, the compare scripts, and the generators of the gallery's test tones and cover images |
 | `examples/gallery` | The gallery app: one page per feature, the shell's host and example |
-| `docs` | `shell.md`: the app shell, its backends and their constraints. `media.md`: the media session. `dialogs.md`: alerts. `flutter-reference.md`: the Flutter behavior the ports follow. `decisions/`: why things are the way they are |
+| `docs` | `shell.md`: the app shell, its backends and their constraints. `media.md`: the media session. `dialogs.md`, `menus.md`: alerts and menus. `flutter-reference.md`: the Flutter behavior the ports follow. `decisions/`: why things are the way they are |
 
 ## License
 
