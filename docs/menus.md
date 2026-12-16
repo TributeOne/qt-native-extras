@@ -40,6 +40,15 @@ Button {
 - What the menu does is the Menu's: `MenuItem.triggered`, `checked`, `Menu.aboutToHide`.
 - A change of `backend` counts from the next `popup()`. A Menu opened directly with
   `Menu.popup()` is not affected.
+- The QtQuick backend gives the Menu the `popupType` it had when `PopupMenu` first opened it
+  (or first after `menu` was set). A `popupType` that the app sets later is not taken over.
+- With the Native backend `popup()` may not return before the menu has closed again, and a
+  native menu has only part of the Menu's API: `x`, `y`, `visible`, `opened`, `title`,
+  `count`, `contentData`, `contentChildren` (without visual children), `contentModel`,
+  `open()`, `popup()`, `close()` and the signals `opened()`, `closed()`, `aboutToShow()`,
+  `aboutToHide()` (Qt 6.11.3, the Menu's documentation in qquickmenu.cpp, "Limitations when
+  using native menus"). So code after `popup()` may run after the menu has closed, and with
+  the QtQuick backend it runs while the menu opens.
 
 ## Backends
 
