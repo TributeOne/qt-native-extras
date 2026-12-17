@@ -212,6 +212,14 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::GuiPrivate Qt6::Quick Qt6::QuickControls2 NativeExtras::Menus)
     add_test(NAME popupmenu COMMAND NativeExtrasPopupMenuTest -platform offscreen)
 
+    # TextEditMenu against a recording backend of the system's edit menu; runs on the
+    # offscreen platform.
+    qt_add_executable(NativeExtrasTextEditMenuTest texteditmenutest.cpp
+        testtexteditmenubackend.h)
+    target_link_libraries(NativeExtrasTextEditMenuTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Text)
+    add_test(NAME texteditmenu COMMAND NativeExtrasTextEditMenuTest -platform offscreen)
+
     # The back swipe that begins beside the scroller a page declares; runs on the offscreen
     # platform.
     qt_add_executable(NativeExtrasBarSwipeTest barswipetest.cpp)

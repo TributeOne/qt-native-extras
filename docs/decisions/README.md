@@ -45,6 +45,7 @@ before changing it.
 | [0037](0037-alerts-of-our-own.md) | Alerts are a type of our own with the system's alert as one backend |
 | [0038](0038-menus-from-qt-quick-menus.md) | A popup menu is a Menu of Qt Quick Controls, opened natively where the system has it |
 | [0039](0039-ios-menu-through-a-hidden-button.md) | On iOS the system's menu opens through a hidden button's primary action |
+| [0040](0040-system-edit-menu-for-qt-text.md) | The system's edit menu for text that Qt draws, with the app doing the edits |
 
 ## Adding a record
 

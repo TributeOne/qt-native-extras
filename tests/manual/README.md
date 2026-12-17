@@ -9,3 +9,4 @@ Hand tests that need a device or a person at the machine.
 | [keyboard.md](keyboard.md) | The keyboard's inset and Qt's window scroll on an iPhone and an iPad, with the gallery's Keyboard page |
 | [dialogs.md](dialogs.md) | The system's alerts on an iPhone and on a Mac, with the gallery's Alerts page |
 | [menus.md](menus.md) | The system's menus on a Mac, with the gallery's Menus page |
+| [text.md](text.md) | The system's edit menu over Qt's text on an iPhone, with the gallery's Text page |

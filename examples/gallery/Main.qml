@@ -89,6 +89,13 @@ Window {
             }
         },
         PageEntry {
+            title: qsTr("Text")
+            description: qsTr("TextEditMenu: the system's edit menu over Qt's text")
+            page: Component {
+                TextPage {}
+            }
+        },
+        PageEntry {
             title: qsTr("Track list")
             description: qsTr("Rows of different heights, a header that grows, a menu")
             page: Component {
