@@ -142,7 +142,8 @@ class WindowPointerFilter;
 // scroller, the menu also leaves out, at every field, what does nothing there: Select and
 // Select All without text, Copy and Cut for a password; and a tap outside the field that closes
 // the menu also reaches what lies there (editmenu_p.h). Two quick taps of a finger in a field
-// select a word and three the line or the paragraph, as in Flutter (texttaps_p.h).
+// select a word and three the line or the paragraph, as in Flutter (texttaps_p.h); then the
+// system's menu opens there, unless the field asks for none (Qt::ImhNoEditMenu).
 //
 // Gestures follow Flutter's arena for a Scrollable: the vertical drag recognizer competes
 // with a tap recognizer when the touch lands on a content child (`tapEnabled`) and, when

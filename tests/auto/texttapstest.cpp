@@ -115,6 +115,8 @@ private slots:
     void longPressTakenAway();
     void longPressTrembles();
     void menuClosedByTheSecondTap();
+    void noMenuForAFieldWithoutIt_data();
+    void noMenuForAFieldWithoutIt();
 
 private:
     QQuickItem *item(const char *name) const { return m_page->findChild<QQuickItem *>(name); }
@@ -528,6 +530,35 @@ void TextTapsTest::menuClosedByTheSecondTap()
     m_menu.open = false;
     QCOMPARE(selected("a"), "plain");
     QTRY_VERIFY(m_menu.open);
+}
+
+// A field with Qt::ImhNoEditMenu asks for no menu of Qt's: an app that shows its own (the
+// system's through TextEditMenu, or one drawn by its style) must not see it replaced. The taps
+// still select as before.
+void TextTapsTest::noMenuForAFieldWithoutIt_data()
+{
+    QTest::addColumn<bool>("longPress");
+    QTest::newRow("two taps") << false;
+    QTest::newRow("long press") << true;
+}
+
+void TextTapsTest::noMenuForAFieldWithoutIt()
+{
+    QFETCH(bool, longPress);
+    QVERIFY(item("a")->setProperty("inputMethodHints", int(Qt::ImhNoEditMenu)));
+    const QPoint place = at("a", 7);
+    if (longPress) {
+        press(place);
+        QTRY_COMPARE(selected("a"), "plain");
+        lift(place);
+    } else {
+        tap(place);
+        tap(place);
+        QTRY_COMPARE(selected("a"), "plain");
+    }
+    QTest::qWait(300); // the menu would open 100 ms after the selection
+    QCOMPARE(selected("a"), "plain");
+    QCOMPARE(m_menu.shows, 0);
 }
 
 // in a field without the focus: while the finger is still down, and the menu when it lifts

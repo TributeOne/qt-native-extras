@@ -77,6 +77,14 @@ bool isHidden(const QQuickItem *field)
     return echoMode.isValid() && echoMode.toInt() != kEchoNormal;
 }
 
+// The field asks for no menu of Qt's (Qt::ImhNoEditMenu): its app shows one of its own, the
+// system's through TextEditMenu or one of its style, which this one would replace
+bool wantsNoMenu(const QQuickItem *field)
+{
+    const auto hints = Qt::InputMethodHints(field->inputMethodQuery(Qt::ImHints).toInt());
+    return hints.testFlag(Qt::ImhNoEditMenu);
+}
+
 } // namespace
 
 TextRange wordAt(const QString &text, int position, int character)
@@ -308,7 +316,7 @@ void TextTaps::select()
 
 void TextTaps::openMenu()
 {
-    if (!m_menu || !m_field || m_range.isEmpty() || isHidden(m_field))
+    if (!m_menu || !m_field || m_range.isEmpty() || isHidden(m_field) || wantsNoMenu(m_field))
         return;
     m_menu->whenClosed(this, [this] {
         if (m_field && m_field->hasActiveFocus() && !m_menu->isOpen()

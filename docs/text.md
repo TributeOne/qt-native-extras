@@ -63,12 +63,9 @@ editMenu.show(field, selectionRect, ["cut", "copy", "paste", "selectAll", "lookU
 Not done: the menu does not follow the selection while it scrolls (an app hides it and shows it
 again), and Search Web, Translate and Live Text are not offered.
 
-Known issue: when Qt's text field becomes the first responder (it takes the focus, or gets it
-back after Look Up's sheet), a second edit menu of the system appears for Qt's own text
-responder (Cut, Copy, Paste, Delete, Writing Tools), also with `Qt::ImhNoEditMenu`, and
-replaces this one (`closed` follows); its actions go to Qt's responder, not to `triggered`. A
-menu shown while the field already has the focus is not affected. Where it comes from is still
-open.
+The field needs `Qt::ImhNoEditMenu`: without it, Qt's own menu for the field (Qt 6.11.3,
+qiostextinputoverlay.mm) and the one NativeExtras.Physics opens after two taps or a long press
+in a field once the app has a `PlatformScroller` (texttaps_p.h) replace this one.
 
 ## TextLoupe
 

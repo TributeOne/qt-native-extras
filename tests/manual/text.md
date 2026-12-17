@@ -2,14 +2,14 @@
 
 Build the gallery for iOS (`README.md`) and open its Text page. Note the iOS version.
 
-- [ ] With the field already focused, a long press on a word selects it and shows the system's menu above it: Cut, Copy, Paste (only with text on the pasteboard), Select All, Look Up, Share…, Uppercase, in the system's look and labels.
+- [ ] A long press on a word selects it and shows the system's menu above it: Cut, Copy, Paste (only with text on the pasteboard), Select All, Look Up, Share…, Uppercase, in the system's look and labels.
 - [ ] Copy, then Paste on another selection: the text is replaced, and no "Allow Paste" question appears.
 - [ ] Cut removes the word; Select All selects everything and shows the menu again.
 - [ ] Look Up shows the dictionary for the word; Share shows the share sheet with it.
 - [ ] Uppercase turns the selection into capitals. "Chosen: ..." names each choice.
 - [ ] A tap beside the menu closes it; the field and the buttons below react to taps as before.
 - [ ] With the keyboard up (tap into the field first), the menu works the same.
-- [ ] Known issue (docs/text.md): a long press on the field while it has no focus shows the system's menu for Qt's own text (with Delete, Writing Tools) instead; "Menu: ..." counts ours as closed.
+- [ ] A long press on the field while it has no focus: the keyboard comes up and this menu stays (no menu with Delete and Writing Tools replaces it; "Menu: ..." counts it open).
 
 ## Loupe (iOS 17 or later)
 
