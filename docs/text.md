@@ -5,9 +5,10 @@ that turns Qt's own edit menu and handles off (`Qt::ImhNoEditMenu | Qt::ImhNoTex
 draws its handles, but wants the system's menu over the selection
 ([decision 0040](decisions/0040-system-edit-menu-for-qt-text.md)).
 
-Status: new. The interface is covered by an automated test against a recording backend
-(`tests/auto/texteditmenutest.cpp`). The menu itself has not been run on a device yet
-(`tests/manual/text.md`).
+Status: new. The interfaces are covered by automated tests against recording backends
+(`tests/auto/texteditmenutest.cpp`, `tests/auto/textloupetest.cpp`). Neither the menu nor the
+loupe has been run on a device yet (`tests/manual/text.md`); for the loupe that run decides
+whether the system's loupe can show Qt's content.
 
 ## TextEditMenu
 
@@ -61,3 +62,42 @@ editMenu.show(field, selectionRect, ["cut", "copy", "paste", "selectAll", "lookU
 
 Not done: the menu does not follow the selection while it scrolls (an app hides it and shows it
 again), and Search Web, Translate and Live Text are not offered.
+
+Known issue: when Qt's text field becomes the first responder (it takes the focus, or gets it
+back after Look Up's sheet), a second edit menu of the system appears for Qt's own text
+responder (Cut, Copy, Paste, Delete, Writing Tools), also with `Qt::ImhNoEditMenu`, and
+replaces this one (`closed` follows); its actions go to Qt's responder, not to `triggered`. A
+menu shown while the field already has the focus is not affected. Where it comes from is still
+open.
+
+## TextLoupe
+
+```qml
+import NativeExtras.Text
+
+TextLoupe { id: loupe }
+
+// in a handle's DragHandler, in the text item's coordinates:
+onActiveChanged: active ? loupe.begin(textItem, point, caretRect) : loupe.end()
+onCentroidChanged: loupe.move(point, caretRect)
+```
+
+| Member | |
+|---|---|
+| `supported` | the system has a loupe for text drawn by Qt: iOS 17 or later (`UITextLoupeSession`). False elsewhere |
+| `active` | the loupe is shown |
+| `begin(item, point, caretRect)` | shows the loupe at `point`, the finger, in `item`'s coordinates; `caretRect` is the caret's or the dragged handle's rectangle there, an empty rect for none. A loupe that is shown ends first. False when nothing is shown: not supported, no item in a window, or the system declines |
+| `move(point, caretRect, tracksCaret)` | moves it, in the coordinates of the item given to `begin()`; with `tracksCaret` it follows the caret instead of the finger. Ends the loupe when that item is gone |
+| `end()` | hides it |
+
+- On iOS the loupe is UIKit's own (`UITextLoupeSession`: `beginLoupeSessionAtPoint:
+  fromSelectionWidgetView:inView:`, `moveToPoint:withCaretRect:trackingCaret:`, `invalidate`),
+  over Qt's view, with UIKit's look, size, place above the finger and animations. Without a
+  selection widget of UIKit (Qt draws the handles) it appears without starting from one.
+- The app draws the handles and the caret; the loupe magnifies what Qt shows under it. On an
+  iPhone 15 Pro Max with iOS 27.2 it showed Qt's text and the caret drawn by Qt, followed the
+  finger, and its content matched what Qt rendered under it in every picture taken during a
+  drag (about four pictures a second).
+- UIKit shows the loupe only while a touch drives it: begun and moved without a finger on the
+  screen (the gallery's sweep button), the session is active but nothing appears. Handle drags
+  and long presses always have one.

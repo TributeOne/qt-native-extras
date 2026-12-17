@@ -220,6 +220,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Text)
     add_test(NAME texteditmenu COMMAND NativeExtrasTextEditMenuTest -platform offscreen)
 
+    # TextLoupe against a recording backend of the system's loupe; runs on the offscreen
+    # platform.
+    qt_add_executable(NativeExtrasTextLoupeTest textloupetest.cpp testtextloupebackend.h)
+    target_link_libraries(NativeExtrasTextLoupeTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Text)
+    add_test(NAME textloupe COMMAND NativeExtrasTextLoupeTest -platform offscreen)
+
     # The back swipe that begins beside the scroller a page declares; runs on the offscreen
     # platform.
     qt_add_executable(NativeExtrasBarSwipeTest barswipetest.cpp)

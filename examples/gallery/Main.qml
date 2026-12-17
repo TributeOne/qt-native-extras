@@ -90,7 +90,7 @@ Window {
         },
         PageEntry {
             title: qsTr("Text")
-            description: qsTr("TextEditMenu: the system's edit menu over Qt's text")
+            description: qsTr("TextEditMenu and TextLoupe: the system's menu and loupe over Qt's text")
             page: Component {
                 TextPage {}
             }
