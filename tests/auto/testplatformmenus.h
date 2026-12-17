@@ -18,6 +18,10 @@ namespace NativeExtras {
 
 class TestPlatformMenu;
 
+// every native menu shown, and every one deleted, while the test runs
+inline int s_testPlatformMenuShows = 0;
+inline int s_testPlatformMenusDeleted = 0;
+
 class TestPlatformMenuItem : public QPlatformMenuItem
 {
 public:
@@ -50,6 +54,7 @@ class TestPlatformMenu : public QPlatformMenu
 public:
     ~TestPlatformMenu() override
     {
+        ++s_testPlatformMenusDeleted;
         for (TestPlatformMenuItem *item : std::as_const(m_items))
             item->m_owner = nullptr;
     }
@@ -77,6 +82,7 @@ public:
     {
         shown = entries();
         ++shows;
+        ++s_testPlatformMenuShows;
     }
     // as the system does when its menu closes
     void dismiss() override { emit aboutToHide(); }

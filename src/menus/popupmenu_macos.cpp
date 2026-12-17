@@ -51,4 +51,20 @@ void hideHiddenQtNativeItems(QObject *object)
     }
 }
 
+// Qt 6.11.3 resolves a Menu that has a native menu as native whatever its popupType
+// (qquickmenu.cpp, QQuickMenuPrivate::resolvedPopupType: "If the root menu is native, this
+// menu needs to be native as well"), and it removes the native menu only when the resolved
+// type is not native (QQuickMenuPrivate::syncWithUseNativeMenu), so it never does. PopupMenu
+// removes it itself, as Qt would (QQuickMenuPrivate::removeNativeMenu, which also resets the
+// sub-Menus).
+void dropQtNativeMenu(QObject *object)
+{
+    auto *menu = qobject_cast<QQuickMenu *>(object);
+    if (!menu || menu->isVisible())
+        return;
+    QQuickMenuPrivate *d = QQuickMenuPrivate::get(menu);
+    if (d->maybeNativeHandle())
+        d->removeNativeMenu();
+}
+
 } // namespace NativeExtras

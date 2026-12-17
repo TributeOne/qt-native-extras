@@ -64,5 +64,9 @@ std::unique_ptr<PopupMenuBackend> createPlatformPopupMenuBackend();
 // native menu of `menu`, a Menu of Qt Quick Controls, and of its sub-Menus. Called in the Menu's
 // aboutToShow, before Qt fills the native menu. Does nothing elsewhere.
 void hideHiddenQtNativeItems(QObject *menu);
+// Where the Native backend is Qt's own (macOS): removes the native menu that Qt made for
+// `menu`, so that the Menu opens as itself again. Qt keeps a Menu native once it has a native
+// menu, whatever its popupType says. Does nothing elsewhere, or while the Menu is open.
+void dropQtNativeMenu(QObject *menu);
 
 } // namespace NativeExtras

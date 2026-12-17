@@ -218,6 +218,9 @@ void PopupMenu::popupQt(QQmlEngine *engine, QQuickItem *item, bool native)
     }
     if (type != wanted)
         m_menu->setProperty("popupType", wanted);
+    // a Menu that was native stays so in Qt 6.11.3 unless its native menu goes (macOS)
+    if (!native)
+        dropQtNativeMenu(m_menu);
     QJSValue menu = engine->toScriptValue(m_menu.data());
     QJSValueList arguments;
     if (item)

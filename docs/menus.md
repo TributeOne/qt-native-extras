@@ -49,8 +49,11 @@ Button {
   in `aboutToShow` it counts for that opening. Separators stay as the Menu has them, also
   next to a hidden item.
 - What the menu does is the Menu's: `MenuItem.triggered`, `checked`, `Menu.aboutToHide`.
-- A change of `backend` counts from the next `popup()`. A Menu opened directly with
-  `Menu.popup()` is not affected.
+- A change of `backend` counts from the next `popup()`, also from Native back to QtQuick on
+  macOS: Qt 6.11.3 keeps a Menu native once it has a native menu, whatever its `popupType`
+  says (qquickmenu.cpp, `QQuickMenuPrivate::resolvedPopupType`), so PopupMenu removes Qt's
+  native menu before it opens the Menu as itself (`QQuickMenuPrivate::removeNativeMenu`,
+  private API of Qt). A Menu opened directly with `Menu.popup()` is not affected.
 - The QtQuick backend gives the Menu the `popupType` it had when `PopupMenu` first opened it
   (or first after `menu` was set). A `popupType` that the app sets later is not taken over.
 - With the Native backend `popup()` may not return before the menu has closed again, and a

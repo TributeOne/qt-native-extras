@@ -48,6 +48,7 @@ private slots:
 
     void qtNativeLeavesOutHiddenItems();
     void qtNativeHidesInAboutToShow();
+    void qtNativeThenQtQuick();
 
 private:
     PopupMenu *popupMenu() const { return m_root->findChild<PopupMenu *>(); }
@@ -565,6 +566,40 @@ void PopupMenuTest::qtNativeHidesInAboutToShow()
     QCOMPARE(three->m_text, QStringLiteral("Three"));
     emit three->activated();
     QCOMPARE(menu()->property("log").toString(), QStringLiteral("Three;"));
+}
+
+// A Menu that was shown natively opens as the Menu of Qt Quick Controls once the backend is
+// QtQuick: Qt 6.11.3 keeps a Menu native once it has a native menu (qquickmenu.cpp,
+// QQuickMenuPrivate::resolvedPopupType), whatever its popupType says
+void PopupMenuTest::qtNativeThenQtQuick()
+{
+#if !defined(Q_OS_MACOS)
+    QSKIP("Qt's own native menu is PopupMenu's Native backend on macOS only");
+#endif
+    TestMenuTheme theme;
+    QVERIFY(loadScene(s_threeItems));
+    const int shows = s_testPlatformMenuShows;
+    const int deleted = s_testPlatformMenusDeleted;
+    QCOMPARE(openNatively(theme), QStringList({ "One", "Three" }));
+    QCOMPARE(s_testPlatformMenuShows, shows + 1);
+
+    popupMenu()->setBackend(PopupMenu::QtQuick);
+    popupMenu()->popup(button());
+    QTRY_VERIFY(menuOpened());
+    // no native menu was shown again, its native menu is gone, and the Menu of Qt Quick
+    // Controls is on the screen
+    QCOMPARE(s_testPlatformMenuShows, shows + 1);
+    QCOMPARE(s_testPlatformMenusDeleted, deleted + 1);
+    auto *content = menu()->property("contentItem").value<QQuickItem *>();
+    QVERIFY(content && content->isVisible());
+    closeMenu();
+
+    // and back: native again, with a new native menu
+    popupMenu()->setBackend(PopupMenu::Native);
+    popupMenu()->popup(button());
+    QCOMPARE(s_testPlatformMenuShows, shows + 2);
+    QCOMPARE(theme.menus.last()->shown, QStringList({ "One", "Three" }));
+    closeMenu();
 }
 
 QTEST_MAIN(PopupMenuTest)
