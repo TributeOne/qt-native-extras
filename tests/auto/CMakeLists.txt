@@ -203,8 +203,9 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
     add_test(NAME alert COMMAND NativeExtrasAlertTest -platform offscreen)
 
-    # PopupMenu with a Menu of Qt Quick Controls; runs on the offscreen platform.
-    qt_add_executable(NativeExtrasPopupMenuTest popupmenutest.cpp)
+    # PopupMenu with a Menu of Qt Quick Controls, and against a recording backend of the
+    # system's menu; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasPopupMenuTest popupmenutest.cpp testpopupmenubackend.h)
     target_link_libraries(NativeExtrasPopupMenuTest PRIVATE
         Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Menus)
     add_test(NAME popupmenu COMMAND NativeExtrasPopupMenuTest -platform offscreen)

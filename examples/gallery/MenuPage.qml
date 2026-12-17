@@ -9,8 +9,8 @@ import NativeExtras.Shell
 
 // NativeExtras.Menus: a PopupMenu opens a Menu of Qt Quick Controls as the system's menu or as
 // itself. Its entries change each time it opens (aboutToShow), one is disabled, one checkable,
-// one is hidden while the switch is off. The backend can be switched while the app runs; it
-// counts from the next opening.
+// one is hidden while the switch is off, one destroys something, and two are in a submenu. The
+// backend can be switched while the app runs; it counts from the next opening.
 Item {
     id: page
 
@@ -36,6 +36,8 @@ Item {
 
             MenuItem {
                 text: qsTr("Edit")
+                // an SF Symbol in the system's menu on iOS
+                icon.name: "pencil"
                 onTriggered: page.chosen = text
             }
             MenuItem {
@@ -61,6 +63,25 @@ Item {
                 text: qsTr("Hidden entry")
                 visible: hiddenSwitch.checked
                 height: visible ? implicitHeight : 0
+                onTriggered: page.chosen = text
+            }
+            Menu {
+                title: qsTr("Move to")
+
+                MenuItem {
+                    text: qsTr("Top")
+                    onTriggered: page.chosen = text
+                }
+                MenuItem {
+                    text: qsTr("Bottom")
+                    onTriggered: page.chosen = text
+                }
+            }
+            MenuSeparator {}
+            MenuItem {
+                text: qsTr("Delete")
+                icon.name: "trash"
+                PopupMenu.destructive: true
                 onTriggered: page.chosen = text
             }
         }

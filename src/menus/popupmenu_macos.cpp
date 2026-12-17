@@ -9,4 +9,10 @@ bool platformPopupMenuAvailable()
     return true;
 }
 
+// the Native backend is Qt's own NSMenu (popupmenu.cpp)
+std::unique_ptr<PopupMenuBackend> createPlatformPopupMenuBackend()
+{
+    return nullptr;
+}
+
 } // namespace NativeExtras

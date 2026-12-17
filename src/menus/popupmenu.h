@@ -1,12 +1,42 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
+#include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QQuickItem>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <memory>
+
+class QQmlEngine;
+
 namespace NativeExtras {
+
+class PopupMenuBackend;
+
+// PopupMenu's attached properties of a MenuItem
+class PopupMenuAttached : public QObject
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+    // the system's menu shows the entry as one that destroys something (red on iOS); no effect
+    // on macOS and with the QtQuick backend
+    Q_PROPERTY(bool destructive READ isDestructive WRITE setDestructive NOTIFY destructiveChanged
+                       FINAL)
+
+public:
+    explicit PopupMenuAttached(QObject *parent) : QObject(parent) { }
+
+    bool isDestructive() const { return m_destructive; }
+    void setDestructive(bool destructive);
+
+signals:
+    void destructiveChanged();
+
+private:
+    bool m_destructive = false;
+};
 
 // Opens a Menu of Qt Quick Controls as the system's menu (NSMenu on macOS) or as the Menu
 // itself, in the app's style. The entries are the Menu's own: they are read each time it
@@ -15,6 +45,7 @@ class PopupMenu : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
+    QML_ATTACHED(NativeExtras::PopupMenuAttached)
     // a Menu of QtQuick.Controls (QQuickMenu, whose header is private to Qt)
     Q_PROPERTY(QObject *menu READ menu WRITE setMenu NOTIFY menuChanged FINAL)
     // the backend asked for; Automatic is Native where it is available
@@ -27,7 +58,8 @@ public:
     enum Backend { Automatic, Native, QtQuick };
     Q_ENUM(Backend)
 
-    explicit PopupMenu(QObject *parent = nullptr) : QObject(parent) { }
+    explicit PopupMenu(QObject *parent = nullptr);
+    ~PopupMenu() override;
 
     QObject *menu() const { return m_menu; }
     void setMenu(QObject *menu);
@@ -35,6 +67,11 @@ public:
     void setBackend(Backend backend);
     Backend activeBackend() const;
     static bool nativeAvailable();
+
+    static PopupMenuAttached *qmlAttachedProperties(QObject *object)
+    {
+        return new PopupMenuAttached(object);
+    }
 
     // Opens the menu below `item` (or at the mouse without one), as Menu.popup(item, 0,
     // item.height) does: the menu's place does not follow the item while it is open.
@@ -46,10 +83,19 @@ signals:
     void activeBackendChanged();
 
 private:
+    friend class TestPopupMenuBackend; // tests/auto/testpopupmenubackend.h; not part of the library
+
+    void popupQt(QQmlEngine *engine, QQuickItem *item, bool native);
+    void popupOwn(QQuickItem *anchor, std::unique_ptr<PopupMenuBackend> backend);
+
     QPointer<QObject> m_menu;
     Backend m_backend = Automatic;
     // the menu's popupType before this object first changed it: the QtQuick backend's
     int m_quickPopupType = -1;
+    std::unique_ptr<PopupMenuBackend> m_backendInUse; // while the system's menu is open
+    QList<QPointer<QObject>> m_shownMenus; // the open one's Menu and sub-Menus
+    QList<QPointer<QQuickItem>> m_shownItems; // the open one's entries, by their ids
+    std::unique_ptr<PopupMenuBackend> m_testBackend; // used by the next popup() instead
 };
 
 } // namespace NativeExtras

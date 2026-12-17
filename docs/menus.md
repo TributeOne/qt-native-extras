@@ -1,11 +1,13 @@
 # Popup menus (`NativeExtras.Menus`)
 
 `PopupMenu` opens a `Menu` of Qt Quick Controls as the system's menu, or as the Menu itself in
-the app's style ([decision 0038](decisions/0038-menus-from-qt-quick-menus.md)).
+the app's style ([decision 0038](decisions/0038-menus-from-qt-quick-menus.md); on iOS
+[decision 0039](decisions/0039-ios-menu-through-a-hidden-button.md)).
 
-Status: new. The interface and the Qt Quick backend are covered by an automated test
-(`tests/auto/popupmenutest.cpp`). The system's menu on macOS has not been run by hand yet
-(`tests/manual/menus.md`).
+Status: new. The interface, the Qt Quick backend, and what PopupMenu hands the system's menu on
+iOS and does with the choice are covered by an automated test (`tests/auto/popupmenutest.cpp`).
+The UIMenu was opened and an entry chosen on an iPhone; the hand test (`tests/manual/menus.md`)
+has not been done on macOS or iOS yet.
 
 ## Interface
 
@@ -25,7 +27,12 @@ Button {
         menu: Menu {
             MenuItem { text: qsTr("Rename"); onTriggered: page.rename() }
             MenuSeparator {}
-            MenuItem { text: qsTr("Delete"); onTriggered: page.remove() }
+            MenuItem {
+                text: qsTr("Delete")
+                icon.name: "trash"
+                PopupMenu.destructive: true
+                onTriggered: page.remove()
+            }
         }
     }
 }
@@ -33,7 +40,8 @@ Button {
 
 | Type | Properties, methods |
 |---|---|
-| `PopupMenu` | `menu`: a `Menu` of Qt Quick Controls. `backend`: `PopupMenu.Automatic` (default), `Native`, `QtQuick`. `activeBackend` (read-only): what the next `popup()` uses, `Native` or `QtQuick`. `nativeAvailable` (read-only). `popup(item)`: opens the menu below `item`, as `Menu.popup(item, 0, item.height)` does; without an item at the mouse |
+| `PopupMenu` | `menu`: a `Menu` of Qt Quick Controls. `backend`: `PopupMenu.Automatic` (default), `Native`, `QtQuick`. `activeBackend` (read-only): what the next `popup()` uses, `Native` or `QtQuick`. `nativeAvailable` (read-only). `popup(item)`: opens the menu below `item`, as `Menu.popup(item, 0, item.height)` does; without an item at the mouse (the system's menu on iOS: at the Menu's `parent`). Does nothing while the system's menu of iOS is open |
+| `PopupMenu.destructive` | attached to a `MenuItem`: the system's menu on iOS shows it as an entry that destroys something (red). No effect on macOS and with the QtQuick backend |
 
 - The entries are the Menu's own, read at every opening after its `aboutToShow`: entries
   that the app fills there, or inserts and removes in between, are the ones shown.
@@ -48,20 +56,42 @@ Button {
   `open()`, `popup()`, `close()` and the signals `opened()`, `closed()`, `aboutToShow()`,
   `aboutToHide()` (Qt 6.11.3, the Menu's documentation in qquickmenu.cpp, "Limitations when
   using native menus"). So code after `popup()` may run after the menu has closed, and with
-  the QtQuick backend it runs while the menu opens.
+  the QtQuick backend it runs while the menu opens. On iOS `popup()` returns at once.
+
+## The system's menu on iOS
+
+The Menu of Qt Quick Controls is not opened: PopupMenu reads it and opens a `UIMenu` through a
+hidden button placed on the item ([decision 0039](decisions/0039-ios-menu-through-a-hidden-button.md)).
+
+- Read at every opening, after the Menu's `aboutToShow`, which PopupMenu emits (and each
+  sub-Menu's, before it reads that): the `MenuItem`s, `MenuSeparator`s and sub-`Menu`s whose
+  `visible` the app has not set to false. A `MenuItem` gives its `text`, `enabled`,
+  `checkable` and `checked` (a check mark), its `icon.name` as the name of an SF Symbol, and
+  `PopupMenu.destructive`. A sub-Menu gives its `title` and entries; a disabled one is a
+  disabled entry. The rest of an entry (delegates, `icon.source`, fonts, colors) is not shown.
+- Separators divide the entries into sections; UIKit draws the line between them.
+- Choosing an entry does what Qt's own native menu does: an entry with an `Action` triggers
+  the Action; a `MenuItem` is toggled when it is checkable, then emits `clicked` and
+  `triggered`. An entry that was disabled or deleted while the menu was open does nothing.
+- Then the Menu's `aboutToHide` (the menu begins to go) and `closed` (it has gone), also when
+  the menu goes without a choice. The order is: `aboutToShow`, `triggered`, `aboutToHide`,
+  `closed`, as with the QtQuick backend.
+- While the system's menu is open, the Menu's `visible` and `opened` stay false and its
+  `close()` does nothing; the menu does not follow the item when it moves.
 
 ## Backends
 
-| | macOS | Qt Quick (everywhere) |
-|---|---|---|
-| Shown as | an NSMenu, by Qt: the Menu's `popupType` is set to `Popup.Native` for the opening | the Menu as it is: its `popupType` is set back to what it was before `PopupMenu` first opened it |
-| Entries | text, enabled, checkable, separators, submenus; delegates and the style are not used (qt-docs 6.11, Popup.popupType) | everything the Menu has |
+| | macOS | iOS 17.4 or later | Qt Quick (everywhere) |
+|---|---|---|---|
+| Shown as | an NSMenu, by Qt: the Menu's `popupType` is set to `Popup.Native` for the opening | a UIMenu, by PopupMenu (above) | the Menu as it is: its `popupType` is set back to what it was before `PopupMenu` first opened it |
+| Entries | text, enabled, checkable, separators, submenus; delegates and the style are not used (qt-docs 6.11, Popup.popupType) | text, enabled, checkable, SF Symbol, destructive, separators, submenus; hidden entries left out | everything the Menu has |
 
-`Automatic` is Native on macOS. Elsewhere `nativeAvailable` is false. On iOS Qt's own native
-menu is not the system's menu of today (Qt 6.11.3, qiosmenu.mm: a `UIMenuController` strip
-or a `UIPickerView`), so the Native backend there needs code of its own; whether UIKit lets
-a menu be opened from code at a point is still to be tried on a device.
+`Automatic` is Native on macOS and on iOS 17.4 or later. Elsewhere, and on older iOS,
+`nativeAvailable` is false. On iOS Qt's own native menu is not the system's menu of today
+(Qt 6.11.3, qiosmenu.mm: a `UIMenuController` strip or a `UIPickerView`), so the Native
+backend there is the module's own (`popupmenu_ios.mm`).
 
-- The module has no native code: it links nothing but Qt Quick. The app's Menu needs Qt
-  Quick Controls.
+- Native code only on iOS (Objective-C++, UIKit). The module links Qt's private
+  `Qt6::QuickPrivate` to tell which entries the app hid, and so is tied to the Qt version it
+  is built with. The app's Menu needs Qt Quick Controls.
 - The module stands alone. An app that does not link it gets none of it.

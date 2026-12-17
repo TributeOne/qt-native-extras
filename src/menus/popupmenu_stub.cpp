@@ -10,4 +10,9 @@ bool platformPopupMenuAvailable()
     return false;
 }
 
+std::unique_ptr<PopupMenuBackend> createPlatformPopupMenuBackend()
+{
+    return nullptr;
+}
+
 } // namespace NativeExtras

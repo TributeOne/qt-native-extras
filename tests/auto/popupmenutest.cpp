@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // PopupMenu with a Menu of Qt Quick Controls in a window of the offscreen platform, which has no
-// native menus: there Qt opens a menu with popupType Popup.Native as an ordinary one. The NSMenu
-// itself is tested by hand (tests/manual/menus.md).
+// native menus: there Qt opens a menu with popupType Popup.Native as an ordinary one. What
+// PopupMenu gives its own system menu (iOS) and what it does with the user's choice is tested
+// against a recording backend. The NSMenu and the UIMenu themselves are tested by hand
+// (tests/manual/menus.md).
 #include "popupmenu.h"
+#include "testpopupmenubackend.h"
 
+#include <QOperatingSystemVersion>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -32,11 +36,23 @@ private slots:
     void entriesFilledBeforeShowing();
     void withoutMenu();
 
+    void nativeReadsTheMenu();
+    void choosingTriggersTheEntry_data();
+    void choosingTriggersTheEntry();
+    void choosingAfterTheEntryWentAway();
+    void dismissedWithoutChoice();
+    void popupWhileOpen();
+    void withoutItemAtTheMenusParent();
+    void destroyedWhileOpen();
+
 private:
     PopupMenu *popupMenu() const { return m_root->findChild<PopupMenu *>(); }
     QObject *menu() const { return popupMenu()->menu(); }
     QQuickItem *button() const { return m_root->findChild<QQuickItem *>("button"); }
     bool menuOpened() const { return menu()->property("opened").toBool(); }
+    QString log() const { return menu()->property("log").toString(); }
+    // the id of the entry with `text` in what the backend was given, -1 without one
+    static int idOf(const QList<PopupMenuBackend::Entry> &entries, const QString &text);
     void closeMenu();
 
     std::unique_ptr<QQuickView> m_view;
@@ -59,15 +75,70 @@ Item {
 
     PopupMenu {
         menu: Menu {
+            id: menu
+
             property int shows: 0
+            // what happened, in order
+            property string log
 
             onAboutToShow: {
                 shows++;
                 late.text = "Shown " + shows;
+                log += "aboutToShow;";
             }
+            onAboutToHide: log += "aboutToHide;"
+            onClosed: log += "closed;"
 
-            MenuItem { text: "Edit" }
-            MenuItem { id: late }
+            MenuItem {
+                text: "Edit"
+                icon.name: "pencil"
+                onTriggered: menu.log += "Edit;"
+            }
+            MenuItem {
+                id: late
+
+                onTriggered: menu.log += text + ";"
+            }
+            MenuItem {
+                text: "Keep"
+                checkable: true
+                checked: true
+                onTriggered: menu.log += "Keep " + checked + ";"
+            }
+            MenuSeparator {}
+            MenuItem {
+                text: "Off"
+                enabled: false
+                onTriggered: menu.log += "Off;"
+            }
+            MenuItem {
+                text: "Hidden"
+                visible: false
+            }
+            Menu {
+                title: "More"
+
+                MenuItem {
+                    text: "Inner"
+                    onTriggered: menu.log += "Inner;"
+                }
+                MenuItem {
+                    text: "Inner hidden"
+                    visible: false
+                }
+            }
+            MenuItem {
+                text: "Delete"
+                PopupMenu.destructive: true
+                onTriggered: menu.log += "Delete;"
+            }
+            MenuItem {
+                action: Action {
+                    text: "Act"
+                    onTriggered: menu.log += "Action;"
+                }
+                onTriggered: menu.log += "Act;"
+            }
         }
     }
 }
@@ -118,8 +189,13 @@ void PopupMenuTest::activeBackend()
 {
     QFETCH(PopupMenu::Backend, asked);
     QFETCH(PopupMenu::Backend, active);
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS)
     QVERIFY(PopupMenu::nativeAvailable());
+#elif defined(Q_OS_IOS)
+    // the menu opens through UIControl.performPrimaryAction
+    QCOMPARE(PopupMenu::nativeAvailable(),
+             QOperatingSystemVersion::current()
+                     >= QOperatingSystemVersion(QOperatingSystemVersion::IOS, 17, 4));
 #else
     QVERIFY(!PopupMenu::nativeAvailable());
 #endif
@@ -186,6 +262,160 @@ void PopupMenuTest::withoutMenu()
     popupMenu()->setMenu(nullptr);
     QTest::ignoreMessage(QtWarningMsg, "PopupMenu: no menu of a QML engine, nothing to open");
     popupMenu()->popup(button());
+}
+
+int PopupMenuTest::idOf(const QList<PopupMenuBackend::Entry> &entries, const QString &text)
+{
+    for (const PopupMenuBackend::Entry &entry : entries) {
+        if (entry.kind == PopupMenuBackend::Entry::Item && entry.text == text)
+            return entry.id;
+        if (const int id = idOf(entry.entries, text); id >= 0)
+            return id;
+    }
+    return -1;
+}
+
+// The system's menu gets the entries as the Menu has them after its aboutToShow, without the
+// hidden ones; the Menu of Qt Quick Controls stays closed
+void PopupMenuTest::nativeReadsTheMenu()
+{
+    using Entry = PopupMenuBackend::Entry;
+    // why PopupMenu cannot go by `visible`: no entry of a closed Menu is
+    QQuickItem *edit = nullptr;
+    QMetaObject::invokeMethod(menu(), "itemAt", Q_RETURN_ARG(QQuickItem *, edit), Q_ARG(int, 0));
+    QVERIFY(edit && !edit->isVisible());
+    for (int shows = 1; shows <= 2; ++shows) {
+        auto *backend = TestPopupMenuBackend::install(popupMenu());
+        popupMenu()->popup(button());
+        QCOMPARE(backend->shows, 1);
+        QCOMPARE(log(), QStringLiteral("aboutToShow;"));
+        QVERIFY(!menu()->property("visible").toBool());
+        QCOMPARE(backend->shown.anchor, button());
+
+        const QList<Entry> &entries = backend->shown.entries;
+        QStringList texts;
+        for (const Entry &entry : entries)
+            texts.append(entry.kind == Entry::Separator ? QStringLiteral("-") : entry.text);
+        QCOMPARE(texts,
+                 QStringList({ "Edit", QStringLiteral("Shown %1").arg(shows), "Keep", "-", "Off",
+                               "More", "Delete", "Act" }));
+        QCOMPARE(entries.at(0).iconName, QStringLiteral("pencil"));
+        QVERIFY(entries.at(0).enabled && !entries.at(0).checkable && !entries.at(0).destructive);
+        QVERIFY(entries.at(2).checkable && entries.at(2).checked);
+        QVERIFY(!entries.at(4).enabled);
+        QCOMPARE(entries.at(5).kind, Entry::Submenu);
+        QCOMPARE(entries.at(5).entries.size(), 1);
+        QCOMPARE(entries.at(5).entries.at(0).text, QStringLiteral("Inner"));
+        QVERIFY(entries.at(6).destructive);
+        QVERIFY(entries.at(7).enabled);
+
+        QList<int> ids;
+        for (const QString &text : { "Edit", "Keep", "Off", "Inner", "Delete", "Act" })
+            ids.append(idOf(entries, text));
+        for (int id : ids)
+            QVERIFY(id >= 0 && ids.count(id) == 1);
+
+        backend->dismiss();
+        menu()->setProperty("log", QString());
+    }
+}
+
+// as Qt's own native menu does: a checkable entry toggles, then the MenuItem is clicked, and
+// an Action's entry triggers the Action. The Menu's aboutToHide and closed follow.
+void PopupMenuTest::choosingTriggersTheEntry_data()
+{
+    QTest::addColumn<QString>("entry");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("plain") << "Edit" << "Edit;";
+    QTest::newRow("filled in aboutToShow") << "Shown 1" << "Shown 1;";
+    QTest::newRow("checkable") << "Keep" << "Keep false;";
+    QTest::newRow("in a submenu") << "Inner" << "Inner;";
+    QTest::newRow("destructive") << "Delete" << "Delete;";
+    QTest::newRow("action") << "Act" << "Action;Act;";
+}
+
+void PopupMenuTest::choosingTriggersTheEntry()
+{
+    QFETCH(QString, entry);
+    QFETCH(QString, expected);
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    popupMenu()->popup(button());
+    const int id = idOf(backend->shown.entries, entry);
+    QVERIFY(id >= 0);
+    backend->choose(id);
+    QCOMPARE(log(), "aboutToShow;" + expected + "aboutToHide;closed;");
+}
+
+// an entry that was disabled or deleted while the menu was open does nothing
+void PopupMenuTest::choosingAfterTheEntryWentAway()
+{
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    popupMenu()->popup(button());
+    QQuickItem *edit = nullptr;
+    QMetaObject::invokeMethod(menu(), "itemAt", Q_RETURN_ARG(QQuickItem *, edit), Q_ARG(int, 0));
+    QVERIFY(edit);
+    edit->setEnabled(false);
+    backend->choose(idOf(backend->shown.entries, "Edit"));
+    QCOMPARE(log(), QStringLiteral("aboutToShow;aboutToHide;closed;"));
+
+    backend = TestPopupMenuBackend::install(popupMenu());
+    menu()->setProperty("log", QString());
+    popupMenu()->popup(button());
+    const int id = idOf(backend->shown.entries, "Delete");
+    QQuickItem *remove = nullptr;
+    QMetaObject::invokeMethod(menu(), "itemAt", Q_RETURN_ARG(QQuickItem *, remove), Q_ARG(int, 7));
+    QVERIFY(remove);
+    QCOMPARE(remove->property("text").toString(), QStringLiteral("Delete"));
+    delete remove;
+    backend->choose(id);
+    QCOMPARE(log(), QStringLiteral("aboutToShow;aboutToHide;closed;"));
+}
+
+void PopupMenuTest::dismissedWithoutChoice()
+{
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    popupMenu()->popup(button());
+    backend->dismiss();
+    QCOMPARE(log(), QStringLiteral("aboutToShow;aboutToHide;closed;"));
+}
+
+// the system's menu is open: a second popup() does nothing
+void PopupMenuTest::popupWhileOpen()
+{
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    popupMenu()->popup(button());
+    auto *second = TestPopupMenuBackend::install(popupMenu());
+    popupMenu()->popup(button());
+    QCOMPARE(second->shows, 0);
+    QCOMPARE(log(), QStringLiteral("aboutToShow;"));
+    backend->dismiss();
+    popupMenu()->popup(button());
+    QCOMPARE(second->shows, 1);
+    second->dismiss();
+}
+
+// without an item the system's menu opens at the Menu's parent, as Menu.popup() does where
+// there is no mouse
+void PopupMenuTest::withoutItemAtTheMenusParent()
+{
+    auto *parent = menu()->property("parent").value<QQuickItem *>();
+    QVERIFY(parent);
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    popupMenu()->popup();
+    QCOMPARE(backend->shows, 1);
+    QCOMPARE(backend->shown.anchor, parent);
+    backend->dismiss();
+}
+
+// the system's menu goes with the PopupMenu (and the Menu it holds)
+void PopupMenuTest::destroyedWhileOpen()
+{
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    const std::shared_ptr<int> hides = backend->hides;
+    popupMenu()->popup(button());
+    QCOMPARE(*hides, 0);
+    delete popupMenu();
+    QCOMPARE(*hides, 1);
 }
 
 QTEST_MAIN(PopupMenuTest)
