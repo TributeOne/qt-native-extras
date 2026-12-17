@@ -16,7 +16,8 @@ Build the gallery for iOS (`README.md`) and open its Text page. Note the iOS ver
 In the box below the field ("Drag in this box"):
 
 - [ ] A drag in the box shows the system's loupe above the finger, with the text under it magnified, and the caret drawn by Qt in it.
-- [ ] The loupe follows the finger without lag behind the text it shows; the clock and the bar in the box keep changing inside the loupe as they do outside (Qt's frames come through).
+- [ ] The loupe stays on the line of the caret: dragging up or down within a line does not move it; it jumps to the next line once the caret does, and only along the line does it follow the finger, as over a text field of the system.
+- [ ] The loupe follows without lag behind the text it shows; the clock and the bar in the box keep changing inside the loupe as they do outside (Qt's frames come through).
 - [ ] Lifting the finger hides the loupe with the system's animation.
 - [ ] "Sweep the loupe" moves the loupe without a finger: the status line counts the moves, but no loupe is expected on the screen (UIKit shows it only under a touch).
 - [ ] Look of the loupe: as over a text field of the system (size, place above the finger); note the iOS version (glass on iOS 26).

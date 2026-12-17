@@ -24,9 +24,10 @@ public:
         return backend;
     }
 
-    bool begin(QQuickItem *, QPointF point, QRectF caret) override
+    bool begin(QQuickItem *, QPointF point, QRectF caret, bool tracksCaret) override
     {
-        calls->append(QStringLiteral("begin ") + text(point, caret));
+        calls->append(QStringLiteral("begin ") + text(point, caret)
+                      + (tracksCaret ? QStringLiteral(" tracking") : QString()));
         return !m_declines;
     }
     void move(QPointF point, QRectF caret, bool tracksCaret) override

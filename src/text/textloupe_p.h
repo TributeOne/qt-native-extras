@@ -21,7 +21,7 @@ public:
     // Shows the loupe over `item`'s window at `point`; points and rects are in the window's
     // (scene) coordinates. `caret` is empty without a caret or handle. False when the system
     // does not show it.
-    virtual bool begin(QQuickItem *item, QPointF point, QRectF caret) = 0;
+    virtual bool begin(QQuickItem *item, QPointF point, QRectF caret, bool tracksCaret) = 0;
     // `tracksCaret`: the loupe follows the caret instead of the finger
     virtual void move(QPointF point, QRectF caret, bool tracksCaret) = 0;
     virtual void end() = 0;

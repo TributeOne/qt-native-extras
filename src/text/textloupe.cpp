@@ -22,7 +22,8 @@ bool TextLoupe::isSupported()
     return platformTextLoupeAvailable();
 }
 
-bool TextLoupe::begin(QQuickItem *item, const QPointF &point, const QRectF &caretRect)
+bool TextLoupe::begin(QQuickItem *item, const QPointF &point, const QRectF &caretRect,
+                      bool tracksCaret)
 {
     std::unique_ptr<TextLoupeBackend> backend = std::move(m_testBackend);
     if (!backend)
@@ -39,7 +40,7 @@ bool TextLoupe::begin(QQuickItem *item, const QPointF &point, const QRectF &care
     if (wasActive)
         std::exchange(m_backendInUse, nullptr)->end();
     const QRectF caret = caretRect.isEmpty() ? QRectF() : item->mapRectToScene(caretRect);
-    if (!backend->begin(item, item->mapToScene(point), caret)) {
+    if (!backend->begin(item, item->mapToScene(point), caret, tracksCaret && !caret.isEmpty())) {
         m_item = nullptr;
         if (wasActive)
             emit activeChanged();
@@ -61,7 +62,8 @@ void TextLoupe::move(const QPointF &point, const QRectF &caretRect, bool tracksC
         return;
     }
     const QRectF caret = caretRect.isEmpty() ? QRectF() : m_item->mapRectToScene(caretRect);
-    m_backendInUse->move(m_item->mapToScene(point), caret, tracksCaret);
+    // UIKit wants a caret rect to track (UITextLoupeSession.h)
+    m_backendInUse->move(m_item->mapToScene(point), caret, tracksCaret && !caret.isEmpty());
 }
 
 void TextLoupe::end()

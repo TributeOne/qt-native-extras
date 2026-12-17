@@ -77,17 +77,35 @@ import NativeExtras.Text
 
 TextLoupe { id: loupe }
 
-// in a handle's DragHandler, in the text item's coordinates:
-onActiveChanged: active ? loupe.begin(textItem, point, caretRect) : loupe.end()
-onCentroidChanged: loupe.move(point, caretRect)
+// in a handle's DragHandler, in the text item's coordinates; the caret snapped to the text
+function caretAt(p) {
+    const r = textItem.positionToRectangle(textItem.positionAt(p.x, p.y));
+    return Qt.rect(r.x, r.y, 2, r.height);
+}
+onActiveChanged: active ? loupe.begin(textItem, centroid.position, caretAt(centroid.position), true)
+                        : loupe.end()
+onCentroidChanged: loupe.move(centroid.position, caretAt(centroid.position), true)
 ```
 
 | Member | |
 |---|---|
 | `supported` | the system has a loupe for text drawn by Qt: iOS 17 or later (`UITextLoupeSession`). False elsewhere |
 | `active` | the loupe is shown |
-| `begin(item, point, caretRect)` | shows the loupe at `point`, the finger, in `item`'s coordinates; `caretRect` is the caret's or the dragged handle's rectangle there, an empty rect for none. A loupe that is shown ends first. False when nothing is shown: not supported, no item in a window, or the system declines |
+| `begin(item, point, caretRect, tracksCaret)` | shows the loupe at `point`, the finger, in `item`'s coordinates; `caretRect` is the caret's or the dragged handle's rectangle there, an empty rect for none; with `tracksCaret` the loupe stays on the caret (below). A loupe that is shown ends first. False when nothing is shown: not supported, no item in a window, or the system declines |
 | `move(point, caretRect, tracksCaret)` | moves it, in the coordinates of the item given to `begin()`; with `tracksCaret` it follows the caret instead of the finger. Ends the loupe when that item is gone |
+
+How to drive it as iOS does over its own text, during a long press, a caret drag or a handle
+drag (Apple's documentation of `UITextLoupeSession`, `move(to:withCaretRect:trackingCaret:)`:
+the point is "the location of the gesture", the caret rect "the current position of the caret
+handle", and tracking the caret needs a valid rect):
+
+- `point`: the finger, as the gesture reports it, at every move.
+- `caretRect`: the caret at the text position under the finger, snapped to the text layout:
+  for a `TextEdit` or `TextInput`, `positionToRectangle(positionAt(x, y))` (for a handle,
+  the rectangle of the position the handle stands at).
+- `tracksCaret`: true. The loupe then stays on the caret's line and moves from line to line
+  with it; only along the line does it follow the finger. With false it follows the finger
+  everywhere, also between the lines.
 | `end()` | hides it |
 
 - On iOS the loupe is UIKit's own (`UITextLoupeSession`: `beginLoupeSessionAtPoint:

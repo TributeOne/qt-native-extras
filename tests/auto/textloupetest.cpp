@@ -26,6 +26,7 @@ private slots:
 
     void supported();
     void followsTheFinger();
+    void tracksTheCaret();
     void moveWithoutBegin();
     void beginWhileShown();
     void declined();
@@ -84,7 +85,8 @@ void TextLoupeTest::supported()
     QVERIFY(!loupe()->isActive());
 }
 
-// the item's coordinates become the window's; an empty caret rect stays empty (no caret)
+// the item's coordinates become the window's; an empty caret rect stays empty (no caret),
+// and without one there is no caret to track (UITextLoupeSession wants a rect for that)
 void TextLoupeTest::followsTheFinger()
 {
     TestTextLoupeBackend *backend = TestTextLoupeBackend::install(loupe());
@@ -99,9 +101,23 @@ void TextLoupeTest::followsTheFinger()
     QCOMPARE(active.size(), 2);
     QCOMPARE(*calls,
              QStringList({ "begin 30,120 caret 25,110 2x20", "move 60,120 caret 55,110 2x20",
-                           "move 80,122 tracking", "end" }));
+                           "move 80,122", "end" }));
     loupe()->end(); // nothing shown: nothing happens
     QCOMPARE(calls->size(), 4);
+}
+
+// as over the system's text: the loupe stays on the caret's line, which the app snaps to its
+// text layout, from the first moment on
+void TextLoupeTest::tracksTheCaret()
+{
+    TestTextLoupeBackend *backend = TestTextLoupeBackend::install(loupe());
+    const std::shared_ptr<QStringList> calls = backend->calls;
+    QVERIFY(loupe()->begin(field(), QPointF(10, 23), QRectF(8, 2, 2, 20), true));
+    loupe()->move(QPointF(40, 31), QRectF(38, 2, 2, 20), true);
+    loupe()->end();
+    QCOMPARE(*calls,
+             QStringList({ "begin 30,123 caret 28,102 2x20 tracking",
+                           "move 60,131 caret 58,102 2x20 tracking", "end" }));
 }
 
 void TextLoupeTest::moveWithoutBegin()

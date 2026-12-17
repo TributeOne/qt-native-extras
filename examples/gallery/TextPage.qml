@@ -22,7 +22,8 @@ Item {
     property int menuCloses: 0
     property int loupeMoves: 0
 
-    // the caret's rectangle in the probe's text at a point there, 2 wide
+    // the caret's rectangle in the probe's text at a point there, 2 wide: snapped to Qt's
+    // layout, so its line is the line of the text under the finger
     function caretAt(x: real, y: real): rect {
         const r = probeText.positionToRectangle(probeText.positionAt(x, y));
         return Qt.rect(r.x, r.y, 2, r.height);
@@ -34,7 +35,7 @@ Item {
         probeCaret.y = caret.y;
         probeCaret.height = caret.height;
         if (loupe.active) {
-            loupe.move(Qt.point(x, y), caret);
+            loupe.move(Qt.point(x, y), caret, true);
             page.loupeMoves++;
         }
     }
@@ -244,7 +245,7 @@ Item {
                     const p = centroid.position;
                     if (active) {
                         page.loupeMoves = 0;
-                        loupe.begin(probeText, p, page.caretAt(p.x, p.y));
+                        loupe.begin(probeText, p, page.caretAt(p.x, p.y), true);
                     } else {
                         loupe.end();
                     }
@@ -263,7 +264,7 @@ Item {
                 page.loupeMoves = 0;
                 sweep.t = 0;
                 const start = Qt.point(4, 10);
-                loupe.begin(probeText, start, page.caretAt(start.x, start.y));
+                loupe.begin(probeText, start, page.caretAt(start.x, start.y), true);
                 sweep.start();
             }
 

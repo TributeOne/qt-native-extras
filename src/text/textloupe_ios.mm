@@ -26,7 +26,7 @@ class IosTextLoupeBackend : public TextLoupeBackend
 public:
     ~IosTextLoupeBackend() override { end(); }
 
-    bool begin(QQuickItem *item, QPointF point, QRectF caret) override
+    bool begin(QQuickItem *item, QPointF point, QRectF caret, bool tracksCaret) override
     {
         QQuickWindow *window = item ? item->window() : nullptr;
         UIView *view = window && window->handle()
@@ -40,7 +40,9 @@ public:
                                                           inView:view];
         if (!m_session)
             return false;
-        [m_session moveToPoint:point.toCGPoint() withCaretRect:caretOf(caret) trackingCaret:NO];
+        [m_session moveToPoint:point.toCGPoint()
+                 withCaretRect:caretOf(caret)
+                 trackingCaret:tracksCaret ? YES : NO];
         return true;
     }
 
