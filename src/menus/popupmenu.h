@@ -86,6 +86,7 @@ private:
     friend class TestPopupMenuBackend; // tests/auto/testpopupmenubackend.h; not part of the library
 
     void popupQt(QQmlEngine *engine, QQuickItem *item, bool native);
+    Q_SLOT void hideHiddenQtNativeItems();
     void popupOwn(QQuickItem *anchor, std::unique_ptr<PopupMenuBackend> backend);
 
     QPointer<QObject> m_menu;
@@ -96,6 +97,8 @@ private:
     QList<QPointer<QObject>> m_shownMenus; // the open one's Menu and sub-Menus
     QList<QPointer<QQuickItem>> m_shownItems; // the open one's entries, by their ids
     std::unique_ptr<PopupMenuBackend> m_testBackend; // used by the next popup() instead
+    // to the Menu's aboutToShow while Qt's own native menu is asked for
+    QMetaObject::Connection m_qtNativeShow;
 };
 
 } // namespace NativeExtras

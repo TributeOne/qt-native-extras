@@ -45,6 +45,9 @@ Button {
 
 - The entries are the Menu's own, read at every opening after its `aboutToShow`: entries
   that the app fills there, or inserts and removes in between, are the ones shown.
+- An item whose `visible` the app set to false is not in the menu, with every backend; set
+  in `aboutToShow` it counts for that opening. Separators stay as the Menu has them, also
+  next to a hidden item.
 - What the menu does is the Menu's: `MenuItem.triggered`, `checked`, `Menu.aboutToHide`.
 - A change of `backend` counts from the next `popup()`. A Menu opened directly with
   `Menu.popup()` is not affected.
@@ -57,6 +60,10 @@ Button {
   `aboutToHide()` (Qt 6.11.3, the Menu's documentation in qquickmenu.cpp, "Limitations when
   using native menus"). So code after `popup()` may run after the menu has closed, and with
   the QtQuick backend it runs while the menu opens. On iOS `popup()` returns at once.
+  An item's `visible` is honoured on macOS too, although that list leaves it out: Qt does
+  not hand it to the NSMenu (Qt 6.11.3, qquicknativemenuitem.cpp, `QQuickNativeMenuItem::sync`),
+  so PopupMenu sets it on Qt's native items in the Menu's `aboutToShow`, after the app's
+  own handlers of it.
 
 ## The system's menu on iOS
 
@@ -84,7 +91,7 @@ hidden button placed on the item ([decision 0039](decisions/0039-ios-menu-throug
 | | macOS | iOS 17.4 or later | Qt Quick (everywhere) |
 |---|---|---|---|
 | Shown as | an NSMenu, by Qt: the Menu's `popupType` is set to `Popup.Native` for the opening | a UIMenu, by PopupMenu (above) | the Menu as it is: its `popupType` is set back to what it was before `PopupMenu` first opened it |
-| Entries | text, enabled, checkable, separators, submenus; delegates and the style are not used (qt-docs 6.11, Popup.popupType) | text, enabled, checkable, SF Symbol, destructive, separators, submenus; hidden entries left out | everything the Menu has |
+| Entries | text, enabled, checkable, separators, submenus; hidden items left out; delegates and the style are not used (qt-docs 6.11, Popup.popupType) | text, enabled, checkable, SF Symbol, destructive, separators, submenus; hidden entries left out | everything the Menu has |
 
 `Automatic` is Native on macOS and on iOS 17.4 or later. Elsewhere, and on older iOS,
 `nativeAvailable` is false. On iOS Qt's own native menu is not the system's menu of today
@@ -92,6 +99,8 @@ hidden button placed on the item ([decision 0039](decisions/0039-ios-menu-throug
 backend there is the module's own (`popupmenu_ios.mm`).
 
 - Native code only on iOS (Objective-C++, UIKit). The module links Qt's private
-  `Qt6::QuickPrivate` to tell which entries the app hid, and so is tied to the Qt version it
-  is built with. The app's Menu needs Qt Quick Controls.
+  `Qt6::QuickPrivate` to tell which entries the app hid, and on macOS also
+  `Qt6::QuickTemplates2Private` and `Qt6::GuiPrivate` to hide them in Qt's native menu
+  (`popupmenu_macos.cpp`), and so is tied to the Qt version it is built with. The app's Menu
+  needs Qt Quick Controls.
 - The module stands alone. An app that does not link it gets none of it.

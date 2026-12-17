@@ -235,4 +235,7 @@ std::unique_ptr<PopupMenuBackend> createPlatformPopupMenuBackend()
     return std::make_unique<IosPopupMenuBackend>();
 }
 
+// the Native backend is the one above, not Qt's own native menu
+void hideHiddenQtNativeItems(QObject *) { }
+
 } // namespace NativeExtras

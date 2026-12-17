@@ -5,6 +5,7 @@
 // against a recording backend. The NSMenu and the UIMenu themselves are tested by hand
 // (tests/manual/menus.md).
 #include "popupmenu.h"
+#include "testplatformmenus.h"
 #include "testpopupmenubackend.h"
 
 #include <QOperatingSystemVersion>
@@ -45,12 +46,20 @@ private slots:
     void withoutItemAtTheMenusParent();
     void destroyedWhileOpen();
 
+    void qtNativeLeavesOutHiddenItems();
+    void qtNativeHidesInAboutToShow();
+
 private:
     PopupMenu *popupMenu() const { return m_root->findChild<PopupMenu *>(); }
     QObject *menu() const { return popupMenu()->menu(); }
     QQuickItem *button() const { return m_root->findChild<QQuickItem *>("button"); }
     bool menuOpened() const { return menu()->property("opened").toBool(); }
     QString log() const { return menu()->property("log").toString(); }
+    // a scene of its own in m_view, for the tests of Qt's native menu
+    QQuickItem *loadScene(const char *scene);
+    // opens the PopupMenu of the scene with the Native backend through `theme`, closes it
+    // again and gives what the native menu showed
+    QStringList openNatively(TestMenuTheme &theme);
     // the id of the entry with `text` in what the backend was given, -1 without one
     static int idOf(const QList<PopupMenuBackend::Entry> &entries, const QString &text);
     void closeMenu();
@@ -416,6 +425,146 @@ void PopupMenuTest::destroyedWhileOpen()
     QCOMPARE(*hides, 0);
     delete popupMenu();
     QCOMPARE(*hides, 1);
+}
+
+QQuickItem *PopupMenuTest::loadScene(const char *scene)
+{
+    m_view = std::make_unique<QQuickView>();
+    QQmlComponent component(m_view->engine());
+    component.setData(scene, QUrl(QStringLiteral("native.qml")));
+    m_root = qobject_cast<QQuickItem *>(component.create());
+    if (!m_root) {
+        qWarning() << component.errorString();
+        return nullptr;
+    }
+    m_view->setContent(QUrl(QStringLiteral("native.qml")), &component, m_root);
+    m_view->show();
+    return QTest::qWaitForWindowExposed(m_view.get()) ? m_root : nullptr;
+}
+
+QStringList PopupMenuTest::openNatively(TestMenuTheme &theme)
+{
+    popupMenu()->setBackend(PopupMenu::Native);
+    popupMenu()->popup(button());
+    if (theme.menus.isEmpty() || !menu()->property("visible").toBool())
+        return { QStringLiteral("(not opened natively)") };
+    const QStringList shown = theme.menus.first()->shown;
+    QMetaObject::invokeMethod(menu(), "close");
+    if (!QTest::qWaitFor([this] { return !menu()->property("visible").toBool(); }))
+        return { QStringLiteral("(not closed)") };
+    return shown;
+}
+
+static const char *s_threeItems = R"(
+import QtQuick
+import QtQuick.Controls
+import NativeExtras.Menus
+
+Item {
+    width: 400
+    height: 600
+
+    Button {
+        objectName: "button"
+        x: 40; y: 100; width: 120; height: 40
+    }
+
+    PopupMenu {
+        menu: Menu {
+            id: menu
+
+            property bool showTwo: false
+
+            MenuItem { text: "One" }
+            MenuItem { text: "Two"; visible: menu.showTwo }
+            MenuItem { text: "Three" }
+        }
+    }
+}
+)";
+
+// Qt's own native menu (macOS) does not hand an item's visible to the system (Qt 6.11.3,
+// qquicknativemenuitem.cpp, QQuickNativeMenuItem::sync): PopupMenu leaves the hidden ones out,
+// at every opening
+void PopupMenuTest::qtNativeLeavesOutHiddenItems()
+{
+#if !defined(Q_OS_MACOS)
+    QSKIP("Qt's own native menu is PopupMenu's Native backend on macOS only");
+#endif
+    TestMenuTheme theme;
+    QVERIFY(loadScene(s_threeItems));
+    QCOMPARE(openNatively(theme), QStringList({ "One", "Three" }));
+    menu()->setProperty("showTwo", true);
+    QCOMPARE(openNatively(theme), QStringList({ "One", "Two", "Three" }));
+    menu()->setProperty("showTwo", false);
+    QCOMPARE(openNatively(theme), QStringList({ "One", "Three" }));
+}
+
+static const char *s_hiddenInAboutToShow = R"(
+import QtQuick
+import QtQuick.Controls
+import NativeExtras.Menus
+
+Item {
+    width: 400
+    height: 600
+
+    Button {
+        objectName: "button"
+        x: 40; y: 100; width: 120; height: 40
+    }
+
+    PopupMenu {
+        menu: Menu {
+            id: menu
+
+            property bool showThree: true
+            property string log
+
+            onAboutToShow: three.visible = menu.showThree
+
+            MenuItem { text: "One" }
+            MenuSeparator {}
+            MenuItem { text: "Two"; visible: false }
+            MenuSeparator {}
+            MenuItem {
+                id: three
+
+                text: "Three"
+                onTriggered: menu.log += "Three;"
+            }
+            Menu {
+                title: "More"
+
+                MenuItem { text: "Inner" }
+                MenuItem { text: "Inner hidden"; visible: false }
+            }
+        }
+    }
+}
+)";
+
+// visibility the app sets in aboutToShow counts; separators stay as in the Menu of Qt Quick
+// Controls; a submenu's hidden items are left out, too; a shown item still triggers
+void PopupMenuTest::qtNativeHidesInAboutToShow()
+{
+#if !defined(Q_OS_MACOS)
+    QSKIP("Qt's own native menu is PopupMenu's Native backend on macOS only");
+#endif
+    TestMenuTheme theme;
+    QVERIFY(loadScene(s_hiddenInAboutToShow));
+    QCOMPARE(openNatively(theme), QStringList({ "One", "-", "-", "Three", "More[Inner]" }));
+    menu()->setProperty("showThree", false);
+    QCOMPARE(openNatively(theme), QStringList({ "One", "-", "-", "More[Inner]" }));
+    menu()->setProperty("showThree", true);
+
+    popupMenu()->popup(button());
+    QVERIFY(menu()->property("visible").toBool());
+    auto *three = static_cast<TestPlatformMenuItem *>(theme.menus.first()->menuItemAt(4));
+    QVERIFY(three);
+    QCOMPARE(three->m_text, QStringLiteral("Three"));
+    emit three->activated();
+    QCOMPARE(menu()->property("log").toString(), QStringLiteral("Three;"));
 }
 
 QTEST_MAIN(PopupMenuTest)

@@ -145,6 +145,7 @@ void PopupMenu::setMenu(QObject *menu)
 {
     if (m_menu == menu)
         return;
+    disconnect(m_qtNativeShow);
     m_menu = menu;
     m_quickPopupType = -1;
     emit menuChanged();
@@ -205,6 +206,16 @@ void PopupMenu::popupQt(QQmlEngine *engine, QQuickItem *item, bool native)
     if (m_quickPopupType < 0)
         m_quickPopupType = type;
     const int wanted = native ? popupTypeNative : m_quickPopupType;
+    // Qt's own native menu shows items whose visible is false (Qt 6.11.3,
+    // qquicknativemenuitem.cpp, QQuickNativeMenuItem::sync), so PopupMenu hides them in the
+    // Menu's aboutToShow, which comes before Qt fills the native menu
+    // (QQuickMenuPrivate::setNativeMenuVisible). Connected anew at each opening: it runs after
+    // the app's own handlers of aboutToShow, which may change what is visible.
+    disconnect(m_qtNativeShow);
+    if (native) {
+        m_qtNativeShow = connect(m_menu.data(), SIGNAL(aboutToShow()), this,
+                                 SLOT(hideHiddenQtNativeItems()));
+    }
     if (type != wanted)
         m_menu->setProperty("popupType", wanted);
     QJSValue menu = engine->toScriptValue(m_menu.data());
@@ -215,6 +226,11 @@ void PopupMenu::popupQt(QQmlEngine *engine, QQuickItem *item, bool native)
             menu.property(QStringLiteral("popup")).callWithInstance(menu, arguments);
     if (result.isError())
         qWarning("PopupMenu: %s", qPrintable(result.toString()));
+}
+
+void PopupMenu::hideHiddenQtNativeItems()
+{
+    NativeExtras::hideHiddenQtNativeItems(m_menu);
 }
 
 // the system's menu of a backend of our own

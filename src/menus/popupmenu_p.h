@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 
+class QObject;
 class QQuickItem;
 
 namespace NativeExtras {
@@ -59,5 +60,9 @@ bool platformPopupMenuAvailable();
 // the system's menu where PopupMenu brings its own; null where the Native backend is Qt's own
 // (macOS) or there is none
 std::unique_ptr<PopupMenuBackend> createPlatformPopupMenuBackend();
+// Where the Native backend is Qt's own (macOS): leaves the items that the app hid out of the
+// native menu of `menu`, a Menu of Qt Quick Controls, and of its sub-Menus. Called in the Menu's
+// aboutToShow, before Qt fills the native menu. Does nothing elsewhere.
+void hideHiddenQtNativeItems(QObject *menu);
 
 } // namespace NativeExtras

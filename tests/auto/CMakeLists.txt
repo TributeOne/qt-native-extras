@@ -203,11 +203,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
     add_test(NAME alert COMMAND NativeExtrasAlertTest -platform offscreen)
 
-    # PopupMenu with a Menu of Qt Quick Controls, and against a recording backend of the
-    # system's menu; runs on the offscreen platform.
-    qt_add_executable(NativeExtrasPopupMenuTest popupmenutest.cpp testpopupmenubackend.h)
+    # PopupMenu with a Menu of Qt Quick Controls, against a recording backend of the system's
+    # menu, and through Qt's own native menus into recording ones of Qt's platform interface
+    # (testplatformmenus.h, private API of Qt Gui); runs on the offscreen platform.
+    qt_add_executable(NativeExtrasPopupMenuTest popupmenutest.cpp testpopupmenubackend.h
+        testplatformmenus.h)
     target_link_libraries(NativeExtrasPopupMenuTest PRIVATE
-        Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Menus)
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick Qt6::QuickControls2 NativeExtras::Menus)
     add_test(NAME popupmenu COMMAND NativeExtrasPopupMenuTest -platform offscreen)
 
     # The back swipe that begins beside the scroller a page declares; runs on the offscreen

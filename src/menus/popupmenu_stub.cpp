@@ -15,4 +15,6 @@ std::unique_ptr<PopupMenuBackend> createPlatformPopupMenuBackend()
     return nullptr;
 }
 
+void hideHiddenQtNativeItems(QObject *) { }
+
 } // namespace NativeExtras

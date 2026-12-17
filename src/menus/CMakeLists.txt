@@ -21,4 +21,8 @@ nativeextras_add_module(Menus
 if(IOS)
     nativeextras_ios_backend(NativeExtrasMenus popupmenu_ios.mm)
     target_link_libraries(NativeExtrasMenus PRIVATE "-framework UIKit")
+elseif(APPLE)
+    # Qt's native menu items, whose visible PopupMenu sets (popupmenu_macos.cpp)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate QuickTemplates2Private)
+    target_link_libraries(NativeExtrasMenus PRIVATE Qt6::GuiPrivate Qt6::QuickTemplates2Private)
 endif()
