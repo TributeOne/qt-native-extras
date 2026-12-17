@@ -15,6 +15,8 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlEngineExtensionPlugin>
+#include <QQmlProperty>
+#include <QRegularExpression>
 #include <QQuickView>
 #include <QSignalSpy>
 #include <QStyleHints>
@@ -341,6 +343,11 @@ private slots:
     void horizontalSwipeReleasedBeforeDecision();
     void unmarkedSliderLosesFastSwipe();
     void pressBesideHandleGoesToTheDrag();
+    void overlayHandleTakesItsDrag_data();
+    void overlayHandleTakesItsDrag();
+    void overlayHandleLosesVerticalSwipe();
+    void sheetHandler_data();
+    void sheetHandler();
     void sidewaysList_data();
     void sidewaysList();
     void sidewaysListBackAndForth();
@@ -431,6 +438,18 @@ private:
     }
     // opens kDrawerScene in the window, with a scroller on its list
     void openDrawer();
+    // an item of 48 by 48 centered at `center` in the window's overlay (Qt Quick Controls'),
+    // as a text selection handle's touch square, with a DragHandler (target null) of drag
+    // threshold 36, above the scroller's 18; it counts its activations in `activations`
+    QQuickItem *addOverlayHandle(QPoint center);
+    // a DragHandler on the scene's root, an ancestor of the list, as a bottom sheet's drag
+    // (qt-quick-material3's BottomSheet: target null, yAxis only, threshold 18); counts its
+    // activations in `activations`; owned by the scene
+    QObject *addSheetHandler(bool bothAxes = false);
+    // drags from `start` in moves 8 ms apart, `steps` one after another, and gives at the
+    // touch down and after each move "d" when the scroller drags, else "-", with contentY:
+    // "d:12.500"
+    QStringList traceDrag(QPoint start, const QList<QPoint> &steps, QPoint *end);
     // a horizontal list over row 2 of the list, with buttons of 100 by 60
     QQuickItem *addStrip(const QByteArray &more = {}, QQuickItem *parent = nullptr);
     // the center of the button (x 100) or the handle (x 592) of the drawer's row index
@@ -1928,6 +1947,179 @@ void PressThroughTest::pressBesideHandleGoesToTheDrag()
     QVERIFY(dragging(m_scroller));
     touchRelease(onButton(2, 582));
     QVERIFY(pressLog(handle(2)).isEmpty());
+}
+
+QQuickItem *PressThroughTest::addOverlayHandle(QPoint center)
+{
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\n"
+                      "import QtQuick.Controls.Basic\n"
+                      "Item {\n"
+                      "    property Item host\n"
+                      "    property int activations: 0\n"
+                      "    parent: host ? host.Overlay.overlay : null\n"
+                      "    width: 48; height: 48\n"
+                      "    DragHandler {\n"
+                      "        target: null\n"
+                      "        dragThreshold: 36\n"
+                      "        onActiveChanged: if (active) parent.activations++\n"
+                      "    }\n"
+                      "}\n",
+                      QUrl("overlayhandle.qml"));
+    auto *item = qobject_cast<QQuickItem *>(component.create());
+    if (!item) {
+        qWarning() << component.errorString();
+        return nullptr;
+    }
+    item->setParent(m_root); // deleted with the scene
+    item->setProperty("host", QVariant::fromValue(m_root));
+    item->setPosition(QPointF(center) - QPointF(24, 24));
+    return item->parentItem() ? item : nullptr;
+}
+
+// A handler outside the scroller's target (a selection handle in the window's overlay) that
+// watches the finger with a passive grab is in the arena: the scroller does not pull as the
+// last member left while it may still take the drag, so a sideways drag reaches the
+// handler's own threshold. As in Flutter, where the handle's pan is in the same arena.
+void PressThroughTest::overlayHandleTakesItsDrag_data()
+{
+    QTest::addColumn<int>("x");
+    QTest::addColumn<bool>("pressThrough");
+    QTest::newRow("over a button") << 100 << true;
+    QTest::newRow("over a blank") << 330 << true;
+    QTest::newRow("over a button, without pressThrough") << 100 << false;
+}
+
+void PressThroughTest::overlayHandleTakesItsDrag()
+{
+    QFETCH(int, x);
+    QFETCH(bool, pressThrough);
+    m_scroller->setPressThrough(pressThrough);
+    const QPoint start = onButton(2, x);
+    QQuickItem *handle = addOverlayHandle(start);
+    QVERIFY(handle);
+    touchPress(start);
+    QVERIFY(!dragging(m_scroller));
+    const QPoint end = touchDrag(start, QPoint(4, 0), 12); // 48 sideways, beyond 36
+    QCOMPARE(count(handle, "activations"), 1);
+    QVERIFY(!dragging(m_scroller));
+    touchRelease(end);
+    QCOMPARE(contentY(m_list), 0.0);
+    QCOMPARE(count(button(2), "clicks"), 0);
+}
+
+// The scroller's own slop is not changed: a vertical swipe passes its 18 before the handler's
+// 36, and the list scrolls
+void PressThroughTest::overlayHandleLosesVerticalSwipe()
+{
+    const QPoint start = onButton(2);
+    QQuickItem *handle = addOverlayHandle(start);
+    QVERIFY(handle);
+    touchPress(start);
+    const QPoint end = touchDrag(start, QPoint(0, -4), 12);
+    QVERIFY(dragging(m_scroller));
+    QCOMPARE(count(handle, "activations"), 0);
+    touchRelease(end);
+    QVERIFY(contentY(m_list) > 0);
+}
+
+QObject *PressThroughTest::addSheetHandler(bool bothAxes)
+{
+    QQmlComponent component(m_view->engine());
+    component.setData("import QtQuick\n"
+                      "DragHandler {\n"
+                      "    property int activations: 0\n"
+                      "    target: null\n"
+                      "    xAxis.enabled: false\n"
+                      "    dragThreshold: 18\n"
+                      "    onActiveChanged: if (active) activations++\n"
+                      "}\n",
+                      QUrl("sheethandler.qml"));
+    QObject *handler = component.create();
+    if (!handler) {
+        qWarning() << component.errorString();
+        return nullptr;
+    }
+    handler->setParent(m_root);
+    if (bothAxes)
+        QQmlProperty::write(handler, QStringLiteral("xAxis.enabled"), true);
+    return handler->setProperty("parent", QVariant::fromValue(m_root)) ? handler : nullptr;
+}
+
+QStringList PressThroughTest::traceDrag(QPoint start, const QList<QPoint> &steps, QPoint *end)
+{
+    QStringList trace;
+    trace.append(QStringLiteral("%1:%2")
+                         .arg(dragging(m_scroller) ? "d" : "-")
+                         .arg(contentY(m_list), 0, 'f', 3));
+    QPoint p = start;
+    for (const QPoint step : steps) {
+        QTest::qWait(8);
+        p += step;
+        touchMove(p);
+        trace.append(QStringLiteral("%1:%2")
+                             .arg(dragging(m_scroller) ? "d" : "-")
+                             .arg(contentY(m_list), 0, 'f', 3));
+    }
+    *end = p;
+    return trace;
+}
+
+// A DragHandler on an ancestor of the list, as a bottom sheet's (qt-quick-material3) or a
+// page's that scrolls itself, does not change how the list scrolls. Qt delivers a press to
+// its targets from the top and stops when one accepts it; the scroller accepts it (held, or
+// taken at the touch down) before the ancestor's handler, which so has no passive grab and
+// is no contender (hasDragContender). It counts as before, as a rival of the press around
+// the list (pressIsContested). The drag starts on the same move with the same offsets as
+// without the patch that added the contender, and the sheet's handler never activates. In
+// Flutter, too, the inner scrollable's vertical drag wins a tie with the sheet's, as it is
+// deeper in the arena. `start` is the move of the drag's start, 0 for the touch down.
+void PressThroughTest::sheetHandler_data()
+{
+    QTest::addColumn<int>("sheet"); // 0: the plain list, for comparison; 2: both axes
+    QTest::addColumn<int>("x");
+    QTest::addColumn<bool>("pressThrough");
+    QTest::addColumn<bool>("sideways"); // 24 sideways first, then up
+    QTest::addColumn<int>("start");
+    for (const int sheet : { 1, 2, 0 }) {
+        const char *s = sheet == 1 ? "sheet" : sheet == 2 ? "both axes" : "plain";
+        // the plain list's blank press is alone in the arena; the sheet is a rival there
+        const int blank = sheet ? 5 : 0;
+        QTest::addRow("%s, vertical, button", s) << sheet << 100 << true << false << 5;
+        QTest::addRow("%s, vertical, blank", s) << sheet << 330 << true << false << blank;
+        QTest::addRow("%s, vertical, button, old mode", s) << sheet << 100 << false << false << 0;
+        QTest::addRow("%s, vertical, blank, old mode", s) << sheet << 330 << false << false << 0;
+        QTest::addRow("%s, sideways first, button", s) << sheet << 100 << true << true << 5;
+        QTest::addRow("%s, sideways first, blank", s) << sheet << 330 << true << true << blank;
+    }
+}
+
+void PressThroughTest::sheetHandler()
+{
+    QFETCH(int, sheet);
+    QFETCH(int, x);
+    QFETCH(bool, pressThrough);
+    QFETCH(bool, sideways);
+    QFETCH(int, start);
+    m_scroller->setPressThrough(pressThrough);
+    QObject *handler = sheet ? addSheetHandler(sheet == 2) : nullptr;
+    QVERIFY(handler || !sheet);
+    QList<QPoint> steps;
+    if (sideways)
+        steps.append(QList<QPoint>(6, QPoint(4, 0)));
+    steps.append(QList<QPoint>(12, QPoint(0, -4)));
+    const QPoint from = onButton(5, x);
+    touchPress(from);
+    QPoint end;
+    const QStringList trace = traceDrag(from, steps, &end);
+    touchRelease(end);
+    const qsizetype first = trace.indexOf(QRegularExpression(QStringLiteral("d:.*")));
+    QVERIFY2(first == start, qPrintable(trace.join(u' ')));
+    // DragStartBehavior.start: nothing of the travel before the start moves the list
+    QCOMPARE(trace.at(first), QStringLiteral("d:0.000"));
+    if (handler)
+        QCOMPARE(count(handler, "activations"), 0);
+    QVERIFY(contentY(m_list) > 0);
 }
 
 void PressThroughTest::pressAtOnceHiddenOrDisabled_data()

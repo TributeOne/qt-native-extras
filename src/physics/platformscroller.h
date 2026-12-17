@@ -374,8 +374,9 @@ private:
     // the touch sequence after unpacking the Qt event; positions in this item's
     // coordinates, timestamps in ms (the test mode calls these directly). pointerDown
     // returns false if the touch is not taken (contentIgnored), so it may go further down.
-    // drags: whether the device may drag the content (dragsContent)
-    bool pointerDown(QPointF pos, double timestamp, bool drags = true);
+    // drags: whether the device may drag the content (dragsContent). contended: a drag
+    // handler watches the touch (hasDragContender)
+    bool pointerDown(QPointF pos, double timestamp, bool drags = true, bool contended = false);
     // deferLastMember (pressThrough): the vertical drag does not win on this move only
     // because the tap gave up; the decision falls at the touch's next event, see eventFilter
     void pointerMove(QPointF pos, double timestamp, bool deferLastMember = false);
@@ -484,6 +485,10 @@ private:
     // whether anything could take a press at scenePos besides the drag: an item or a pointer
     // handler in the target, or a rival around it (see the class comment)
     bool pressIsContested(QPointF scenePos) const;
+    // whether a drag handler anywhere in the scene, also outside the target (a selection
+    // handle in the window's overlay), watches `point` with a passive grab: it may still take
+    // the drag, as a pan recognizer in Flutter's arena
+    bool hasDragContender(const QPointerEvent *event, const QEventPoint &point) const;
     // whether the press lies on a list in the content of `target` that scrolls sideways
     static bool hasSidewaysList(const QQuickItem *target, QPointF scenePos, bool mouse);
     // the pages around the target that may take a touch or a trackpad gesture that begins there
@@ -607,6 +612,7 @@ private:
         bool stripOnly = false;            // in the edge strip outside this item: edge drag only
         bool filtered = false;             // pressThrough: followed through the window filter
         bool lastMemberDeferred = false; // pressThrough: the drag's win waited one event
+        bool contender = false; // a drag handler watches the touch (hasDragContender)
         const QPointingDevice *device = nullptr;
         QVariantList samples;
     } m_touch;

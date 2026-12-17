@@ -904,7 +904,7 @@ PlatformScroller::Finger PlatformScroller::finger(const QEventPoint &point) cons
     return { QPointF(), double(point.timestamp()) };
 }
 
-bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags)
+bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags, bool contended)
 {
     if (!m_target || m_touch.state != Touch::None)
         return false; // one finger at a time
@@ -915,6 +915,7 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags)
         return false;
     m_touch = Touch();
     m_touch.state = Touch::Possible;
+    m_touch.contender = contended;
     m_touch.down = pos;
     m_touch.lastTimestamp = timestamp;
     const QPointF scene = mapToScene(pos);
@@ -966,7 +967,7 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags)
     if (!hold()) // onDown comes before the arena decides
         return false;
     // alone in the arena: accepted at once, nothing to drop
-    if (!m_touch.tap && !m_touch.edge && !m_touch.pages)
+    if (!m_touch.tap && !m_touch.edge && !m_touch.pages && !m_touch.contender)
         return startDrag(timestamp);
     return true;
 }
@@ -1057,10 +1058,12 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
         return;
     }
     // vertical drag: only the vertical travel counts; or it is the last one left
-    // (DragStartBehavior.start: the travel so far is dropped)
+    // (DragStartBehavior.start: the travel so far is dropped). A drag handler that watches
+    // the touch is still in the arena (hasDragContender), wherever it sits.
     if (std::abs(m_touch.pendingY) > kTouchSlop) {
         startDrag(timestamp);
-    } else if (!m_touch.tap && !m_touch.edge && !m_touch.sideways && !m_touch.pages) {
+    } else if (!m_touch.tap && !m_touch.edge && !m_touch.sideways && !m_touch.pages
+               && !m_touch.contender) {
         // pressThrough: the content's grabber may take the touch itself on this move (a
         // slider keeps its grab only from the move that passes its own threshold), which
         // stands in for its own recognizer that Flutter would have in the arena; once per
@@ -1170,7 +1173,8 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
         const Finger exact = finger(point);
         const QPointF pos = mapFromGlobal(point.globalPosition() + exact.offset);
         if (m_touch.state == Touch::None) {
-            if (point.state() == QEventPoint::Pressed && pointerDown(pos, exact.timestamp)) {
+            if (point.state() == QEventPoint::Pressed
+                && pointerDown(pos, exact.timestamp, true, hasDragContender(event, point))) {
                 m_touch.id = point.id();
                 taken = true;
             }
@@ -1178,10 +1182,12 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
         }
         if (point.id() != m_touch.id)
             continue;
-        if (point.state() == QEventPoint::Updated)
+        if (point.state() == QEventPoint::Updated) {
+            m_touch.contender = hasDragContender(event, point);
             pointerMove(pos, exact.timestamp);
-        else if (point.state() == QEventPoint::Released)
+        } else if (point.state() == QEventPoint::Released) {
             pointerUp(pos, exact.timestamp);
+        }
     }
     // a touch the content ignores goes on to the items below (barrier, lower page)
     event->setAccepted(taken);
@@ -1769,6 +1775,21 @@ bool PlatformScroller::pressIsContested(QPointF scenePos) const
     return false;
 }
 
+// Qt delivers a press to the items under it from the top, each one's handlers first, so a
+// handler above this item (in the window's overlay) has its passive grab when the press
+// arrives here. A DragHandler keeps it until it takes the touch or the touch ends. Qt stops
+// at the target that accepts the press, so a handler on an ancestor of this item (a bottom
+// sheet's, a page's) never gets one: it counts as a rival of the press only, as before
+// (pressIsContested), and a list in a sheet scrolls as it did.
+bool PlatformScroller::hasDragContender(const QPointerEvent *event, const QEventPoint &point) const
+{
+    const QList<QPointer<QObject>> grabbers = event->passiveGrabbers(point);
+    return std::any_of(grabbers.begin(), grabbers.end(), [this](const QPointer<QObject> &g) {
+        return g && g != this && g != m_catcher && g->inherits("QQuickDragHandler")
+                && g->property("enabled").toBool();
+    });
+}
+
 const PageScroller *PlatformScroller::pagesAround(QPointF scenePos) const
 {
     for (const QQuickItem *item = m_target->parentItem(); item; item = item->parentItem()) {
@@ -1896,6 +1917,7 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
                 m_touch.tap = false; // the content took nothing: the drag is alone
             }
         }
+        m_touch.contender = hasDragContender(pe, *point);
         const QPointer<PlatformScroller> self(this); // a move may delete this item (setPixels)
         pointerMove(pos, timestamp, deferLastMember);
         if (!self)
@@ -1957,7 +1979,7 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
     if (!QQuickItem::contains(pos))
         return false; // the edge strip outside this item: as without pressThrough
     std::unique_ptr<QPointerEvent> copy = std::move(m_pendingPress);
-    if (!pointerDown(pos, exact.timestamp)) {
+    if (!pointerDown(pos, exact.timestamp, true, hasDragContender(event, *press))) {
         // the content ignores pointers: the press stops here, the rows and what lies below
         // the list do not get it (Flutter's IgnorePointer over the page); nothing is held
         event->accept();
