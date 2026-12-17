@@ -448,8 +448,9 @@ private:
     QObject *addSheetHandler(bool bothAxes = false);
     // drags from `start` in moves 8 ms apart, `steps` one after another, and gives at the
     // touch down and after each move "d" when the scroller drags, else "-", with contentY:
-    // "d:12.500"
-    QStringList traceDrag(QPoint start, const QList<QPoint> &steps, QPoint *end);
+    // "d:12.500"; `times` gets the ms since `since` (the touch down) at each of them
+    QStringList traceDrag(QPoint start, const QList<QPoint> &steps, QPoint *end,
+                          const QElapsedTimer &since, QList<qint64> *times);
     // a horizontal list over row 2 of the list, with buttons of 100 by 60
     QQuickItem *addStrip(const QByteArray &more = {}, QQuickItem *parent = nullptr);
     // the center of the button (x 100) or the handle (x 592) of the drawer's row index
@@ -2046,12 +2047,14 @@ QObject *PressThroughTest::addSheetHandler(bool bothAxes)
     return handler->setProperty("parent", QVariant::fromValue(m_root)) ? handler : nullptr;
 }
 
-QStringList PressThroughTest::traceDrag(QPoint start, const QList<QPoint> &steps, QPoint *end)
+QStringList PressThroughTest::traceDrag(QPoint start, const QList<QPoint> &steps, QPoint *end,
+                                        const QElapsedTimer &since, QList<qint64> *times)
 {
     QStringList trace;
     trace.append(QStringLiteral("%1:%2")
                          .arg(dragging(m_scroller) ? "d" : "-")
                          .arg(contentY(m_list), 0, 'f', 3));
+    times->append(since.elapsed());
     QPoint p = start;
     for (const QPoint step : steps) {
         QTest::qWait(8);
@@ -2060,6 +2063,7 @@ QStringList PressThroughTest::traceDrag(QPoint start, const QList<QPoint> &steps
         trace.append(QStringLiteral("%1:%2")
                              .arg(dragging(m_scroller) ? "d" : "-")
                              .arg(contentY(m_list), 0, 'f', 3));
+        times->append(since.elapsed());
     }
     *end = p;
     return trace;
@@ -2109,11 +2113,25 @@ void PressThroughTest::sheetHandler()
         steps.append(QList<QPoint>(6, QPoint(4, 0)));
     steps.append(QList<QPoint>(12, QPoint(0, -4)));
     const QPoint from = onButton(5, x);
+    QElapsedTimer since;
     touchPress(from);
+    since.start();
     QPoint end;
-    const QStringList trace = traceDrag(from, steps, &end);
+    QList<qint64> times;
+    const QStringList trace = traceDrag(from, steps, &end, since, &times);
     touchRelease(end);
     const qsizetype first = trace.indexOf(QRegularExpression(QStringLiteral("d:.*")));
+    // A press the scroller holds goes to the content when the press timeout ends; on a busy
+    // machine the moves up to the expected start may take longer than that, and then the
+    // content has the press (and drops out, or keeps it) before the drag would start: the
+    // start move depends on the machine's load, not on the scroller
+    if (pressThrough && start > 0 && times.value(start) >= qint64(flutter::kPressTimeoutMs)) {
+        QSKIP(qPrintable(QStringLiteral("the moves up to the expected start took %1 ms, past the "
+                                        "press timeout of %2 ms: %3")
+                                 .arg(times.value(start))
+                                 .arg(flutter::kPressTimeoutMs)
+                                 .arg(trace.join(u' '))));
+    }
     QVERIFY2(first == start, qPrintable(trace.join(u' ')));
     // DragStartBehavior.start: nothing of the travel before the start moves the list
     QCOMPARE(trace.at(first), QStringLiteral("d:0.000"));
