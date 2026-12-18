@@ -32,6 +32,7 @@ constexpr Known knownActions[] = {
     { "cut", Action::Cut, "" },
     { "copy", Action::Copy, "" },
     { "paste", Action::Paste, "" },
+    { "select", Action::Select, "" },
     { "selectAll", Action::SelectAll, "" },
     // the labels of the system's own Look Up and Share in English; an app passes its own
     { "lookUp", Action::LookUp, "Look Up" },

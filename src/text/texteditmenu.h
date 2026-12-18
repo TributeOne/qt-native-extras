@@ -34,9 +34,9 @@ public:
     bool isOpened() const { return m_backendInUse != nullptr; }
 
     // Shows the menu pointing at `rect` in `item`'s coordinates (the selection), with
-    // `actions` in this order: "cut", "copy", "paste", "selectAll", "lookUp", "share", or an
-    // object { id, title } of the app's own; "lookUp" and "share" may come as an object, too,
-    // to give the label. `selectedText` is what Look Up and Share get. A menu that is open is
+    // `actions` in this order: "cut", "copy", "paste", "select", "selectAll", "lookUp", "share",
+    // or an object { id, title } of the app's own; "lookUp" and "share" may come as an object,
+    // too, to give the label. `selectedText` is what Look Up and Share get. A menu that is open is
     // replaced. Returns false when nothing is shown: not supported, no item in a window, or
     // no action left.
     Q_INVOKABLE bool show(QQuickItem *item, const QRectF &rect, const QVariantList &actions,

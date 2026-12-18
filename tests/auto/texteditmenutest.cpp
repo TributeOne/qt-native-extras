@@ -66,6 +66,7 @@ static const QVariantList s_allActions{
     QStringLiteral("cut"),
     QStringLiteral("copy"),
     QStringLiteral("paste"),
+    QStringLiteral("select"),
     QStringLiteral("selectAll"),
     QStringLiteral("lookUp"),
     QVariantMap{ { "id", "share" }, { "title", "Teilen" } },
@@ -121,17 +122,20 @@ void TextEditMenuTest::actionsInOrder()
     QCOMPARE(backend->shown.rect, QRectF(10, 0, 80, 40));
     QCOMPARE(backend->shown.selectedText, QStringLiteral("selected"));
     const QList<Action> &actions = backend->shown.actions;
-    QCOMPARE(actions.size(), 7);
-    const QList<Action::Kind> kinds{ Action::Cut,       Action::Copy,   Action::Paste,
-                                     Action::SelectAll, Action::LookUp, Action::Share,
-                                     Action::Custom };
+    QCOMPARE(actions.size(), 8);
+    const QList<Action::Kind> kinds{ Action::Cut,    Action::Copy,      Action::Paste,
+                                     Action::Select, Action::SelectAll, Action::LookUp,
+                                     Action::Share,  Action::Custom };
     for (int i = 0; i < kinds.size(); ++i)
         QCOMPARE(actions.at(i).kind, kinds.at(i));
     QCOMPARE(actions.at(1).id, QStringLiteral("copy"));
-    QCOMPARE(actions.at(4).title, QStringLiteral("Look Up"));
-    QCOMPARE(actions.at(5).title, QStringLiteral("Teilen"));
-    QCOMPARE(actions.at(6).id, QStringLiteral("translate"));
-    QCOMPARE(actions.at(6).title, QStringLiteral("Translate"));
+    // the system names Select itself, as Select All
+    QCOMPARE(actions.at(3).id, QStringLiteral("select"));
+    QCOMPARE(actions.at(3).title, QString());
+    QCOMPARE(actions.at(5).title, QStringLiteral("Look Up"));
+    QCOMPARE(actions.at(6).title, QStringLiteral("Teilen"));
+    QCOMPARE(actions.at(7).id, QStringLiteral("translate"));
+    QCOMPARE(actions.at(7).title, QStringLiteral("Translate"));
     backend->dismiss();
 }
 
@@ -168,10 +172,11 @@ void TextEditMenuTest::choosing_data()
     QTest::newRow("cut") << 0 << QString() << "cut";
     QTest::newRow("copy") << 1 << QString() << "copy";
     QTest::newRow("paste") << 2 << "from the pasteboard" << "paste";
-    QTest::newRow("selectAll") << 3 << QString() << "selectAll";
-    QTest::newRow("lookUp") << 4 << QString() << "lookUp";
-    QTest::newRow("share") << 5 << QString() << "share";
-    QTest::newRow("the app's own") << 6 << QString() << "translate";
+    QTest::newRow("select") << 3 << QString() << "select";
+    QTest::newRow("selectAll") << 4 << QString() << "selectAll";
+    QTest::newRow("lookUp") << 5 << QString() << "lookUp";
+    QTest::newRow("share") << 6 << QString() << "share";
+    QTest::newRow("the app's own") << 7 << QString() << "translate";
 }
 
 void TextEditMenuTest::choosing()

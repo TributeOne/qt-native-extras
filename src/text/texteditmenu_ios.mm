@@ -9,8 +9,8 @@
 // UIKit knows nothing of the text, which Qt draws. The interaction sits on a view of this
 // backend that lies over Qt's view, lets every touch through, and is the responder the
 // interaction asks: it can perform the system's actions the app asked for, so the menu's
-// Cut, Copy, Paste and Select All are UIKit's own commands with UIKit's labels, taken from the
-// suggested actions as Flutter takes them. The view does none of them itself: it tells the
+// Cut, Copy, Paste, Select and Select All are UIKit's own commands with UIKit's labels, taken
+// from the suggested actions as Flutter takes them. The view does none of them itself: it tells the
 // app, which edits its text. For Paste it reads the pasteboard inside the system's paste
 // command, as Flutter's engine does (paste:), so the system asks no permission; reading it
 // later through Qt's clipboard would. Look Up and Share show UIKit's own views of the
@@ -50,6 +50,8 @@ SEL selectorOf(Action::Kind kind)
         return @selector(copy:);
     case Action::Paste:
         return @selector(paste:);
+    case Action::Select:
+        return @selector(select:);
     case Action::SelectAll:
         return @selector(selectAll:);
     case Action::LookUp:
@@ -135,6 +137,12 @@ UIViewController *presenterOf(UIView *view)
     NSString *text = UIPasteboard.generalPasteboard.string;
     if (text)
         [self choose:[self indexOfKind:Action::Paste] pasted:QString::fromNSString(text)];
+}
+
+// UITextView's Select in the menu at a caret: the app selects the word there
+- (void)select:(id)sender
+{
+    [self choose:[self indexOfKind:Action::Select] pasted:QString()];
 }
 
 - (void)selectAll:(id)sender

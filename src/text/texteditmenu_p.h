@@ -22,7 +22,7 @@ public:
     struct Action
     {
         // the system's own actions, and the app's (Custom)
-        enum Kind { Cut, Copy, Paste, SelectAll, LookUp, Share, Custom };
+        enum Kind { Cut, Copy, Paste, Select, SelectAll, LookUp, Share, Custom };
         Kind kind = Custom;
         QString id; // what TextEditMenu::triggered reports
         QString title; // LookUp, Share, Custom: the label; the system's own have their own

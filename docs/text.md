@@ -26,6 +26,7 @@ TextEditMenu {
             field.remove(field.selectionStart, field.selectionEnd);
             field.insert(field.cursorPosition, text);
             break;
+        case "select": field.selectWord(); break;
         case "selectAll": field.selectAll(); break;
         }
     }
@@ -41,16 +42,22 @@ editMenu.show(field, selectionRect, ["cut", "copy", "paste", "selectAll", "lookU
 |---|---|
 | `supported` | the system has an edit menu for text drawn by Qt: iOS (16 or later; the toolkit's iOS code needs 17). False elsewhere, macOS included: there an app opens a context menu, for example with `PopupMenu` |
 | `opened` | the menu is open |
-| `show(item, rect, actions, selectedText)` | shows the menu pointing at `rect` in `item`'s coordinates. `actions`, in this order: `"cut"`, `"copy"`, `"paste"`, `"selectAll"`, `"lookUp"`, `"share"`, or `{ id, title }` of the app's own; `"lookUp"` and `"share"` also as `{ id, title }` to give the label. `selectedText` is what Look Up and Share get. Replaces a menu that is open. Returns false when nothing is shown (not supported, no item in a window, no action left) |
+| `show(item, rect, actions, selectedText)` | shows the menu pointing at `rect` in `item`'s coordinates. `actions`, in this order: `"cut"`, `"copy"`, `"paste"`, `"select"`, `"selectAll"`, `"lookUp"`, `"share"`, or `{ id, title }` of the app's own; `"lookUp"` and `"share"` also as `{ id, title }` to give the label. `selectedText` is what Look Up and Share get. Replaces a menu that is open. Returns false when nothing is shown (not supported, no item in a window, no action left) |
 | `hide()` | closes it without a choice; `closed` follows |
 | `triggered(action, text)` | the user chose `action`, its name or the app's id. For `"paste"` `text` is the pasteboard's text; empty for the others |
 | `closed()` | the menu has gone, with a choice or without |
 
 - The toolkit edits nothing: the app cuts, copies, selects and inserts in its own item.
-- Cut, Copy, Paste and Select All are UIKit's own commands, with UIKit's labels and in the
-  app's order, as Flutter's engine builds the menu (FlutterTextInputPlugin.mm,
+- Cut, Copy, Paste, Select and Select All are UIKit's own commands, with UIKit's labels and in
+  the app's order, as Flutter's engine builds the menu (FlutterTextInputPlugin.mm,
   `editMenuInteraction:menuForConfiguration:suggestedActions:`). Paste is offered only when
-  the pasteboard has text (`hasStrings`, which asks no permission).
+  the pasteboard has text (`hasStrings`, which asks no permission). Select is UITextView's
+  entry in the menu at a caret: the app selects the word there (`selectWord()`).
+- UIKit builds these commands from the standard edit actions the menu's view can perform
+  (`UIResponderStandardEditActions`; Apple's documentation of `UIEditMenuInteraction`: "an edit
+  menu interaction generates a menu that includes commands for the standard edit actions your
+  view implements"). A system action that UIKit does not suggest is left out of the menu, with
+  no entry of the toolkit's own in its place.
 - Paste: the pasteboard is read inside the system's paste command, so the system shows no
   "Allow Paste" question; the text comes with `triggered`. Reading it later through Qt's
   clipboard (`QClipboard`, `TextEdit.paste()`) would ask.
