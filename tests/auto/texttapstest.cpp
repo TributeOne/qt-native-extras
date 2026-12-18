@@ -52,6 +52,10 @@ Item {
             objectName: "control"; y: 290; width: 400; height: 40; text: "some plain words"
             font.pixelSize: 20
         }
+        TextInput {
+            objectName: "readonly"; y: 330; width: 400; height: 40; text: "some plain words"
+            font.pixelSize: 20; readOnly: true
+        }
     }
 }
 )";
@@ -114,6 +118,10 @@ private slots:
     void longPressSlidesTooEarly();
     void longPressTakenAway();
     void longPressTrembles();
+    void longPressGivesACaret();
+    void longPressCaretSlides();
+    void longPressWithAnotherFieldFocused();
+    void longPressLeftToOwnHandles();
     void menuClosedByTheSecondTap();
     void noMenuForAFieldWithoutIt_data();
     void noMenuForAFieldWithoutIt();
@@ -545,72 +553,82 @@ void TextTapsTest::noMenuForAFieldWithoutIt_data()
 void TextTapsTest::noMenuForAFieldWithoutIt()
 {
     QFETCH(bool, longPress);
-    QVERIFY(item("a")->setProperty("inputMethodHints", int(Qt::ImhNoEditMenu)));
-    const QPoint place = at("a", 7);
+    // a long press selects a word in a read-only field only (longPressGivesACaret)
+    const char *name = longPress ? "readonly" : "a";
+    QVERIFY(item(name)->setProperty("inputMethodHints", int(Qt::ImhNoEditMenu)));
+    const QPoint place = at(name, 7);
     if (longPress) {
         press(place);
-        QTRY_COMPARE(selected("a"), "plain");
+        QTRY_COMPARE(selected(name), "plain");
         lift(place);
     } else {
         tap(place);
         tap(place);
-        QTRY_COMPARE(selected("a"), "plain");
+        QTRY_COMPARE(selected(name), "plain");
     }
     QTest::qWait(300); // the menu would open 100 ms after the selection
-    QCOMPARE(selected("a"), "plain");
+    QCOMPARE(selected(name), "plain");
     QCOMPARE(m_menu.shows, 0);
 }
 
-// in a field without the focus: while the finger is still down, and the menu when it lifts
+// in a read-only field without the focus, as in a UITextView that is not editable: the word,
+// while the finger is still down, and the menu when it lifts
 void TextTapsTest::longPress()
 {
-    const QPoint place = at("a", 7);
+    const QPoint place = at("readonly", 7);
     QElapsedTimer since;
     since.start();
     press(place);
-    while (selected("a").isEmpty() && since.elapsed() < 1000)
+    while (selected("readonly").isEmpty() && since.elapsed() < 1000)
         QTest::qWait(5);
-    QCOMPARE(selected("a"), "plain");
+    QCOMPARE(selected("readonly"), "plain");
     // from the touch, though the scroller held the press back for 100 ms
     const qint64 took = since.elapsed();
     QVERIFY2(took >= 480 && took < 580, qPrintable(QString::number(took)));
-    QVERIFY(item("a")->hasActiveFocus());
+    QVERIFY(item("readonly")->hasActiveFocus());
     QTest::qWait(150);
     QVERIFY(!m_menu.open);
     lift(place);
     QTRY_VERIFY(m_menu.open);
-    QCOMPARE(selected("a"), "plain");
+    QCOMPARE(selected("readonly"), "plain");
     // no tap of a row
     tap(place);
     QTest::qWait(50);
-    QVERIFY(selected("a") != "some plain words");
+    QVERIFY(selected("readonly") != "some plain words");
 }
 
+// an editable field of Qt Quick Controls: the caret at the finger, as in a UITextField
 void TextTapsTest::longPressInAControl()
 {
+    QQuickItem *control = item("control");
     const QPoint place = at("control", 7);
     press(place);
-    QTRY_COMPARE(selected("control"), "plain");
+    QTRY_VERIFY(control->hasActiveFocus());
+    QTest::qWait(600);
+    QCOMPARE(selected("control"), QString());
+    const int caret = control->property("cursorPosition").toInt();
+    QVERIFY2(caret == 7 || caret == 8, qPrintable(QString::number(caret)));
     lift(place);
-    QTRY_VERIFY(m_menu.open);
-    QCOMPARE(selected("control"), "plain");
+    QTest::qWait(150);
+    QCOMPARE(selected("control"), QString());
 }
 
+// in a read-only field, word by word
 void TextTapsTest::longPressSlides()
 {
-    press(at("a", 7));
-    QTRY_COMPARE(selected("a"), "plain");
-    move(at("a", 13));
-    QCOMPARE(selected("a"), "plain words");
-    move(at("a", 1));
-    QCOMPARE(selected("a"), "some plain");
-    move(at("a", 7));
-    QCOMPARE(selected("a"), "plain");
-    move(at("a", 1));
-    move(at("a", 1) + QPoint(0, 200)); // nor does the list take the finger
+    press(at("readonly", 7));
+    QTRY_COMPARE(selected("readonly"), "plain");
+    move(at("readonly", 13));
+    QCOMPARE(selected("readonly"), "plain words");
+    move(at("readonly", 1));
+    QCOMPARE(selected("readonly"), "some plain");
+    move(at("readonly", 7));
+    QCOMPARE(selected("readonly"), "plain");
+    move(at("readonly", 1));
+    move(at("readonly", 1) + QPoint(0, 200)); // nor does the list take the finger
     QVERIFY(!m_scroller->scrolling());
-    lift(at("a", 1) + QPoint(0, 200));
-    QCOMPARE(selected("a"), "some plain");
+    lift(at("readonly", 1) + QPoint(0, 200));
+    QCOMPARE(selected("readonly"), "some plain");
     QTRY_VERIFY(m_menu.open);
 }
 
@@ -633,15 +651,18 @@ void TextTapsTest::longPressTooShort()
     QCOMPARE(selected("a"), QString());
 }
 
+// an editable password: a caret, as in any editable field; nothing is selected
 void TextTapsTest::longPressInAHiddenText()
 {
+    QQuickItem *password = item("password");
     press(at("password", 1));
-    QTRY_COMPARE(item("password")->property("selectionStart").toInt(), 0);
+    QTRY_VERIFY(password->hasActiveFocus());
+    QTest::qWait(600);
     move(at("password", 7));
-    QCOMPARE(item("password")->property("selectionStart").toInt(), 0);
-    QCOMPARE(item("password")->property("selectionEnd").toInt(), 9);
+    QCOMPARE(selected("password"), QString());
     lift(at("password", 7));
     QTest::qWait(150);
+    QCOMPARE(selected("password"), QString());
     QVERIFY(!m_menu.open);
 }
 
@@ -699,28 +720,102 @@ void TextTapsTest::longPressTakenAway()
     lift(at("a", 7));
     QTest::qWait(310);
 
-    press(at("b", 1));
-    QTRY_COMPARE(selected("b"), "other");
-    QVERIFY(item("b")->keepMouseGrab() && item("b")->keepTouchGrab());
+    press(at("readonly", 1));
+    QTRY_COMPARE(selected("readonly"), "some");
+    QVERIFY(item("readonly")->keepMouseGrab() && item("readonly")->keepTouchGrab());
     cancel();
-    QVERIFY(!item("b")->keepMouseGrab() && !item("b")->keepTouchGrab());
-    QCOMPARE(selected("b"), "other");
+    QVERIFY(!item("readonly")->keepMouseGrab() && !item("readonly")->keepTouchGrab());
+    QCOMPARE(selected("readonly"), "some");
     QTRY_VERIFY(m_menu.open);
-    lift(at("b", 1));
+    lift(at("readonly", 1));
 }
 
-// at the edge of a word
+// at the edge of a word, in a read-only field
 void TextTapsTest::longPressTrembles()
 {
-    const QPoint place = at("a", 5);
+    const QPoint place = at("readonly", 5);
     const QPoint beside = place - QPoint(12, 0); // the space or the word before
     press(place);
-    QTRY_COMPARE(selected("a"), "plain");
+    QTRY_COMPARE(selected("readonly"), "plain");
     move(beside);
-    QCOMPARE(selected("a"), "plain");
+    QCOMPARE(selected("readonly"), "plain");
     lift(beside);
     QTRY_VERIFY(m_menu.open);
-    QCOMPARE(selected("a"), "plain");
+    QCOMPARE(selected("readonly"), "plain");
+}
+
+// In an editable field a long press gives the caret at the finger and the focus, as in a
+// UITextField or an editable UITextView; it selects no word
+void TextTapsTest::longPressGivesACaret()
+{
+    QQuickItem *a = item("a");
+    press(at("a", 7));
+    QTRY_VERIFY(a->hasActiveFocus());
+    QTest::qWait(600);
+    QCOMPARE(selected("a"), QString());
+    const int caret = a->property("cursorPosition").toInt();
+    QVERIFY2(caret == 7 || caret == 8, qPrintable(QString::number(caret)));
+    QVERIFY(a->keepTouchGrab()); // the list does not take the finger
+    lift(at("a", 7));
+    QTest::qWait(150);
+    QCOMPARE(selected("a"), QString());
+    QVERIFY(!a->keepTouchGrab());
+}
+
+// sliding on, the caret follows the finger character by character (the loupe's phase)
+void TextTapsTest::longPressCaretSlides()
+{
+    QQuickItem *a = item("a");
+    press(at("a", 7));
+    QTRY_VERIFY(a->hasActiveFocus());
+    QTest::qWait(600);
+    const auto caret = [a] { return a->property("cursorPosition").toInt(); };
+    move(at("a", 12));
+    QVERIFY2(caret() == 12 || caret() == 13, qPrintable(QString::number(caret())));
+    move(at("a", 13));
+    QVERIFY2(caret() == 13 || caret() == 14, qPrintable(QString::number(caret())));
+    move(at("a", 2));
+    QVERIFY2(caret() == 2 || caret() == 3, qPrintable(QString::number(caret())));
+    QCOMPARE(selected("a"), QString());
+    lift(at("a", 2));
+    QTest::qWait(150);
+    QCOMPARE(selected("a"), QString());
+}
+
+// The case that lost text: another field has the focus, a long press in this one, and a letter
+// typed then went over the word that the long press had selected
+void TextTapsTest::longPressWithAnotherFieldFocused()
+{
+    QQuickItem *a = item("a");
+    item("b")->forceActiveFocus();
+    QVERIFY(item("b")->hasActiveFocus());
+    const QString before = a->property("text").toString();
+    press(at("a", 7));
+    QTRY_VERIFY(a->hasActiveFocus());
+    QTest::qWait(600);
+    lift(at("a", 7));
+    QTest::qWait(150);
+    QTest::keyClick(m_view.get(), Qt::Key_X, Qt::NoModifier);
+    const QString after = a->property("text").toString();
+    QCOMPARE(after.size(), before.size() + 1);
+    QCOMPARE(QString(after).remove(after.indexOf(u'x'), 1), before);
+}
+
+// A field whose style draws its own selection controls (Qt::ImhNoTextHandles) gets nothing from
+// a long press here: no focus taken, no selection, no caret moved, the finger left to the style
+void TextTapsTest::longPressLeftToOwnHandles()
+{
+    QQuickItem *readonly = item("readonly");
+    QVERIFY(readonly->setProperty("inputMethodHints",
+                                  int(Qt::ImhNoTextHandles | Qt::ImhNoEditMenu)));
+    press(at("readonly", 7));
+    QTest::qWait(650);
+    QCOMPARE(selected("readonly"), QString());
+    QVERIFY(!readonly->keepTouchGrab());
+    lift(at("readonly", 7));
+    QTest::qWait(150);
+    QCOMPARE(selected("readonly"), QString());
+    QCOMPARE(m_menu.shows, 0);
 }
 
 } // namespace NativeExtras

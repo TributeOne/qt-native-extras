@@ -65,7 +65,11 @@ again), and Search Web, Translate and Live Text are not offered.
 
 The field needs `Qt::ImhNoEditMenu`: without it, Qt's own menu for the field (Qt 6.11.3,
 qiostextinputoverlay.mm) and the one NativeExtras.Physics opens after two taps or a long press
-in a field once the app has a `PlatformScroller` (texttaps_p.h) replace this one.
+in a field once the app has a `PlatformScroller` (texttaps_p.h) replace this one. With
+`Qt::ImhNoTextHandles` as well, NativeExtras.Physics leaves a long press in the field to the
+style: it neither takes the focus nor moves the caret nor selects. Without that hint, a long
+press there gives an editable field the caret at the finger (never a word, as in UIKit), and a
+read-only one the word.
 
 ## TextLoupe
 

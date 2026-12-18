@@ -77,12 +77,30 @@ bool isHidden(const QQuickItem *field)
     return echoMode.isValid() && echoMode.toInt() != kEchoNormal;
 }
 
+Qt::InputMethodHints hintsOf(const QQuickItem *field)
+{
+    return Qt::InputMethodHints(field->inputMethodQuery(Qt::ImHints).toInt());
+}
+
 // The field asks for no menu of Qt's (Qt::ImhNoEditMenu): its app shows one of its own, the
 // system's through TextEditMenu or one of its style, which this one would replace
 bool wantsNoMenu(const QQuickItem *field)
 {
-    const auto hints = Qt::InputMethodHints(field->inputMethodQuery(Qt::ImHints).toInt());
-    return hints.testFlag(Qt::ImhNoEditMenu);
+    return hintsOf(field).testFlag(Qt::ImhNoEditMenu);
+}
+
+// The field asks for no handles of Qt's (Qt::ImhNoTextHandles): its style draws its own selection
+// controls and answers a long press itself
+bool drawsOwnSelection(const QQuickItem *field)
+{
+    return hintsOf(field).testFlag(Qt::ImhNoTextHandles);
+}
+
+// the caret at `position`, nothing selected (TextInput and TextEdit alike)
+void placeCaret(QQuickItem *field, int position)
+{
+    QMetaObject::invokeMethod(field, "deselect");
+    field->setProperty("cursorPosition", position);
 }
 
 } // namespace
@@ -202,9 +220,10 @@ void TextTaps::pressed(QQuickItem *field, const QMouseEvent *event)
     m_lifted = -1;
     m_range = {};
     m_isHeld = false;
+    m_heldCaret = false;
     m_hasSlid = false;
     if (m_taps < 2) {
-        if (!field->hasActiveFocus() && m_touch.isValid())
+        if (!field->hasActiveFocus() && m_touch.isValid() && !drawsOwnSelection(field))
             m_hold.start(int(std::max<qint64>(0, kLongPressTimeout - m_touch.elapsed())));
         return;
     }
@@ -249,6 +268,14 @@ void TextTaps::held()
     m_field->setKeepMouseGrab(true);
     m_field->setKeepTouchGrab(true);
     m_field->forceActiveFocus(Qt::MouseFocusReason);
+    // An editable field gets the caret at the finger, never a word: a letter typed next would
+    // replace the word (UIKit itself puts only a caret there)
+    m_heldCaret = !m_field->property("readOnly").toBool();
+    if (m_heldCaret) {
+        m_heldWord = m_range = {};
+        placeCaret(m_field, positionAt(m_field, m_field->mapFromScene(m_at)));
+        return;
+    }
     m_heldWord = m_range = rangeAt(m_at, 2);
     select();
 }
@@ -259,6 +286,10 @@ void TextTaps::slidTo(const QPointF &at)
         return;
     m_hasSlid = true;
     m_hold.stop();
+    if (m_isHeld && m_heldCaret && m_field) { // character by character, under the loupe
+        placeCaret(m_field, positionAt(m_field, m_field->mapFromScene(at)));
+        return;
+    }
     if (!m_isHeld || m_heldWord.isEmpty())
         return;
     const TextRange word = rangeAt(at, 2);

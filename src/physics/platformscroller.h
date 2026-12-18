@@ -120,7 +120,7 @@ class WindowPointerFilter;
 //   loupe, a word's selection) comes at its threshold from the touch, as over a UITextView,
 //   whose recognizers see the touch at once. A vertical drag that starts there still scrolls
 //   the list, as from a marked item that keeps no grab: under a finger a text input keeps the
-//   touch only with keepTouchGrab, as it does while a long press selects.
+//   touch only with keepTouchGrab, as it does while a long press holds it.
 //
 //   A control with its own horizontal gesture in a row (a Slider, an item swiped
 //   sideways) needs the mark too: without it the press is held, and the vertical drag
@@ -151,7 +151,10 @@ class WindowPointerFilter;
 // Select All without text, Copy and Cut for a password; and a tap outside the field that closes
 // the menu also reaches what lies there (editmenu_p.h). Two quick taps of a finger in a field
 // select a word and three the line or the paragraph, as in Flutter (texttaps_p.h); then the
-// system's menu opens there, unless the field asks for none (Qt::ImhNoEditMenu).
+// system's menu opens there, unless the field asks for none (Qt::ImhNoEditMenu). A finger held in
+// a field without the focus gives it the focus and puts the caret at the finger, as in UIKit; only
+// a read-only field gets the word. A field that draws its own selection controls
+// (Qt::ImhNoTextHandles) is left alone at a long press.
 //
 // Gestures follow Flutter's arena for a Scrollable: the vertical drag recognizer competes
 // with a tap recognizer when the touch lands on a content child (`tapEnabled`) and, when

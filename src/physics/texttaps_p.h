@@ -44,9 +44,13 @@ TextRange paragraphAt(const QString &text, int position);
 // either selects all of it, so that the selection tells nothing about the words. A field without
 // selectByMouse is left alone. The system's handles appear by themselves, its menu is opened.
 //
-// A finger held on a word of a field without the focus gives it the focus and selects the word;
-// sliding on, it selects word by word. Where the field has the focus, Qt's plugin moves the cursor
-// instead, as Flutter does.
+// A finger held in a field without the focus gives it the focus. In an editable field it puts the
+// caret at the finger and, sliding on, moves it character by character, as UITextField and an
+// editable UITextView do; in a read-only one it selects the word and, sliding on, word by word, as
+// a UITextView that is not editable does. Where the field has the focus, Qt's plugin moves the
+// cursor instead, as Flutter does. A field that asks for no handles of Qt's
+// (Qt::ImhNoTextHandles: its style draws its own selection controls) is left alone at a long
+// press.
 //
 // It listens to the presses Qt Quick delivers to the field, so it knows only of those that reach
 // it: not of one that stops a list or that a drag takes away.
@@ -79,6 +83,7 @@ private:
     TextRange m_range;
     TextRange m_heldWord;
     bool m_isHeld = false;
+    bool m_heldCaret = false; // held in an editable field: the caret follows the finger
     bool m_hasSlid = false;       // it trembled only, until then
     QTimer m_hold;
     QElapsedTimer m_touch;        // since the finger came down; the field may get it later
