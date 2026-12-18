@@ -1753,6 +1753,30 @@ bool scrollsSidewaysAt(const QQuickItem *item, QPointF scenePos, bool mouse)
     });
 }
 
+bool isTextInput(const QObject *object)
+{
+    return object->inherits("QQuickTextInput") || object->inherits("QQuickTextEdit");
+}
+
+// A text input of Qt Quick (TextInput, TextEdit, and what derives from them: TextField and
+// TextArea of Qt Quick Controls), visible and enabled, under scenePos in item's subtree. Its
+// own long press and selection gestures start at the press, as a UITextView's recognizers see
+// the touch at once although its scroll view delays touchesBegan.
+bool hasTextInputAt(const QQuickItem *item, QPointF scenePos)
+{
+    const QList<QQuickItem *> children = item->childItems();
+    return std::any_of(children.begin(), children.end(), [&](const QQuickItem *child) {
+        if (!child->isVisible() || !child->isEnabled())
+            return false;
+        const bool inside = child->contains(child->mapFromScene(scenePos));
+        if (inside && isTextInput(child))
+            return true;
+        if (child->clip() && !inside)
+            return false;
+        return hasTextInputAt(child, scenePos);
+    });
+}
+
 } // namespace
 
 bool PlatformScroller::pressIsContested(QPointF scenePos) const
@@ -1819,7 +1843,8 @@ bool PlatformScroller::pressesAtOnce(QPointF scenePos) const
             return true;
         }
     }
-    return false;
+    // text inputs need no mark
+    return hasTextInputAt(m_target, scenePos);
 }
 
 // Called by WindowPointerFilter for every pointer event the window gets, before the window's
@@ -2071,7 +2096,18 @@ bool PlatformScroller::keepsGrab(const QObject *grabber) const
     if (!grabber || grabber == this || grabber == m_catcher)
         return false;
     const auto *item = qobject_cast<const QQuickItem *>(grabber);
-    return !item || item->keepTouchGrab() || item->keepMouseGrab();
+    if (!item)
+        return true;
+    // A text input under a finger keeps it only with keepTouchGrab (a long press that selects,
+    // texttaps_p.h), as a finger's vertical drag on a UITextView scrolls its scroll view. Its
+    // keepMouseGrab is for a mouse's selection drag, but it is set under a finger, too: a
+    // TextEdit is made with it set when it selects by mouse (Qt 6.11.3, qquicktextedit.cpp,
+    // QQuickTextEditPrivate::init and setSelectByMouse), and on Qt Quick Controls' TextArea,
+    // whose press handler holds the press back (qquickpresshandler.cpp), it stays set through a
+    // finger's whole drag (pressthroughtest.cpp, textFieldVerticalDragScrolls)
+    if (m_touch.id != m_mouseTouchId && isTextInput(item))
+        return item->keepTouchGrab();
+    return item->keepTouchGrab() || item->keepMouseGrab();
 }
 
 void PlatformScroller::leaveTouch(double timestamp)

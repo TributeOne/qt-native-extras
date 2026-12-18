@@ -343,6 +343,10 @@ private slots:
     void horizontalSwipeReleasedBeforeDecision();
     void unmarkedSliderLosesFastSwipe();
     void pressBesideHandleGoesToTheDrag();
+    void textFieldLongPressOnTime_data();
+    void textFieldLongPressOnTime();
+    void textFieldVerticalDragScrolls_data();
+    void textFieldVerticalDragScrolls();
     void overlayHandleTakesItsDrag_data();
     void overlayHandleTakesItsDrag();
     void overlayHandleLosesVerticalSwipe();
@@ -442,6 +446,10 @@ private:
     // as a text selection handle's touch square, with a DragHandler (target null) of drag
     // threshold 36, above the scroller's 18; it counts its activations in `activations`
     QQuickItem *addOverlayHandle(QPoint center);
+    // over the whole window, a Flickable scrolled by 100 with a scroller (pressThrough) and, at
+    // y 300 of its content, a TextField or a TextArea ("field") with a TapHandler ("long") whose
+    // long press threshold is 0.5 s; returns the Flickable, owned by the scene
+    QQuickItem *addTextPage(const QByteArray &type);
     // a DragHandler on the scene's root, an ancestor of the list, as a bottom sheet's drag
     // (qt-quick-material3's BottomSheet: target null, yAxis only, threshold 18); counts its
     // activations in `activations`; owned by the scene
@@ -974,7 +982,9 @@ void PressThroughTest::blankPressOrTaker()
     QVERIFY2(object, qPrintable(component.errorString()));
     const QPoint p = onButton(2, 330);
     touchPress(p);
-    QCOMPARE(held(), taker);
+    // a text input takes its press at once, not held (textFieldLongPressOnTime)
+    const bool atOnce = qml.startsWith("TextField");
+    QCOMPARE(held(), taker && !atOnce);
     QCOMPARE(dragging(m_scroller), !taker);
     touchMove(p + QPoint(0, -40));
     QVERIFY(dragging(m_scroller));
@@ -2138,6 +2148,106 @@ void PressThroughTest::sheetHandler()
     if (handler)
         QCOMPARE(count(handler, "activations"), 0);
     QVERIFY(contentY(m_list) > 0);
+}
+
+QQuickItem *PressThroughTest::addTextPage(const QByteArray &type)
+{
+    QQmlComponent component(m_view->engine());
+    component.setData(
+            "import QtQuick\n"
+            "import QtQuick.Controls.Basic\n"
+            "Flickable {\n"
+            "    width: 600; height: 600; z: 10\n"
+            "    contentHeight: 2000; contentY: 100\n"
+            "    Rectangle { width: 600; height: 2000; color: 'white' }\n"
+            "    " + type
+                    + " {\n"
+                      "        objectName: 'field'\n"
+                      "        x: 20; y: 300; width: 400; height: 50\n"
+                      "        text: 'some words in a field'\n"
+                      "        TapHandler { objectName: 'long'; longPressThreshold: 0.5 }\n"
+                      "    }\n"
+                      "}\n",
+            QUrl("textpage.qml"));
+    auto *page = qobject_cast<QQuickItem *>(component.create());
+    if (!page) {
+        qWarning() << component.errorString();
+        return nullptr;
+    }
+    page->setParent(m_root);
+    page->setParentItem(m_root);
+    addScroller(page);
+    return page;
+}
+
+// A press on a text input goes to it at once, as a press on an item marked pressAtOnce does: a
+// long press there (the loupe, a word's selection) comes at its threshold from the touch, as
+// over the system's text, whose gesture recognizers see the touch at once. Held back for the
+// press timeout, the replayed press would start the handler's timer 100 ms late.
+void PressThroughTest::textFieldLongPressOnTime_data()
+{
+    QTest::addColumn<QByteArray>("type");
+    QTest::newRow("TextField") << QByteArray("TextField");
+    QTest::newRow("TextArea") << QByteArray("TextArea");
+}
+
+void PressThroughTest::textFieldLongPressOnTime()
+{
+    QFETCH(QByteArray, type);
+    QQuickItem *page = addTextPage(type);
+    QVERIFY(page);
+    QQuickItem *field = page->findChild<QQuickItem *>("field");
+    QObject *handler = page->findChild<QObject *>("long");
+    QVERIFY(field && handler);
+    const int index = handler->metaObject()->indexOfSignal("longPressed()");
+    QVERIFY(index >= 0);
+    QSignalSpy longPressed(handler, handler->metaObject()->method(index));
+    const QPoint at = field->mapToScene({ 60, 25 }).toPoint();
+    QElapsedTimer since;
+    since.start();
+    touchPress(at);
+    qint64 pressedAt = -1;
+    while (longPressed.isEmpty() && since.elapsed() < 1500) {
+        if (pressedAt < 0 && handler->property("pressed").toBool())
+            pressedAt = since.elapsed();
+        QTest::qWait(1);
+    }
+    const qint64 longPressedAt = longPressed.isEmpty() ? -1 : since.elapsed();
+    touchRelease(at);
+    // the handler has the press within one frame of a 60 Hz display, not after the press
+    // timeout; held back, it had it after about 100 ms
+    QVERIFY2(pressedAt >= 0 && pressedAt <= 17,
+             qPrintable(QStringLiteral("pressed after %1 ms").arg(pressedAt)));
+    // and so the long press at its threshold from the touch. TapHandler's timer is Qt's coarse
+    // one, which may fire 5 % early or late (QBasicTimer, qquicktaphandler.cpp,
+    // QQuickTapHandler::setPressed): up to 525 ms, and a frame. Held back, it came after 570 to
+    // 620 ms.
+    QVERIFY2(longPressedAt > 0 && longPressedAt <= 525 + 17,
+             qPrintable(QStringLiteral("long press after %1 ms").arg(longPressedAt)));
+}
+
+// Delivered at once, the field does not keep the finger: a vertical drag that starts on it
+// scrolls the page, as from an item marked pressAtOnce (pressAtOnceWithoutKeptGrabIsStolen)
+void PressThroughTest::textFieldVerticalDragScrolls_data()
+{
+    textFieldLongPressOnTime_data();
+}
+
+void PressThroughTest::textFieldVerticalDragScrolls()
+{
+    QFETCH(QByteArray, type);
+    QQuickItem *page = addTextPage(type);
+    QVERIFY(page);
+    QQuickItem *field = page->findChild<QQuickItem *>("field");
+    QVERIFY(field);
+    auto *scroller = page->findChild<PlatformScroller *>();
+    QVERIFY(scroller);
+    const QPoint at = field->mapToScene({ 60, 25 }).toPoint();
+    touchPress(at);
+    const QPoint end = touchDrag(at, QPoint(0, -12), 12);
+    QVERIFY(dragging(scroller));
+    touchRelease(end);
+    QVERIFY(page->property("contentY").toDouble() > 100.0);
 }
 
 void PressThroughTest::pressAtOnceHiddenOrDisabled_data()

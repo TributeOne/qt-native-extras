@@ -99,7 +99,8 @@ class WindowPointerFilter;
 //   works out `active` again itself when it is hovered or pressed or no longer is (Qt 6.11),
 //   so then it may hide while the list still scrolls.
 // - The content's long press counts from the replayed press, with Qt's press-and-hold
-//   interval (QStyleHints), not Flutter's kLongPressTimeout: that is the control's.
+//   interval (QStyleHints), not Flutter's kLongPressTimeout: that is the control's. A text
+//   input is the exception, below.
 //
 // - While contentIgnored, a press over the content stops at the layer: nothing is held or
 //   replayed, and neither the content nor what lies below the list gets it.
@@ -113,6 +114,13 @@ class WindowPointerFilter;
 //           preventStealing: true          // keeps its grab: the list never scrolls from here
 //           PlatformScroller.pressAtOnce: true
 //       }
+//
+//   A press on a text input (TextInput, TextEdit and what derives from them, TextField and
+//   TextArea of Qt Quick Controls) goes on at once without a mark, so its long press (the
+//   loupe, a word's selection) comes at its threshold from the touch, as over a UITextView,
+//   whose recognizers see the touch at once. A vertical drag that starts there still scrolls
+//   the list, as from a marked item that keeps no grab: under a finger a text input keeps the
+//   touch only with keepTouchGrab, as it does while a long press selects.
 //
 //   A control with its own horizontal gesture in a row (a Slider, an item swiped
 //   sideways) needs the mark too: without it the press is held, and the vertical drag
@@ -481,7 +489,8 @@ private:
     // the catcher takes a press that went past this item to the content and was not taken
     bool catchesPress() const;
     // a touch press at scenePos lies in a marked item (PlatformScroller.pressAtOnce) that
-    // counts for this scroller
+    // counts for this scroller, or in a text input in the target (TextInput, TextEdit and what
+    // derives from them)
     bool pressesAtOnce(QPointF scenePos) const;
     // whether anything could take a press at scenePos besides the drag: an item or a pointer
     // handler in the target, or a rival around it (see the class comment)
