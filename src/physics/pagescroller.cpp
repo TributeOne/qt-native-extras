@@ -205,6 +205,25 @@ bool PageScroller::competesAt(QPointF scenePos, bool mouse) const
     return true;
 }
 
+// Flutter's pages ignore pointers until their spring or animateToPage is done
+// (BallisticScrollActivity and DrivenScrollActivity.shouldIgnorePointer,
+// widgets/scroll_activity.dart:660, 791). At a device pixel ratio of 3 a swipe's spring is done
+// about 800 ms after the lift, while the last 120 ms of it move the pages less than 1 lp; a tap
+// there only held the pages, which then set out again. Here the page they go to takes a finger
+// as soon as the way is decided, as the page below a back swipe's decided pop does
+// (PageNavigator). What lies on the page they leave still does not.
+bool PageScroller::onDecidedPage(QPointF scenePos) const
+{
+    const double width = pageWidth();
+    if (!m_target || width <= 0
+        || (m_activity != Activity::Ballistic && m_activity != Activity::Driven)) {
+        return false;
+    }
+    // the position of the finger in the pages, from the first one
+    const double at = pixels() - minExtent() + m_target->mapFromScene(scenePos).x();
+    return std::floor(at / width) == std::round(m_drive.to);
+}
+
 bool PageScroller::mayTakePressAt(QPointF scenePos) const
 {
     return competesAt(scenePos, false);
@@ -230,9 +249,10 @@ bool PageScroller::press(QPointF scenePos, double timestamp, int id, bool mouse)
     m_tracker.addPosition(timestamp, scenePos.y(), scenePos.x());
     m_plainTracker.reset();
     m_plainTracker.addPosition(timestamp, scenePos.y(), scenePos.x());
-    // what is in moving pages ignores pointers (ScrollActivity.shouldIgnorePointer), so the
-    // drag is alone in the arena
-    if (!moving())
+    // What is in moving pages ignores pointers (ScrollActivity.shouldIgnorePointer), so the
+    // drag is alone in the arena. Not on the page they go to once that is decided (deliberate
+    // deviation, onDecidedPage()): there the finger competes as on resting pages.
+    if (!moving() || onDecidedPage(scenePos))
         return false;
     return takeTouch(timestamp);
 }
@@ -343,8 +363,9 @@ bool PageScroller::filterPoint(QPointerEvent *event, const QEventPoint &point, b
     const QPointF position = scenePosition(point, &timestamp);
     bool won = false;
     if (mouse && !PlatformScroller::dragsContent(event)) {
-        // only what is in moving pages does not get the press
-        if (point.state() != QEventPoint::Pressed || !moving() || !competesAt(position, true))
+        // only what is in moving pages does not get the press, but on the decided page
+        if (point.state() != QEventPoint::Pressed || !moving() || onDecidedPage(position)
+            || !competesAt(position, true))
             return false;
         event->setExclusiveGrabber(point, this);
         event->accept();

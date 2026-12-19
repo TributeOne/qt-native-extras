@@ -200,7 +200,9 @@ Things to know:
 - Pages side by side (tabs) go into a `PageScroller`, which lies around their horizontal
   `ListView`. A finger that goes sideways turns the page, one that goes up or down scrolls the
   `PlatformScroller` in it. `page` tells where the pages are, also between two, and `goTo()`
-  moves there. See `pagescroller.h` and `examples/gallery/SidePagesPage.qml`.
+  moves there. Once the finger has lifted (or `goTo()` runs), the page the pages go to takes a
+  tap at once, while they still move. See `pagescroller.h` and
+  `examples/gallery/SidePagesPage.qml`.
 - A two-finger scroll on a Mac trackpad drags the list like a finger: past an edge with
   friction, and on lift it flings or springs back with the physics Flutter uses on macOS
   (quicker to stop than a touch's fling); the system's own momentum is not used. Fingers

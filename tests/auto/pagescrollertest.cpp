@@ -155,6 +155,10 @@ private slots:
     void stripKeepsItsFinger();
     void sliderKeepsItsFinger();
     void fingerOnMovingPages();
+    void tapOnTheDecidedPage();
+    void tapOnTheDecidedPageOfGoTo();
+    void decidedPageTakenAgain();
+    void mouseOnTheDecidedPage();
     void secondFinger();
     void goToTells();
     void goToLeavesTheFinger();
@@ -457,18 +461,21 @@ void PageScrollerTest::caughtLikeFlutter()
     m_scroller->m_testDpr = 3;
     m_scroller->m_testClamping = android;
     double t = 1000;
-    const auto go = [this, &t](int steps, double dx) {
-        QPointF at(320, 300);
+    const auto go = [this, &t](double x, int steps, double dx) {
+        QPointF at(x, 300);
         m_scroller->press(at, t, 0, false);
         for (int i = 0; i < steps; ++i)
             m_scroller->move(at += QPointF(dx, 0), t += 16, nullptr);
     };
-    go(20, -10);
+    go(320, 20, -10);
     m_scroller->release(t);
     m_scroller->frameTick(m_frame);
     run(4);
     t += 64;
-    go(4, -8);
+    // on the page they leave: Flutter's positions do not depend on the place, and the page
+    // they go to takes a finger as resting pages do (deliberate deviation, tapOnTheDecidedPage)
+    QVERIFY(contentX() + 60 < 400);
+    go(60, 4, -8);
     QVERIFY2(qAbs(contentX() - lifted) < 0.001, qPrintable(QString::number(contentX())));
     m_scroller->release(t);
     m_scroller->frameTick(m_frame);
@@ -567,10 +574,10 @@ void PageScrollerTest::mouse()
     QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(320, 300));
     const int clicks = count("clicks");
     QVERIFY(clicks > 0);
-    // what is in moving pages ignores it, and they go on
+    // what is in moving pages ignores it, and they go on; here the page they leave
     swipe(QPoint(320, 300), QPointF(-200, 0), 350);
     QVERIFY(m_scroller->moving());
-    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(200, 300));
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(20, 300));
     QVERIFY(m_scroller->moving());
     QTRY_COMPARE(contentX(), 400.0);
     QCOMPARE(count("clicks"), clicks);
@@ -781,16 +788,17 @@ void PageScrollerTest::fingerOnMovingPages()
 {
     m_scroller->goTo(1, 2000);
     QTRY_VERIFY(contentX() > 100);
-    touch("press", QPoint(200, 300));
+    // on the page they leave (page 1 begins at 400 - contentX)
+    touch("press", QPoint(20, 300));
     const double held = contentX();
     QVERIFY(m_scroller->dragging());
     QTest::qWait(150);
     QCOMPARE(contentX(), held);
     for (int y = 290; y >= 200; y -= 10)
-        touch("move", QPoint(200, y));
+        touch("move", QPoint(20, y));
     QCOMPARE(contentX(), held);
     QCOMPARE(listY(0), 0.0);
-    touch("release", QPoint(200, 200));
+    touch("release", QPoint(20, 200));
     QTRY_COMPARE(contentX(), held < 200 ? 0.0 : 400.0);
     QCOMPARE(count("clicks"), 0);
 }
@@ -1082,6 +1090,76 @@ void PageScrollerTest::goneInAHandler()
         QVERIFY(m_scroller); // it never moved
     else
         QTRY_VERIFY(!m_scroller);
+}
+
+// Once the finger has lifted and the pages go on to the next one, a tap there reaches its row at
+// once and the pages go on. Flutter's ignore pointers until the spring is done (deliberate
+// deviation, PageScroller::onDecidedPage).
+void PageScrollerTest::tapOnTheDecidedPage()
+{
+    swipe(QPoint(350, 300), QPointF(-150, 0), 200);
+    QTest::qWait(100);
+    QVERIFY(m_scroller->moving());
+    QVERIFY(contentX() > 20 && contentX() < 390); // x 380 lies on page 1
+    const double before = contentX();
+    touch("press", QPoint(380, 300));
+    QVERIFY(!m_scroller->dragging());
+    QTest::qWait(40);
+    touch("release", QPoint(380, 300));
+    QVERIFY(contentX() > before); // not held
+    QTRY_COMPARE(count("clicks"), 1);
+    QTRY_VERIFY(!m_scroller->moving());
+    QCOMPARE(contentX(), 400.0);
+    QCOMPARE(count("cancels"), 0);
+}
+
+// the same on the way of goTo(), a tap on a tab
+void PageScrollerTest::tapOnTheDecidedPageOfGoTo()
+{
+    m_scroller->goTo(1, 2000);
+    QTRY_VERIFY(contentX() > 100);
+    const double before = contentX();
+    touch("press", QPoint(380, 300));
+    QVERIFY(!m_scroller->dragging());
+    QTest::qWait(40);
+    touch("release", QPoint(380, 300));
+    QVERIFY(contentX() > before);
+    QTRY_COMPARE(count("clicks"), 1);
+    QTRY_COMPARE(contentX(), 400.0);
+}
+
+// a finger there that goes 18 lp sideways takes the pages again, and its row is canceled
+void PageScrollerTest::decidedPageTakenAgain()
+{
+    swipe(QPoint(350, 300), QPointF(-150, 0), 200);
+    QTest::qWait(100);
+    QVERIFY(m_scroller->moving());
+    touch("press", QPoint(380, 300));
+    QTest::qWait(120); // the list's held press has reached the row
+    QVERIFY(!m_scroller->dragging());
+    for (int x = 370; x >= 300; x -= 10)
+        touch("move", QPoint(x, 300));
+    QVERIFY(m_scroller->dragging());
+    const double taken = contentX();
+    touch("move", QPoint(250, 300));
+    QCOMPARE(contentX(), taken + 50);
+    touch("release", QPoint(250, 300));
+    QTRY_VERIFY(!m_scroller->moving());
+    QCOMPARE(count("clicks"), 0);
+}
+
+// a mouse's press there reaches the row, too; on the page they leave it does not
+void PageScrollerTest::mouseOnTheDecidedPage()
+{
+    m_scroller->goTo(1, 2000);
+    QTRY_VERIFY(contentX() > 100);
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(20, 300));
+    QCOMPARE(count("clicks"), 0);
+    QVERIFY(m_scroller->moving());
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {}, QPoint(380, 300));
+    QCOMPARE(count("clicks"), 1);
+    QVERIFY(m_scroller->moving());
+    QTRY_COMPARE(contentX(), 400.0);
 }
 
 } // namespace NativeExtras

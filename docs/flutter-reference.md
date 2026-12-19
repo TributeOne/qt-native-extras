@@ -1067,12 +1067,14 @@ A `TabBarView` is a `PageView` with `PageScrollPhysics` over `ClampingScrollPhys
 | The first and the last page | `ClampingScrollPhysics.applyBoundaryConditions`: the pages stop, and what was pulled beyond is not given back first | the same |
 | The lift | `PageScrollPhysics._getTargetPixels` (widgets/page_view.dart:590): half a page further in the direction of a velocity beyond the tolerance, then the nearest page | the same |
 | The way there | `ScrollSpringSimulation` with the physics' spring and the finger's velocity | the same |
-| A finger on moving pages | holds them; their content ignores pointers, so the drag wins at the touch down | the same |
+| A finger on moving pages | holds them; their content ignores pointers until the spring or `animateToPage` is done (`shouldIgnorePointer`, widgets/scroll_activity.dart:660, 791), so the drag wins at the touch down | the same on the page they leave; on the page they go to, once that is decided, a touch as on resting pages (deliberate deviation, below) |
 | A tap on a tab | `animateToPage`, 300 ms, `Curves.ease` (bisection, error 0.001) | `goTo(page, 300)` |
 | A tab further away | jumps next to it first (`_warpToNonAdjacentTab`) | left to the app |
 | Another width | keeps the page (`_PagePosition.applyViewportDimension`) | the same; pages on their way are there at once |
 | Android's stretch at the first and the last page | `StretchingOverscrollIndicator` | not ported |
 
 Flutter on macOS uses the fast rate for a finger, too; the port does so only for the trackpad, see section 18.7.
+
+Deliberate deviation in the port: once the way is decided (the finger has lifted, or `goTo()` runs), a finger on the page the pages go to is not caught by them. It competes as on resting pages: its tap reaches the page's row while the pages go on, and 18 lp sideways it takes the pages again, from where they are (the travel so far is dropped, as at rest). A finger on the page they leave holds them, as in Flutter. Measured in `NativeExtrasPageScrollerTest` at a device pixel ratio of 3 (offscreen, a swipe of 150 lp in 200 ms): Flutter's spring is done 800 ms after the lift, while the pages are within 1 lp of their place from about 680 ms; until then a tap on the new page did nothing but hold the pages, which then set out again, so the rest came at about 930 ms. Now the tap counts at every moment of the way, and the pages rest at 800 ms as before; their curves are unchanged (`PageScroller::onDecidedPage`; `tapOnTheDecidedPage`, `tapOnTheDecidedPageOfGoTo`, `decidedPageTakenAgain` and `mouseOnTheDecidedPage`).
 
 `NativeExtrasPageScrollerTest` has Flutter's positions for 11 moves of a finger on iOS and on Android, 5 of a trackpad on macOS and a tap on a tab, each with the frames after it; the port meets them to 0.0015 lp. They were read with a widget test that moves a `TabBarView` of three lists and logs the position after every event and every frame of 16 ms.

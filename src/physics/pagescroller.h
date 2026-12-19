@@ -44,7 +44,10 @@ namespace NativeExtras {
 // - In the edge strip of a PageNavigator the back swipe goes first.
 // When the finger lifts, the pages go on to a whole page: the nearest one, or the next one in
 // the direction of a quick finger. At the first and the last page they stop, on every platform.
-// A finger on moving pages holds them.
+// A finger on moving pages holds them, but for one on the page they go to once that is decided
+// (the finger has lifted, or goTo()): that finger is a touch as on resting pages. Its taps reach
+// the page at once while the pages go on, and 18 lp sideways it takes the pages again. Deliberate
+// deviation from Flutter, whose pages ignore pointers until they rest, the spring's tail too.
 class PageScroller : public QQuickItem, public PressRival
 {
     Q_OBJECT
@@ -111,6 +114,8 @@ private:
 
     // whether the pages are in the arena of a press there (see the class comment)
     bool competesAt(QPointF scenePos, bool mouse) const;
+    // whether the pages are on their way to a page decided already, and `scenePos` lies on it
+    bool onDecidedPage(QPointF scenePos) const;
     // each returns true when the drag wins with the event (the caller takes the grab)
     bool press(QPointF scenePos, double timestamp, int id, bool mouse);
     bool move(QPointF scenePos, double timestamp, const QObject *grabber);
