@@ -225,6 +225,10 @@ Things to know:
   the focus. Once the user is in a field of a page, its keyboard closes when another page
   covers it, also without `focus: true`: the field no longer takes what is typed there. A
   covered page that asks for the focus gets it when it is back.
+- A covered page keeps its layout, as under Flutter's `Offstage`: it stays `visible`, so a
+  `Page`'s header and footer stay in place and a list at its end is still there after the pop.
+  It is not drawn, takes no pointer, is not in the tab chain and is not read out. What should
+  pause while the page is covered can follow `PageNavigator.isCurrent`.
 - `PageNavigator.pageTransition` chooses how the pages move: `PlatformTransition` (the
   default) is `FadeTransition` on Android and `SlideTransition` everywhere else.
   `SlideTransition` is the iOS transition with the back swipe above; `FadeTransition` is

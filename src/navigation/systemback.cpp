@@ -63,9 +63,10 @@ void SystemBack::update()
 
 bool SystemBack::qualifies(const PageNavigator *navigator, const QQuickWindow *window) const
 {
+    // a navigator in a covered page is still visible: its frame keeps the page's layout
     return navigator->window() && (!window || navigator->window() == window)
             && navigator->isVisible() && navigator->isEnabled()
-            && navigator->canHandleSystemBack();
+            && !PageNavigator::isOffstage(navigator) && navigator->canHandleSystemBack();
 }
 
 PageNavigator *SystemBack::target(const QQuickWindow *window) const

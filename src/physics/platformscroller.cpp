@@ -249,6 +249,7 @@ void PlatformScroller::setTarget(QQuickItem *target)
             if (p.hasNotifySignal())
                 connect(target, p.notifySignal(), this, dims);
         connect(target, &QQuickItem::heightChanged, this, &PlatformScroller::onDimensionsChanged);
+        connect(target, &QQuickItem::visibleChanged, this, &PlatformScroller::onTargetShown);
         m_written = pixels();
         m_dimMin = minExtent();
         m_dimMax = maxExtent();
@@ -331,8 +332,23 @@ void PlatformScroller::onDimensionsChanged()
 //   does not shift the curve, at the frame time of its last tick (Ticker.start inside a
 //   frame takes that frame's time stamp), so the next frame does not stand still;
 // - Drag, Hold: nothing (135), unless the content cannot be dragged any more.
+//
+// A hidden target is not judged: its dimensions may be those of a layout that only holds while it
+// is hidden. A Qt Quick Controls Page lays out its header only while the header isVisible()
+// (Qt 6.11.3, QQuickPagePrivate::relayout), so a list in a hidden Page grows by the header's
+// height, and a list at its end would spring onto a bound that is gone again when the page is
+// shown. The scroller keeps its position (a fling stops where it is) and judges the dimensions
+// once the target is shown (onTargetShown()). Deliberate deviation from Flutter, whose Offstage
+// keeps the layout; PageNavigator keeps a covered page laid out, too.
 void PlatformScroller::applyNewDimensions()
 {
+    if (!m_testMode && !targetShown()) {
+        m_dimensionsPending = true;
+        if (m_activity == Activity::Ballistic)
+            setActivity(Activity::Idle, false);
+        return;
+    }
+    m_dimensionsPending = false;
     switch (m_activity) {
     case Activity::Idle:
         if (!m_testMode && outOfRange(pixels(), minExtent(), maxExtent()))
@@ -352,6 +368,35 @@ void PlatformScroller::applyNewDimensions()
         dropRefusedDrag();
         return;
     }
+}
+
+// After the event that shows the target, whose layout may change in it once more (a Page lays
+// out its header when the header is shown, which may be after the target)
+void PlatformScroller::onTargetShown()
+{
+    if (!m_dimensionsPending || !targetShown())
+        return;
+    QMetaObject::invokeMethod(
+            this,
+            [self = QPointer<PlatformScroller>(this)] {
+                if (self && self->m_dimensionsPending && self->targetShown())
+                    self->applyNewDimensions();
+            },
+            Qt::QueuedConnection);
+}
+
+// Qt hides an item before its children (QQuickItemPrivate::setEffectiveVisibleRecur), and a
+// Page lays out anew as its header's visibility changes, so while that happens the target may
+// still say it is visible under an ancestor that is not
+bool PlatformScroller::targetShown() const
+{
+    if (!m_target)
+        return false;
+    for (const QQuickItem *item = m_target; item; item = item->parentItem()) {
+        if (!item->isVisible())
+            return false;
+    }
+    return true;
 }
 
 // A change of contentY the scroller did not write. Qt moves the content itself: every write
@@ -406,6 +451,18 @@ void PlatformScroller::foreignMove()
     const double p = pixels();
     if (m_activity == Activity::Idle) {
         m_pending.reset();
+        // A hidden target's bounds may be those of a layout that holds only while it is hidden
+        // (applyNewDimensions()): Qt's fixup onto them goes back, also with Clamping, and the
+        // bounds are judged when the target is shown
+        if (!m_testMode && !targetShown() && judgeForeign(p, m_written) == ForeignKind::Fixup) {
+            m_dimensionsPending = true;
+            if (!m_writingBack) {
+                m_writingBack = true;
+                if (setPixels(m_written))
+                    m_writingBack = false;
+            }
+            return;
+        }
         m_written = p;
         return;
     }

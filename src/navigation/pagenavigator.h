@@ -66,6 +66,11 @@ class PlatformScroller;
 //   only, and none during a user gesture.
 //   What is held down when the page changes is canceled (heldpresses_p.h), except during a user
 //   gesture: the page stays under the finger that moves it.
+// - a covered page (below a route whose animation completed) is offstage, as under Flutter's
+//   Offstage: it keeps its layout and its place, and is not drawn, not in the tab chain, not
+//   there for assistive technology and no target of the system's back. It stays visible, so a
+//   Qt Quick Controls Page keeps its header in its layout and a list at its end stays there.
+//   `visible` is no sign of a covered page; isCurrent is.
 //
 // Deliberate deviation from Flutter (like native iOS): the back
 // swipe also starts while a route is still being pushed (Flutter's popGestureEnabled
@@ -255,6 +260,7 @@ private:
         QQuickItem *frame = nullptr;
         QQuickItem *page = nullptr;
         QPointer<QQuickItem> leftPage; // the page of a removed route, until finish() deletes it
+        bool offstage = false; // covered: laid out, not drawn (setOffstage())
         QPointer<PlatformScroller> scroller;
         QPointer<PageNavigatorAttached> attached; // the page's canPop
         flutter::AnimationController controller;
@@ -374,6 +380,12 @@ private:
     // properties and the clock subscription
     void finish();
     void layout();
+    // a covered route's frame: laid out, not drawn, not in the tab chain (Flutter's Offstage)
+    void setOffstage(Route *r, bool offstage);
+    // cancels the pointers that items in `frame` hold, as hiding it would
+    void dropGrabs(QQuickItem *frame);
+    // whether `item` lies in a route's page that a navigator keeps offstage
+    static bool isOffstage(const QQuickItem *item);
     void tellPages();
     void focusTopPage(bool byGesture);
     void releaseFocus();

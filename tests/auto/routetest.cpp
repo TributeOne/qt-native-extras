@@ -447,7 +447,7 @@ private:
         line(QStringLiteral("# done_ms=%1").arg(done));
         if (push) {
             check("push: one push reported, no pop", pushes() == 1 && pops() == 0, barInfo());
-            check("push: covered page offstage", !b->frame->isVisible());
+            check("push: covered page offstage", b->offstage);
         } else {
             check("pop: one pop reported", pushes() == 0 && pops() == 1 && barDepth(0) == 0, barInfo());
             check("pop: page removed", n->m_routes.size() == 1 && n->depth() == 1);
@@ -689,8 +689,8 @@ private:
             reported << QStringLiteral("%1:%2").arg(num(events[i].x()), num(events[i].y()));
             row(i, t, b);
         }
-        const bool previewed = n->userGestureInProgress() && t->preview.has_value()
-                && b->frame->isVisible() && !b->frame->property("backdrop").toBool();
+        const bool previewed = n->userGestureInProgress() && t->preview.has_value() && !b->offstage
+                && !b->frame->property("backdrop").toBool();
         const QSizeF screen = n->screenSize();
         line(QStringLiteral("# events=%1 start_y=%2 edge=%3 end=%4 height=%5 screen_width=%6 "
                             "screen_height=%7")
@@ -713,9 +713,9 @@ private:
         check(commit ? "fade back commit: gesture over, page removed, the page below in place"
                      : "fade back cancel: gesture over, page in place, the page below offstage",
               !n->userGestureInProgress() && n->depth() == (commit ? 1 : 2)
-                  && int(n->m_routes.size()) == n->depth() && barDepth(0) == (commit ? 0 : 1)
-                  && (commit ? identity(shown(b))
-                             : identity(shown(top())) && !top()->preview && !b->frame->isVisible()),
+                      && int(n->m_routes.size()) == n->depth() && barDepth(0) == (commit ? 0 : 1)
+                      && (commit ? identity(shown(b))
+                                 : identity(shown(top())) && !top()->preview && b->offstage),
               barInfo());
         return done > 0;
     }
@@ -816,11 +816,11 @@ private:
           barInfo());
         advance(60);
         c("fade push: the page below is gone after a quarter of the time",
-          shown(first()).opacity == 0 && shown(top()).opacity < 1 && first()->frame->isVisible());
+          shown(first()).opacity == 0 && shown(top()).opacity < 1 && !first()->offstage);
         settle();
         c("fade push done: 450 ms, pages plain again, the page below offstage",
           top()->controller.status() == AnimationStatus::Completed && identity(shown(top()))
-              && !layered(top()) && !flag(first(), "backdrop") && !first()->frame->isVisible());
+                  && !layered(top()) && !flag(first(), "backdrop") && first()->offstage);
 
         // no back swipe from the left edge: Android has the system's gesture
         c("fade: no edge strip", !top()->scroller->m_edgeEnabled && !a->edgeGestureEnabled(top()));
@@ -866,8 +866,8 @@ private:
               && held.opacity == 1 && layered(top()), text(held));
         c("fade back: the page below shows unchanged, without the page color behind it; pages "
           "ignore touches",
-          first()->frame->isVisible() && identity(shown(first())) && !flag(first(), "backdrop")
-              && top()->scroller->m_contentIgnored && first()->scroller->m_contentIgnored);
+          !first()->offstage && identity(shown(first())) && !flag(first(), "backdrop")
+                  && top()->scroller->m_contentIgnored && first()->scroller->m_contentIgnored);
         back->progressed(0.5, 5300);
         c("fade back: the finger's way down moves the page by at most height / 20 - 8",
           std::abs(shown(top()).y - (held.y + 0.95 * (a->screenSize().height() / 20 - 8))) < 1e-9,
@@ -878,7 +878,7 @@ private:
                 && std::abs(shown(top()).scale - 0.95) < 1e-12;
         back->progressed(0.0, 300);
         c("fade back: progress back to 0: the page is in place, the gesture still runs",
-          identity(shown(top())) && a->userGestureInProgress() && !first()->frame->isVisible());
+          identity(shown(top())) && a->userGestureInProgress() && first()->offstage);
         back->cancelled();
         c("fade back canceled at 0: over at once, nothing to animate", !a->userGestureInProgress()
               && !top()->controller.isAnimating() && !top()->preview && pops() == popsBefore
@@ -1234,8 +1234,10 @@ private:
           where(second));
         // ... while the page below it is covered: rotation, or the accessory bar
         backend->reportInsets(0, 130, 80);
-        c("insets: a covered page's list stays at its top too", !list->isVisible()
-              && near(contentY(list), -130) && near(contentY(second), -130), where(list));
+        c("insets: a covered page's list stays at its top too",
+          PageNavigator::isOffstage(list) && near(contentY(list), -130)
+                  && near(contentY(second), -130),
+          where(list));
         goBack();
         settle();
 
@@ -1567,7 +1569,7 @@ private:
         settle();
         c("push done: edge strip on, page below offstage",
           top()->controller.status() == AnimationStatus::Completed && top()->scroller->m_edgeEnabled
-              && !a->m_routes.front()->frame->isVisible());
+                  && a->m_routes.front()->offstage);
 
         // swipe and cancel: nothing reported
         p = QPointF(5, y);

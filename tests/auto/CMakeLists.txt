@@ -176,6 +176,14 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
     add_test(NAME leavingpage COMMAND NativeExtrasLeavingPageTest -platform offscreen)
 
+    # A covered page keeps its layout and is offstage; a hidden list keeps its place; runs on
+    # the offscreen platform.
+    find_package(Qt6 REQUIRED COMPONENTS QuickControls2)
+    qt_add_executable(NativeExtrasOffstageTest offstagetest.cpp)
+    target_link_libraries(NativeExtrasOffstageTest PRIVATE
+        Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Navigation NativeExtras::Physics)
+    add_test(NAME offstage COMMAND NativeExtrasOffstageTest -platform offscreen)
+
     # A page that says no to going back (PageNavigator.canPop); runs on the offscreen platform.
     qt_add_executable(NativeExtrasPopVetoTest popvetotest.cpp)
     target_link_libraries(NativeExtrasPopVetoTest PRIVATE

@@ -361,6 +361,8 @@ private slots:
     void onContentYChanged();
     void onTopMarginChanged();
     void onDimensionsChanged();
+    // the target is shown again: what changed while it was hidden is judged now
+    void onTargetShown();
 
 private:
     // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp, trackpadtest.cpp,
@@ -445,6 +447,8 @@ private:
     void goBallistic(double velocity, double startFrame = qQNaN(), double from = qQNaN());
     // ScrollActivity.applyNewDimensions of the current activity
     void applyNewDimensions();
+    // the target and all around it are visible
+    bool targetShown() const;
     // a change of contentY the scroller did not write (see the class comment and
     // platformscroller.cpp): judged at once, or pending until settlePending
     enum class ForeignKind { Fixup, Rounding, Other };
@@ -576,6 +580,7 @@ private:
     bool m_settleQueued = false;      // the queued settlePending call is on its way
     // the dimensions the position last applied (ScrollPosition.applyContentDimensions)
     double m_dimMin = 0, m_dimMax = 0, m_dimViewport = 0;
+    bool m_dimensionsPending = false; // new dimensions of a hidden target, judged when shown
     int m_simSerial = 0;              // counts goBallistic calls: a rebuild inside a frame
     bool m_ignorePointer = false;        // ScrollActivity.shouldIgnorePointer
     std::optional<flutter::BallisticSimulation> m_sim;

@@ -25,6 +25,8 @@
 #include <QQuickWindow>
 #include <QScopedValueRollback>
 #include <QTouchEvent>
+#include <QtQuick/private/qquickdeliveryagent_p_p.h>
+#include <QtQuick/private/qquickitem_p.h>
 
 #include <algorithm>
 
@@ -1548,6 +1550,65 @@ PagePlacement PageNavigator::fadePlacement(const Route *r) const
     return p;
 }
 
+// Flutter's Offstage over a covered route (the overlay's entries below an opaque one,
+// widgets/overlay.dart): laid out, but not painted, hit or in the semantics. Hiding the frame
+// would take the page out of its own layout too: a Qt Quick Controls Page lays out a header or
+// footer only while it isVisible() (Qt 6.11.3, QQuickPagePrivate::relayout), so its content grew
+// by the header's height while covered, and a list at its end was past it. RouteFrame.qml blocks
+// the drawing and the accessibility; the frame becomes a tab fence, which the tab chain does not
+// enter from outside (QQuickItemPrivate::nextTabChildItem), as a popup's item is.
+void PageNavigator::setOffstage(Route *r, bool offstage)
+{
+    if (r->offstage == offstage)
+        return;
+    r->offstage = offstage;
+    QQuickItemPrivate::get(r->frame)->isTabFence = offstage;
+    r->frame->setProperty("offstage", offstage);
+    if (offstage) {
+        // Qt takes the pointer from an item it hides (QQuickItemPrivate::setEffectiveVisibleRecur,
+        // QQuickDeliveryAgentPrivate::removeGrabber): what the page holds is canceled, now and,
+        // for a press whose handler covered the page, once that press has been delivered
+        dropGrabs(r->frame);
+        QMetaObject::invokeMethod(
+                this,
+                [this, frame = QPointer<QQuickItem>(r->frame)] {
+                    if (frame && frame->property("offstage").toBool())
+                        dropGrabs(frame);
+                },
+                Qt::QueuedConnection);
+    }
+    // a navigator in the page is no target of the system's back while it is covered
+    if (SystemBack *back = SystemBack::instance())
+        back->update();
+}
+
+void PageNavigator::dropGrabs(QQuickItem *frame)
+{
+    QQuickDeliveryAgentPrivate *agent = QQuickItemPrivate::get(frame)->deliveryAgentPrivate();
+    if (!agent)
+        return;
+    QList<QQuickItem *> items{ frame };
+    while (!items.isEmpty()) {
+        QQuickItem *item = items.takeLast();
+        agent->removeGrabber(item, true, true, true);
+        items.append(item->childItems());
+    }
+}
+
+bool PageNavigator::isOffstage(const QQuickItem *item)
+{
+    for (; item; item = item->parentItem()) {
+        const auto *navigator = qobject_cast<const PageNavigator *>(item->parentItem());
+        if (!navigator)
+            continue;
+        for (const auto &r : navigator->m_routes) {
+            if (r->frame == item && r->offstage)
+                return true;
+        }
+    }
+    return false;
+}
+
 // the modal barrier (routes.dart:2281-2313), _ModalScope's IgnorePointer
 // (routes.dart:1157-1225) and the overlay's opaque entries
 void PageNavigator::layout()
@@ -1588,7 +1649,7 @@ void PageNavigator::layout()
                                   : barrierOpacity * flutter::transform(Curve::Ease, v.barrier);
             parallax = secondaryX; // transformHitTests: false (cupertino/route.dart:566)
         }
-        r->frame->setVisible(!covered);
+        setOffstage(r, covered);
         r->frame->setProperty("veiled", m_pointerSeen && (lin || r != topPresent()));
         r->frame->setProperty("pageX", pageX);
         r->frame->setProperty("pageParallax", parallax);

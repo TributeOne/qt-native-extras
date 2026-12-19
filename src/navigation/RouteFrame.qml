@@ -21,6 +21,13 @@ import QtQuick.Effects
 FocusScope {
     id: frame
 
+    // Covered by a route whose animation completed, as under Flutter's Offstage: the page keeps
+    // its layout (a hidden item would take a Page's header out of it), but nothing of it is drawn
+    // (opacity 0 blocks the subtree in the scene graph, as visible: false does), and it is not
+    // there for assistive technology: the frame is an interface of its own then, an invisible one,
+    // and the platforms leave out all below it. pagenavigator.cpp also takes it out of the tab
+    // chain; its barrier and the route above keep the pointers from it.
+    property bool offstage: false
     property real pageX: 0 // where the page is drawn
     // The part of it that touches do not follow: they reach the page where it will be
     property real pageParallax: 0
@@ -40,6 +47,8 @@ FocusScope {
 
     width: parent ? parent.width : 0
     height: parent ? parent.height : 0
+    opacity: frame.offstage ? 0 : 1
+    Accessible.ignored: !frame.offstage
 
     Rectangle {
         objectName: "barrier"
