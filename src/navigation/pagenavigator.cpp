@@ -1060,21 +1060,37 @@ void PageNavigator::edgeCancel()
     onEdgeCancel(touch.route);
 }
 
-// _ModalScope's IgnorePointer over the page `item` is in: while the route is popped and while
-// any user gesture runs. A page's scroller is told so itself (layout()), and has the edge
-// strip in its arena; what it scrolls is left to it.
+// _ModalScope's IgnorePointer over the page `item` is in: while the route is popped, and while
+// a back gesture holds the pointers (gestureHoldsPointers()). A page's scroller is told so
+// itself (layout()), and has the edge strip in its arena; what it scrolls is left to it.
 bool PageNavigator::ignoresPointers(const QQuickItem *item) const
 {
     for (const auto &r : m_routes) {
         if (r->removed || (item != r->page && !r->page->isAncestorOf(item)))
             continue;
-        if (r->controller.status() != Status::Reverse && !linear())
+        if (r->controller.status() != Status::Reverse && !gestureHoldsPointers())
             return false;
         const PlatformScroller *s = r->scroller;
         const QQuickItem *target = s ? s->target() : nullptr;
         return item != s && item != target && !(target && target->isAncestorOf(item));
     }
     return false;
+}
+
+// Whether a back gesture keeps every page from the pointers: while a finger (or the system's
+// back) drags a page, and while a page that was let go settles back in place. Flutter's
+// _ModalScope ignores pointers while userGestureInProgress (widgets/routes.dart:1155-1157,
+// 1217-1222), which a back swipe keeps on until its slide ends, a pop included
+// (cupertino/route.dart, _CupertinoBackGestureController.dragEnd). Here a swipe that pops lets the
+// page below take a finger as soon as the pop is decided, as after a pop by the back button; the
+// popped page ignores pointers as its route runs in reverse (deliberate deviation).
+bool PageNavigator::gestureHoldsPointers() const
+{
+    return std::any_of(m_routes.begin(), m_routes.end(), [](const auto &r) {
+        return !r->removed
+                && (r->gesture
+                    || (r->stopGestureOnStatus && r->controller.status() != Status::Reverse));
+    });
 }
 
 // Called for the pointer events of every item inside the navigator, before the item gets
@@ -1538,6 +1554,7 @@ void PageNavigator::layout()
 {
     const double w = width();
     const bool lin = linear();
+    const bool holdsPointers = gestureHoldsPointers();
     const double barrierOpacity = m_barrierColor.rgba64().alpha() / 65535.0;
     bool covered = false; // below a route whose animation completed: offstage
     for (int i = int(m_routes.size()) - 1; i >= 0; --i) {
@@ -1586,7 +1603,7 @@ void PageNavigator::layout()
         r->frame->setProperty("barrierAlpha", barrierAlpha);
         r->frame->setProperty("barrierAbsorbs", ps == Status::Forward || ps == Status::Completed);
         if (PlatformScroller *s = r->scroller) {
-            s->setContentIgnored(ps == Status::Reverse || lin);
+            s->setContentIgnored(ps == Status::Reverse || holdsPointers);
             // the strip at the navigator's left edge, which is the page's once it has arrived
             s->setEdgeGesture(hasEdgeStrip(r), m_edgeWidth, this);
         }

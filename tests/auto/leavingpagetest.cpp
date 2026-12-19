@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Presses while pages move: a page that is popped, and every page during a back swipe, ignores
-// them, and they reach what lies below (ModalRoute's IgnorePointer, widgets/routes.dart).
+// Presses while pages move: a page that is popped, and every page while a back swipe's finger
+// moves it or a page settles back, ignores them, and they reach what lies below (ModalRoute's
+// IgnorePointer, widgets/routes.dart). Once a swipe's pop is decided, the uncovered page is live.
 #include "pagenavigator.h"
 #include "platformscroller.h"
 
@@ -113,6 +114,9 @@ private slots:
     void duringABackSwipe();
     void listDuringABackSwipe();
     void scrollerTheNavigatorDoesNotKnow();
+    void releasedSwipeUncoversALivePage();
+    void backButtonUncoversALivePage();
+    void canceledSwipeKeepsThePageBelowOut();
     void running();
 
 private:
@@ -120,6 +124,12 @@ private:
     void release(bool touch, QPoint at);
     QQuickItem *pushPage(const char *qml, const char *name);
     int count(QQuickItem *page, const char *what) const { return page->property(what).toInt(); }
+    // a list page (kListPage) under a page of kPage; returns the list page
+    QQuickItem *listBelowAPage();
+    // a second finger's drag upward on the list page's list at x 60: 8 moves 8 ms apart; returns
+    // by how much it scrolled
+    double dragListBelow(QQuickItem *listPage);
+    QQuickItem *m_top = nullptr;
 
     QPointingDevice *m_device = nullptr;
     void makeNavigator();
@@ -1034,6 +1044,104 @@ Item {
 }
 
 // from the start of a push, a pop or a back swipe until the pages are at rest
+QQuickItem *LeavingPageTest::listBelowAPage()
+{
+    QQuickItem *listPage = pushPage(kListPage, "leavingpagetest11.qml");
+    m_top = m_navigator->push(m_page.get(), {}, true);
+    return m_top ? listPage : nullptr;
+}
+
+double LeavingPageTest::dragListBelow(QQuickItem *listPage)
+{
+    QQuickItem *list = nullptr;
+    for (QQuickItem *child : listPage->childItems()) {
+        if (child->inherits("QQuickListView"))
+            list = child;
+    }
+    if (!list)
+        return -1;
+    const double before = list->property("contentY").toDouble();
+    QPoint finger(60, 450);
+    QTest::touchEvent(m_view.get(), m_device).press(1, finger);
+    for (int i = 0; i < 8; ++i) {
+        QTest::qWait(8);
+        finger -= QPoint(0, 12);
+        QTest::touchEvent(m_view.get(), m_device).move(1, finger);
+    }
+    QTest::touchEvent(m_view.get(), m_device).release(1, finger);
+    return list->property("contentY").toDouble() - before;
+}
+
+// A back swipe that is let go past its middle pops the page. While the page slides out, the page
+// it uncovers takes a new finger at once: its list scrolls. The leaving page takes nothing.
+// (Flutter keeps every page out until the slide ends, as userGestureInProgress stays on until
+// then: cupertino/route.dart, _CupertinoBackGestureController.dragEnd. Here the uncovered page
+// is live as soon as the pop is decided, as after a pop by the back button.)
+void LeavingPageTest::releasedSwipeUncoversALivePage()
+{
+    QQuickItem *listPage = listBelowAPage();
+    QVERIFY(listPage);
+    QPoint finger(5, 300);
+    QTest::touchEvent(m_view.get(), m_device).press(0, finger);
+    for (int i = 0; i < 16; ++i) {
+        QTest::qWait(8);
+        finger += QPoint(15, 0);
+        QTest::touchEvent(m_view.get(), m_device).move(0, finger);
+    }
+    QVERIFY(m_navigator->userGestureInProgress());
+    QTest::touchEvent(m_view.get(), m_device).release(0, finger);
+    QCOMPARE(m_navigator->depth(), 3); // the pop is decided
+    QVERIFY(m_navigator->running());
+    const double scrolled = dragListBelow(listPage);
+    QVERIFY2(scrolled > 40, qPrintable(QStringLiteral("scrolled by %1").arg(scrolled)));
+    QVERIFY(m_navigator->running()); // still during the slide
+    // the leaving page, at the right, takes no tap
+    const QPoint onLeaving(390, 200);
+    QTest::touchEvent(m_view.get(), m_device).press(2, onLeaving);
+    QTest::touchEvent(m_view.get(), m_device).release(2, onLeaving);
+    QCOMPARE(count(m_top, "presses"), 0);
+    QCOMPARE(count(m_top, "clicks"), 0);
+}
+
+// a pop by the back button: the same, without a gesture
+void LeavingPageTest::backButtonUncoversALivePage()
+{
+    QQuickItem *listPage = listBelowAPage();
+    QVERIFY(listPage);
+    QVERIFY(m_navigator->pop());
+    QVERIFY(m_navigator->running());
+    const double scrolled = dragListBelow(listPage);
+    QVERIFY2(scrolled > 40, qPrintable(QStringLiteral("scrolled by %1").arg(scrolled)));
+    QVERIFY(m_navigator->running());
+    QTest::touchEvent(m_view.get(), m_device).press(2, QPoint(390, 200));
+    QTest::touchEvent(m_view.get(), m_device).release(2, QPoint(390, 200));
+    QCOMPARE(count(m_top, "presses"), 0);
+}
+
+// A back swipe let go before its middle and slowly: the page settles back. Until it is in place,
+// the page below takes nothing, as in Flutter.
+void LeavingPageTest::canceledSwipeKeepsThePageBelowOut()
+{
+    QQuickItem *listPage = listBelowAPage();
+    QVERIFY(listPage);
+    QPoint finger(5, 300);
+    QTest::touchEvent(m_view.get(), m_device).press(0, finger);
+    for (int i = 0; i < 8; ++i) {
+        QTest::qWait(8);
+        finger += QPoint(15, 0);
+        QTest::touchEvent(m_view.get(), m_device).move(0, finger);
+    }
+    QTest::qWait(150); // the finger rests: no fling
+    QTest::touchEvent(m_view.get(), m_device).stationary(0);
+    QTest::qWait(50);
+    QTest::touchEvent(m_view.get(), m_device).release(0, finger);
+    QCOMPARE(m_navigator->depth(), 4); // the page stays
+    QVERIFY(m_navigator->running());
+    const double scrolled = dragListBelow(listPage);
+    QCOMPARE(scrolled, 0.0);
+    QCOMPARE(listPage->property("clicks").toInt(), 0);
+}
+
 void LeavingPageTest::running()
 {
     const auto running = [this] { return m_navigator->property("running"); };

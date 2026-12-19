@@ -41,7 +41,8 @@ class PlatformScroller;
 // - push: the new page comes in with fastEaseInToSlowEaseOut, the page below moves to -1/3
 //   of the width with linearToEaseOut, 500 ms; pop runs the controller back with the flipped
 //   curve and easeInToLinear. Curve directions stay latched like CurvedAnimation's.
-// - barrier Color(0x18000000) (barrierColor) with Curves.ease over the page below, edge shadow 0x04000000
+// - barrier Color(0x18000000) (barrierColor) with Curves.ease over the page below, edge shadow
+// 0x04000000
 //   to transparent over 5 % of the width, outside the left edge of the moving page.
 // - back swipe from the left edge strip (edgeWidth) of the top page, whatever the page
 //   contains (below): while a user gesture runs every position is linear in the controller
@@ -51,7 +52,11 @@ class PlatformScroller;
 //   with Flutter's announcements (didChangeNext/didPopNext) and train hopping when a push
 //   meets a running pop.
 // - pointers like ModalRoute: a route ignores them while it is popped (status reverse) and
-//   while any user gesture runs; its barrier absorbs them while the route is pushed or shown;
+//   while a back gesture holds them: while a finger (or the system's back) moves a page, and
+//   while a page that was let go settles back in place. Deliberate deviation from Flutter,
+//   where they stay out until the release animation ends, a pop's too: once a back swipe's
+//   pop is decided, the page it uncovers takes a finger at once, as after a pop by the back
+//   button. Its barrier absorbs them while the route is pushed or shown;
 //   the edge strip works only on a route that is not the first and whose animation is done,
 //   or (deliberate deviation, below) that is being pushed.
 //   A press on a page that ignores it goes to what lies below, so the page a pop uncovers
@@ -302,6 +307,7 @@ private:
     const PageNavigator *findInner(const Route *r, Predicate predicate) const;
     bool innerGoesFirst(const Route *r) const;
     bool linear() const { return m_userGestures > 0; }
+    bool gestureHoldsPointers() const;
     double trainValue(int id) const;
     Status trainStatus(int id) const;
 
