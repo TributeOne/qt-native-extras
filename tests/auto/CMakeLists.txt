@@ -242,6 +242,14 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
     add_test(NAME barswipe COMMAND NativeExtrasBarSwipeTest -platform offscreen)
 
+    # Rows swiped sideways in a pressThrough list on a page with a back swipe strip: who
+    # gets the touch, recorded for two rules of keeping the grab; runs on the offscreen
+    # platform.
+    qt_add_executable(NativeExtrasSwipeRowTest swiperowtest.cpp)
+    target_link_libraries(NativeExtrasSwipeRowTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
+    add_test(NAME swiperow COMMAND NativeExtrasSwipeRowTest -platform offscreen)
+
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.
     qt_add_executable(NativeExtrasTouchActivityTest touchactivitytest.cpp)

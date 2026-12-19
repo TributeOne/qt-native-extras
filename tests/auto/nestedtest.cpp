@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // A PageNavigator in a page of another one: the inner one's back swipe comes first, the outer
-// one's where the inner one shows its first page.
+// one's where the inner one shows its first page. Of two inner ones side by side, a hidden one
+// takes no back and keeps its place.
 #include "pagenavigator.h"
 #include "systemback_p.h"
 
@@ -77,6 +78,56 @@ Item {
 }
 )";
 
+// Two inner navigators as siblings over the whole page, as the tabs of a page: one shown, the
+// other hidden (the second, above the first). Their pages hold a list of 100 rows with a
+// scroller in pressThrough mode that the page does not declare.
+static const char *const kTwins = R"(
+import QtQuick
+import NativeExtras.Navigation
+import NativeExtras.Physics
+
+Item {
+    id: page
+    property bool firstShown: true
+    readonly property PageNavigator first: first
+    readonly property PageNavigator second: second
+    readonly property Component leaf: leafPage
+    PageNavigator {
+        id: first
+        anchors.fill: parent
+        visible: page.firstShown
+        pageTransition: PageNavigator.SlideTransition
+        initialPage: leafPage
+    }
+    PageNavigator {
+        id: second
+        anchors.fill: parent
+        visible: !page.firstShown
+        pageTransition: PageNavigator.SlideTransition
+        initialPage: leafPage
+    }
+    Component {
+        id: leafPage
+        Item {
+            id: leaf
+            property bool allowed: true
+            property int refusals: 0
+            readonly property ListView list: list
+            readonly property PlatformScroller listScroller: listScroller
+            PageNavigator.canPop: allowed
+            PageNavigator.onPopRefused: refusals++
+            ListView {
+                id: list
+                anchors.fill: parent
+                model: 100
+                delegate: Item { width: 400; height: 60 }
+            }
+            PlatformScroller { id: listScroller; target: list; pressThrough: true }
+        }
+    }
+}
+)";
+
 class NestedTest : public QObject
 {
     Q_OBJECT
@@ -106,17 +157,23 @@ private slots:
     void besideTheOuterStrip();
     void otherWaysBack();
     void refusedInsideDuringTheOuterPreview();
+    void hiddenSiblingNavigatorTakesNoBack();
+    void hiddenSiblingNavigatorKeepsItsPlace();
 
 private:
     void rows();
     void make(bool listed, const QVariantMap &properties = {});
     void pushInner(bool listed, bool allowed);
+    // kTwins as the outer navigator's second page; m_top is it
+    void makeTwins(const QVariantMap &properties);
+    QQuickItem *pushLeaf(PageNavigator *inner);
     QPoint swipe();
     void release(QPoint at);
 
     QPointingDevice *m_device = nullptr;
     std::unique_ptr<QQuickView> m_view;
     std::unique_ptr<QQmlComponent> m_page;
+    std::unique_ptr<QQmlComponent> m_twins;
     std::unique_ptr<PageNavigator> m_outer;
     PageNavigator *m_inner = nullptr;
     QQuickItem *m_top = nullptr;  // the outer navigator's
@@ -149,6 +206,7 @@ void NestedTest::init()
 void NestedTest::cleanup()
 {
     m_outer.reset();
+    m_twins.reset();
     m_page.reset();
     m_view.reset();
 }
@@ -447,6 +505,111 @@ void NestedTest::refusedInsideDuringTheOuterPreview()
     QTRY_VERIFY(!m_outer->running());
     QCOMPARE(m_outer->depth(), 2);
     QCOMPARE(m_leaf->property("refusals").toInt(), 1);
+}
+
+void NestedTest::makeTwins(const QVariantMap &properties)
+{
+    m_twins = std::make_unique<QQmlComponent>(m_view->engine());
+    m_twins->setData(kTwins, QUrl("twins.qml"));
+    QVERIFY2(m_outer->push(m_twins.get(), {}, true), qPrintable(m_twins->errorString()));
+    m_top = m_outer->push(m_twins.get(), properties, true);
+    QVERIFY(m_top);
+}
+
+QQuickItem *NestedTest::pushLeaf(PageNavigator *inner)
+{
+    return inner->push(m_top->property("leaf").value<QQmlComponent *>(), {}, true);
+}
+
+// Both inner navigators can go back; the hidden one's top page even says no. The back swipe
+// and the system back reach the shown one only, and the hidden one's "no" does not hold the
+// outer navigator either.
+void NestedTest::hiddenSiblingNavigatorTakesNoBack()
+{
+    makeTwins({});
+    auto *shown = m_top->property("first").value<PageNavigator *>();
+    auto *hidden = m_top->property("second").value<PageNavigator *>();
+    QVERIFY(shown && hidden);
+    QVERIFY(pushLeaf(shown));
+    QQuickItem *hiddenTop = pushLeaf(hidden);
+    QVERIFY(hiddenTop);
+    hiddenTop->setProperty("allowed", false);
+    QVERIFY(shown->isVisible());
+    QVERIFY(!hidden->isVisible());
+    QCOMPARE(shown->depth(), 2);
+    QCOMPARE(hidden->depth(), 2);
+
+    const QPoint at = swipe();
+    QVERIFY(shown->userGestureInProgress());
+    QVERIFY(!hidden->userGestureInProgress());
+    QVERIFY(!m_outer->userGestureInProgress());
+    release(at);
+    QTRY_VERIFY(!shown->running());
+    QCOMPARE(shown->depth(), 1);
+    QCOMPARE(hidden->depth(), 2);
+    QCOMPARE(m_outer->depth(), 2);
+
+    QVERIFY(pushLeaf(shown));
+    SystemBack *back = SystemBack::instance();
+    QCOMPARE(back->target(), shown);
+    back->invoked();
+    QCOMPARE(shown->depth(), 1);
+    QCOMPARE(hidden->depth(), 2);
+
+    // the shown one is on its first page: the outer navigator's turn
+    QCOMPARE(back->target(), m_outer.get());
+    QVERIFY(m_outer->goBack());
+    QCOMPARE(hiddenTop->property("refusals").toInt(), 0);
+    QTRY_COMPARE(m_outer->depth(), 1);
+}
+
+// Hidden and shown again, with nothing else in between: the list of its top page stays
+// where it was scrolled to, and the navigator keeps its pages and their layout.
+void NestedTest::hiddenSiblingNavigatorKeepsItsPlace()
+{
+    makeTwins({ { "firstShown", false } });
+    auto *other = m_top->property("first").value<PageNavigator *>();
+    auto *inner = m_top->property("second").value<PageNavigator *>();
+    QVERIFY(other && inner);
+    QQuickItem *top = pushLeaf(inner);
+    QVERIFY(top);
+    QVERIFY(inner->isVisible());
+    QVERIFY(!other->isVisible());
+    auto *list = top->property("list").value<QQuickItem *>();
+    auto *scroller = top->property("listScroller").value<QObject *>();
+    QVERIFY(list && scroller);
+    QTest::qWait(20); // laid out
+
+    QPoint at(200, 500);
+    QTest::touchEvent(m_view.get(), m_device).press(0, at);
+    for (int i = 0; i < 20; ++i) {
+        QTest::qWait(8);
+        at += QPoint(0, -15);
+        QTest::touchEvent(m_view.get(), m_device).move(0, at);
+    }
+    release(at);
+    QTRY_VERIFY(!scroller->property("scrolling").toBool());
+    const double contentY = list->property("contentY").toDouble();
+    QVERIFY2(contentY > 200, qPrintable(QString::number(contentY)));
+    const QSizeF size = top->size();
+    const QPointF place = top->mapToScene({});
+    QCOMPARE(size, QSizeF(400, 600));
+
+    m_top->setProperty("firstShown", true);
+    QVERIFY(!inner->isVisible());
+    QVERIFY(other->isVisible());
+    QTest::qWait(100); // frames with it hidden
+    m_top->setProperty("firstShown", false);
+    QVERIFY(inner->isVisible());
+    QTest::qWait(50);
+
+    QCOMPARE(inner->depth(), 2);
+    QCOMPARE(inner->currentItem(), top);
+    QCOMPARE(list->property("contentY").toDouble(), contentY);
+    QVERIFY(!scroller->property("scrolling").toBool());
+    QCOMPARE(top->size(), size);
+    QCOMPARE(top->mapToScene({}), place);
+    QVERIFY(top->isVisible());
 }
 
 } // namespace NativeExtras
