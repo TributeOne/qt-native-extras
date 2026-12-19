@@ -40,7 +40,7 @@ Button {
 
 | Type | Properties, methods |
 |---|---|
-| `PopupMenu` | `menu`: a `Menu` of Qt Quick Controls. `backend`: `PopupMenu.Automatic` (default), `Native`, `QtQuick`. `activeBackend` (read-only): what the next `popup()` uses, `Native` or `QtQuick`. `nativeAvailable` (read-only). `popup(item)`: opens the menu below `item`, as `Menu.popup(item, 0, item.height)` does; without an item at the mouse (the system's menu on iOS: at the Menu's `parent`). Does nothing while the system's menu of iOS is open |
+| `PopupMenu` | `menu`: a `Menu` of Qt Quick Controls. `backend`: `PopupMenu.Automatic` (default), `Native`, `QtQuick`. `activeBackend` (read-only): what the next `popup()` uses, `Native` or `QtQuick`. `nativeAvailable` (read-only). `popup(item)`: opens the menu below `item`, as `Menu.popup(item, 0, item.height)` does; without an item at the mouse (the system's menu on iOS: at the Menu's `parent`). Does nothing while the system's menu of iOS is open. `close()`: closes the open menu with every backend, see below |
 | `PopupMenu.destructive` | attached to a `MenuItem`: the system's menu on iOS shows it as an entry that destroys something (red). No effect on macOS and with the QtQuick backend |
 
 - The entries are the Menu's own, read at every opening after its `aboutToShow`: entries
@@ -86,8 +86,16 @@ hidden button placed on the item ([decision 0039](decisions/0039-ios-menu-throug
 - Then the Menu's `aboutToHide` (the menu begins to go) and `closed` (it has gone), also when
   the menu goes without a choice. The order is: `aboutToShow`, `triggered`, `aboutToHide`,
   `closed`, as with the QtQuick backend.
-- While the system's menu is open, the Menu's `visible` and `opened` stay false and its
+- While the system's menu is open, the Menu's `visible` and `opened` stay false and its own
   `close()` does nothing; the menu does not follow the item when it moves.
+- `PopupMenu.close()` takes the system's menu away (UIKit's `dismissMenu` of the button's
+  context menu interaction), as a dismissal by the user does: the Menu hears `aboutToHide`
+  and `closed` at once, and nothing is triggered. A choice that UIKit sends after `close()`
+  is dropped. Call it when the page under the menu is covered or its data goes away.
+
+`PopupMenu.close()` closes the menu of the other backends too: there it calls the Menu's
+`close()`, which on macOS also ends Qt's own native menu (the NSMenu's `cancelTracking`).
+Without an open menu it does nothing.
 
 ## Backends
 

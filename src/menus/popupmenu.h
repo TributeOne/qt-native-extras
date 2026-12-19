@@ -76,6 +76,10 @@ public:
     // Opens the menu below `item` (or at the mouse without one), as Menu.popup(item, 0,
     // item.height) does: the menu's place does not follow the item while it is open.
     Q_INVOKABLE void popup(QQuickItem *item = nullptr);
+    // Closes the open menu, as a dismissal by the user does: the Menu hears aboutToHide and
+    // closed, nothing is triggered, and a choice the system sends afterwards is dropped.
+    // Without an open menu it does nothing.
+    Q_INVOKABLE void close();
 
 signals:
     void menuChanged();
@@ -88,12 +92,17 @@ private:
     void popupQt(QQmlEngine *engine, QQuickItem *item, bool native);
     Q_SLOT void hideHiddenQtNativeItems();
     void popupOwn(QQuickItem *anchor, std::unique_ptr<PopupMenuBackend> backend);
+    void hideOwn();
+    // with `dismiss`, the backend's menu is taken away and the Menu hears aboutToHide first
+    void closeOwn(bool dismiss);
 
     QPointer<QObject> m_menu;
     Backend m_backend = Automatic;
     // the menu's popupType before this object first changed it: the QtQuick backend's
     int m_quickPopupType = -1;
     std::unique_ptr<PopupMenuBackend> m_backendInUse; // while the system's menu is open
+    // counts the menus of the own backends: a call for an earlier one is dropped
+    quint64 m_shownGeneration = 0;
     QList<QPointer<QObject>> m_shownMenus; // the open one's Menu and sub-Menus
     QList<QPointer<QQuickItem>> m_shownItems; // the open one's entries, by their ids
     std::unique_ptr<PopupMenuBackend> m_testBackend; // used by the next popup() instead

@@ -31,7 +31,8 @@ public:
     void hide() override
     {
         ++*hides;
-        m_listener = {};
+        if (!keepsListenerOnHide)
+            m_listener = {};
     }
 
     // the user chose the entry with `id`; the menu goes
@@ -57,6 +58,9 @@ public:
 
     Request shown;
     int shows = 0;
+    // a choice that the system sends after hide() (UIKit's action handler on its way): the
+    // backend then still calls the listener, and the PopupMenu must drop it
+    bool keepsListenerOnHide = false;
     // outlives the backend
     std::shared_ptr<int> hides = std::make_shared<int>(0);
 

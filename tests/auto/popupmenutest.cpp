@@ -45,10 +45,16 @@ private slots:
     void popupWhileOpen();
     void withoutItemAtTheMenusParent();
     void destroyedWhileOpen();
+    void closeTheSystemsMenu();
+    void closeDropsALateChoice();
+    void closeWithNothingOpen();
+    void closeFromAboutToHide();
+    void closeTheQtQuickMenu();
 
     void qtNativeLeavesOutHiddenItems();
     void qtNativeHidesInAboutToShow();
     void qtNativeThenQtQuick();
+    void qtNativeClose();
 
 private:
     PopupMenu *popupMenu() const { return m_root->findChild<PopupMenu *>(); }
@@ -84,19 +90,27 @@ Item {
     }
 
     PopupMenu {
+        id: popupMenu
+
         menu: Menu {
             id: menu
 
             property int shows: 0
             // what happened, in order
             property string log
+            // closes the PopupMenu once more from aboutToHide
+            property bool closesInAboutToHide: false
 
             onAboutToShow: {
                 shows++;
                 late.text = "Shown " + shows;
                 log += "aboutToShow;";
             }
-            onAboutToHide: log += "aboutToHide;"
+            onAboutToHide: {
+                log += "aboutToHide;";
+                if (closesInAboutToHide)
+                    popupMenu.close();
+            }
             onClosed: log += "closed;"
 
             MenuItem {
@@ -600,6 +614,84 @@ void PopupMenuTest::qtNativeThenQtQuick()
     QCOMPARE(s_testPlatformMenuShows, shows + 2);
     QCOMPARE(theme.menus.last()->shown, QStringList({ "One", "Three" }));
     closeMenu();
+}
+
+// close() takes the system's menu away; the Menu hears aboutToHide and closed, as after a
+// dismissal by the user, and nothing is triggered
+void PopupMenuTest::closeTheSystemsMenu()
+{
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    const std::shared_ptr<int> hides = backend->hides;
+    popupMenu()->popup(button());
+    QCOMPARE(log(), QStringLiteral("aboutToShow;"));
+    popupMenu()->close();
+    QCOMPARE(*hides, 1);
+    QCOMPARE(log(), QStringLiteral("aboutToShow;aboutToHide;closed;"));
+    // open again: a new menu
+    auto *next = TestPopupMenuBackend::install(popupMenu());
+    popupMenu()->popup(button());
+    QCOMPARE(next->shows, 1);
+    next->dismiss();
+}
+
+// a choice or a dismissal that the system sends after close() does nothing
+void PopupMenuTest::closeDropsALateChoice()
+{
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    backend->keepsListenerOnHide = true;
+    popupMenu()->popup(button());
+    const int edit = idOf(backend->shown.entries, "Edit");
+    QVERIFY(edit >= 0);
+    popupMenu()->close();
+    backend->choose(edit);
+    QCOMPARE(log(), QStringLiteral("aboutToShow;aboutToHide;closed;"));
+}
+
+void PopupMenuTest::closeWithNothingOpen()
+{
+    popupMenu()->close();
+    QCOMPARE(log(), QString());
+}
+
+// a close() from the Menu's aboutToHide finds no menu open
+void PopupMenuTest::closeFromAboutToHide()
+{
+    auto *backend = TestPopupMenuBackend::install(popupMenu());
+    const std::shared_ptr<int> hides = backend->hides;
+    menu()->setProperty("closesInAboutToHide", true);
+    popupMenu()->popup(button());
+    popupMenu()->close();
+    QCOMPARE(*hides, 1);
+    QCOMPARE(log(), QStringLiteral("aboutToShow;aboutToHide;closed;"));
+}
+
+// the QtQuick backend: close() closes the Menu itself
+void PopupMenuTest::closeTheQtQuickMenu()
+{
+    popupMenu()->setBackend(PopupMenu::QtQuick);
+    popupMenu()->popup(button());
+    QTRY_VERIFY(menuOpened());
+    popupMenu()->close();
+    QTRY_VERIFY(!menu()->property("visible").toBool());
+    QTRY_COMPARE(log(), QStringLiteral("aboutToShow;aboutToHide;closed;"));
+}
+
+// macOS: close() closes Qt's own native menu, as the Menu's close() does (the NSMenu's
+// cancelTracking, Qt 6.11.3 qcocoamenu.mm, QCocoaMenu::dismiss)
+void PopupMenuTest::qtNativeClose()
+{
+#if !defined(Q_OS_MACOS)
+    QSKIP("Qt's own native menu is PopupMenu's Native backend on macOS only");
+#endif
+    TestMenuTheme theme;
+    QVERIFY(loadScene(s_threeItems));
+    popupMenu()->setBackend(PopupMenu::Native);
+    popupMenu()->popup(button());
+    QVERIFY(menu()->property("visible").toBool());
+    QSignalSpy closed(menu(), SIGNAL(closed()));
+    popupMenu()->close();
+    QTRY_VERIFY(!menu()->property("visible").toBool());
+    QTRY_COMPARE(closed.size(), 1);
 }
 
 QTEST_MAIN(PopupMenuTest)

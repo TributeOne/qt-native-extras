@@ -246,8 +246,11 @@ void PopupMenu::popupOwn(QQuickItem *anchor, std::unique_ptr<PopupMenuBackend> b
     request.entries = readEntries(m_menu, m_shownMenus, m_shownItems);
     m_backendInUse = std::move(backend);
     PopupMenuBackend *inUse = m_backendInUse.get();
+    const quint64 generation = ++m_shownGeneration;
     QPointer<PopupMenu> self(this);
-    const auto mine = [self, inUse] { return self && self->m_backendInUse.get() == inUse; };
+    const auto mine = [self, inUse, generation] {
+        return self && self->m_backendInUse.get() == inUse && self->m_shownGeneration == generation;
+    };
     PopupMenuBackend::Listener listener;
     listener.chosen = [self, mine](int id) {
         if (!mine())
@@ -257,24 +260,51 @@ void PopupMenu::popupOwn(QQuickItem *anchor, std::unique_ptr<PopupMenuBackend> b
             triggerEntry(item, self->m_menu);
     };
     listener.hiding = [self, mine] {
-        if (!mine())
-            return;
-        const QList<QPointer<QObject>> menus = self->m_shownMenus;
-        for (const QPointer<QObject> &menu : menus)
-            emitMenuSignal(menu, "aboutToHide");
+        if (mine())
+            self->hideOwn();
     };
     listener.closed = [self, mine] {
-        if (!mine())
-            return;
-        // The backend may be the caller: it goes when the call has returned to the event loop
-        std::shared_ptr<PopupMenuBackend> done = std::move(self->m_backendInUse);
-        QMetaObject::invokeMethod(self, [done] { }, Qt::QueuedConnection);
-        const QList<QPointer<QObject>> menus = std::exchange(self->m_shownMenus, {});
-        self->m_shownItems.clear();
-        for (const QPointer<QObject> &menu : menus)
-            emitMenuSignal(menu, "closed");
+        if (mine())
+            self->closeOwn(false);
     };
     inUse->show(request, std::move(listener));
+}
+
+void PopupMenu::hideOwn()
+{
+    const QList<QPointer<QObject>> menus = m_shownMenus;
+    for (const QPointer<QObject> &menu : menus)
+        emitMenuSignal(menu, "aboutToHide");
+}
+
+void PopupMenu::closeOwn(bool dismiss)
+{
+    // Whatever the system sends for this menu later is dropped, and a close() or popup() from
+    // a handler of the signals below finds no menu open.
+    ++m_shownGeneration;
+    // The backend may be the caller: it goes when the call has returned to the event loop
+    std::shared_ptr<PopupMenuBackend> done = std::move(m_backendInUse);
+    QMetaObject::invokeMethod(this, [done] { }, Qt::QueuedConnection);
+    const QList<QPointer<QObject>> menus = std::exchange(m_shownMenus, {});
+    m_shownItems.clear();
+    if (dismiss) {
+        done->hide();
+        for (const QPointer<QObject> &menu : menus)
+            emitMenuSignal(menu, "aboutToHide");
+    }
+    for (const QPointer<QObject> &menu : menus)
+        emitMenuSignal(menu, "closed");
+}
+
+// The own backend's menu goes as after a dismissal by the user. Qt's menus, its own native
+// one included (on macOS the NSMenu's cancelTracking, Qt 6.11.3 QCocoaMenu::dismiss), close
+// through the Menu's close().
+void PopupMenu::close()
+{
+    if (m_backendInUse)
+        closeOwn(true);
+    else if (m_menu && m_menu->property("visible").toBool())
+        QMetaObject::invokeMethod(m_menu, "close");
 }
 
 } // namespace NativeExtras
