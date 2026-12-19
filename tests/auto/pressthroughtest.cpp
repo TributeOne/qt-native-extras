@@ -301,6 +301,11 @@ private slots:
     void secondFingerTaps();
     void secondFingerWhileScrolling();
     void touchDuringFlingStopsIt();
+    void tapOnASlowFlingReachesTheRow();
+    void tapOnAFastFlingOnlyStopsIt();
+    void tapOnANearlyRestingBounce();
+    void turnOfABounceIgnoresTaps();
+    void lateTapElsewhereLeavesTheCurve();
     void touchNestedButton();
     void touchBlankRowStaysInList();
     void blankDragKeepsFirstMove();
@@ -496,6 +501,34 @@ private:
     bool flinging(PlatformScroller *s) const
     {
         return s->m_activity == PlatformScroller::Activity::Ballistic;
+    }
+    // the fling's speed at its last frame, lp/s
+    double speed() const
+    {
+        return m_scroller->m_sim ? std::abs(m_scroller->m_sim->dx(m_scroller->m_simLastT)) : 0.0;
+    }
+    // waits until the fling is slower than `v` and slowing down; false if it ended first
+    bool slowerThan(double v)
+    {
+        double before = speed();
+        QElapsedTimer clock;
+        clock.start();
+        while (flinging(m_scroller) && clock.elapsed() < 6000) {
+            const double now = speed();
+            if (now < v && now < before)
+                return true;
+            if (now != before) // a new frame
+                before = now;
+            QTest::qWait(2);
+        }
+        return false;
+    }
+    // the button of the row 5 rows below the window's top now, and a point on it
+    QQuickItem *buttonInView(QPoint *at) const
+    {
+        const int top = int(contentY(m_list));
+        *at = QPoint(100, 5 * 60 + 30 - top % 60);
+        return button(top / 60 + 5);
     }
 
     std::unique_ptr<QQuickView> m_view;
@@ -784,6 +817,134 @@ void PressThroughTest::secondFingerWhileScrolling()
     touchDrag(at, QPoint(0, -10), 3);
     QCOMPARE(contentY(m_list), before + 30);
     touchRelease(at + QPoint(0, -30));
+}
+
+// Below 50 lp/s a fling no longer keeps its rows from a press: the tap reaches the row, and the
+// list stops where it is (deliberate deviation, PlatformScroller::contentIgnoresPointer)
+void PressThroughTest::tapOnASlowFlingReachesTheRow()
+{
+    const QPoint start = onButton(8);
+    touchPress(start);
+    touchRelease(touchDrag(start, QPoint(0, -15), 10));
+    QVERIFY(flinging(m_scroller));
+    QVERIFY(slowerThan(40));
+    QPoint p;
+    QQuickItem *b = buttonInView(&p);
+    QVERIFY(b);
+    touchPress(p);
+    const double atPress = contentY(m_list);
+    QVERIFY(!flinging(m_scroller)); // held
+    QTest::qWait(30);
+    touchRelease(p);
+    QTRY_COMPARE(count(b, "clicks"), 1);
+    QVERIFY(std::abs(contentY(m_list) - atPress) < 1.0);
+}
+
+// above it a press only stops the fling, as in Flutter
+void PressThroughTest::tapOnAFastFlingOnlyStopsIt()
+{
+    const QPoint start = onButton(8);
+    touchPress(start);
+    touchRelease(touchDrag(start, QPoint(0, -15), 10));
+    QVERIFY(slowerThan(210));
+    QVERIFY(speed() > 150);
+    QPoint p;
+    QQuickItem *b = buttonInView(&p);
+    QVERIFY(b);
+    touchPress(p);
+    const double atPress = contentY(m_list);
+    QVERIFY(!flinging(m_scroller));
+    QTest::qWait(30);
+    touchRelease(p);
+    QTest::qWait(int(flutter::kPressTimeoutMs * 1.5));
+    QVERIFY(pressLog(b).isEmpty());
+    QCOMPARE(count(b, "clicks"), 0);
+    QVERIFY(std::abs(contentY(m_list) - atPress) < 1.0);
+}
+
+// a fling onto the top bounces back; once the bounce is nearly at rest, a tap reaches the row
+void PressThroughTest::tapOnANearlyRestingBounce()
+{
+    m_list->setProperty("contentY", 300);
+    const QPoint start = onButton(6);
+    touchPress(start);
+    touchRelease(touchDrag(start, QPoint(0, 15), 10));
+    QVERIFY(flinging(m_scroller));
+    QTRY_VERIFY_WITH_TIMEOUT(contentY(m_list) < -1 || !flinging(m_scroller), 3000);
+    QVERIFY(flinging(m_scroller)); // beyond the top
+    // on its way back: the content moves down toward the top again
+    QTRY_VERIFY_WITH_TIMEOUT(
+            !flinging(m_scroller) || m_scroller->m_sim->dx(m_scroller->m_simLastT) > 60, 3000);
+    QVERIFY(slowerThan(40));
+    QVERIFY(contentY(m_list) < 0);
+    QQuickItem *b = button(2);
+    const QPoint p = onButton(2);
+    touchPress(p);
+    QVERIFY(!flinging(m_scroller));
+    QTest::qWait(30);
+    touchRelease(p);
+    QTRY_COMPARE(count(b, "clicks"), 1);
+    QTRY_COMPARE(contentY(m_list), 0.0); // and the list goes back onto its top
+}
+
+// The turn of a bounce beyond an edge is slower than 50 lp/s for a moment only, on its way back:
+// there the rows still get nothing. Frames by hand.
+void PressThroughTest::turnOfABounceIgnoresTaps()
+{
+    m_scroller->m_testMode = true;
+    m_list->setProperty("contentY", 100);
+    m_scroller->setActivity(PlatformScroller::Activity::Drag, true);
+    m_scroller->goBallistic(-1500.0);
+    QVERIFY(flinging(m_scroller));
+    bool turned = false, beyond = false, tapsAtTheEnd = false;
+    for (double t = 0; t < 4000 && flinging(m_scroller); t += 1) {
+        m_scroller->frameTick(t);
+        if (!flinging(m_scroller))
+            break;
+        beyond = beyond || contentY(m_list) < -1;
+        const double dx = m_scroller->m_sim->dx(m_scroller->m_simLastT);
+        if (beyond && !turned && dx > 0) { // just past the turn
+            turned = true;
+            QVERIFY2(speed() < 50, qPrintable(QString::number(speed())));
+            QVERIFY(m_scroller->contentIgnoresPointer());
+        }
+        if (turned && speed() < 30)
+            tapsAtTheEnd = tapsAtTheEnd || !m_scroller->contentIgnoresPointer();
+    }
+    QVERIFY(beyond);
+    QVERIFY(turned);
+    QVERIFY(tapsAtTheEnd);
+}
+
+// the curve of a fling is the simulation's, with or without a tap beside it at its end
+void PressThroughTest::lateTapElsewhereLeavesTheCurve()
+{
+    m_scroller->m_testMode = true;
+    m_root->property("popup").value<QObject *>()->setProperty("visible", true);
+    QTest::qWait(50);
+    const auto run = [this](bool tap) {
+        m_scroller->setActivity(PlatformScroller::Activity::Idle, false);
+        m_list->setProperty("contentY", 0);
+        m_scroller->setActivity(PlatformScroller::Activity::Drag, true);
+        m_scroller->goBallistic(1500.0);
+        QStringList positions;
+        bool tapped = false;
+        for (double t = 0; t < 4000 && flinging(m_scroller); t += 16) {
+            m_scroller->frameTick(t);
+            positions << QString::number(contentY(m_list), 'f', 4);
+            if (tap && !tapped && speed() < 40) {
+                tapped = true;
+                touchPress(QPoint(150, 150)); // on the popup's button
+                touchRelease(QPoint(150, 150));
+            }
+        }
+        return positions;
+    };
+    const QStringList plain = run(false);
+    const QStringList tapped = run(true);
+    QVERIFY(plain.size() > 100);
+    QCOMPARE(tapped, plain);
+    QCOMPARE(m_root->property("popupButton").value<QObject *>()->property("clicks").toInt(), 1);
 }
 
 void PressThroughTest::touchDuringFlingStopsIt()

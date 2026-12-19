@@ -93,7 +93,9 @@ class WindowPointerFilter;
 //   too: canceled, no click). Vertical travel past the slop wins at once.
 // - An empty item below the content takes a press the content did not take, so it stops
 //   in the scrollable (Flutter hit-tests a Scrollable as opaque).
-// - A press while a fling runs in range reaches nothing and holds the fling.
+// - A press while a fling runs in range reaches nothing and holds the fling, until the fling is
+//   slower than 50 lp/s and slowing down: then the press reaches the content and holds the list
+//   where it is (deliberate deviation from Flutter, contentIgnoresPointer()).
 // - While it drags or flings, the target's vertical ScrollIndicator and ScrollBar are
 //   active, so their style shows them (a drag from its first movement on). A ScrollBar
 //   works out `active` again itself when it is hovered or pressed or no longer is (Qt 6.11),
@@ -161,7 +163,8 @@ class WindowPointerFilter;
 // `edgeGestureEnabled`, with a horizontal drag in the left `edgeGestureWidth` strip. Alone
 // it wins at touch down; otherwise the 18 lp touch slop decides (DragStartBehavior.start:
 // the slop distance is dropped). A touch down always stops a running fling (hold); while a
-// fling that started in range runs, the content ignores taps like Flutter's IgnorePointer.
+// fling that started in range runs, the content ignores taps like Flutter's IgnorePointer, but
+// not once it is slower than 50 lp/s and slowing down (deliberate deviation).
 // When the edge drag and the vertical drag both pass the slop with the same move, the edge
 // drag wins: its recognizer joined the arena first (the back gesture strip lies on top of
 // the page) and so handles the move first.
@@ -449,6 +452,10 @@ private:
     void applyNewDimensions();
     // the target and all around it are visible
     bool targetShown() const;
+    // whether the content ignores a new press now: ScrollPosition.shouldIgnorePointer, but not
+    // once a fling is slower than kTapThroughVelocity and slowing down (deliberate deviation)
+    bool contentIgnoresPointer() const;
+    static constexpr double kTapThroughVelocity = flutter::kMinFlingVelocity; // lp/s
     // a change of contentY the scroller did not write (see the class comment and
     // platformscroller.cpp): judged at once, or pending until settlePending
     enum class ForeignKind { Fixup, Rounding, Other };

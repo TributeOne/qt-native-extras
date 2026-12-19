@@ -824,6 +824,29 @@ bool PlatformScroller::hold()
     return true;
 }
 
+// ScrollPosition.shouldIgnorePointer: a fling that began in range keeps the content from the
+// pointers until its simulation is done (BallisticScrollActivity, widgets/scroll_activity.dart:
+// 660). iOS's friction is done below Tolerance.velocity, 1 / (0.05 * devicePixelRatio): 6.7 lp/s
+// at a ratio of 3, about 0.9 s after the list moves less than a pixel per frame at 120 Hz, so a
+// tap on a list that looked still did nothing but stop it.
+// Deliberate deviation from Flutter: the content takes a press again once the fling is slower
+// than Flutter's least fling velocity, kMinFlingVelocity (50 lp/s, gestures/constants.dart:90),
+// and slowing down. A finger does not start a fling that slow, and in a reaction time of about
+// 250 ms such a list moves 12.5 lp, less than the touch slop (18 lp), and less than half a row,
+// so the row under the finger is the one aimed at; the press holds the list there as before.
+// "Slowing down" leaves out the turn of a spring past an edge, which is slow for a moment
+// only, on its way back. The simulation itself is unchanged.
+bool PlatformScroller::contentIgnoresPointer() const
+{
+    if (!m_ignorePointer)
+        return false;
+    if (m_activity != Activity::Ballistic || !m_sim)
+        return true;
+    const double now = std::abs(m_sim->dx(m_simLastT));
+    const double next = std::abs(m_sim->dx(m_simLastT + 0.016));
+    return !(now < kTapThroughVelocity && next <= now);
+}
+
 // the vertical drag recognizer won: ScrollPositionWithSingleContext.drag
 bool PlatformScroller::startDrag(double timestamp)
 {
@@ -997,11 +1020,11 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags, bo
     // recognizers are in the arena until the first move shows whether anything took it.
     m_touch.refused = !drags || !acceptsUserOffset();
     if (m_pressThrough) {
-        m_touch.tap = !m_ignorePointer && m_content
+        m_touch.tap = !contentIgnoresPointer() && m_content
                 && (m_touch.refused || pressIsContested(scene));
         m_touch.sideways = m_touch.tap && !m_touch.refused
                 && hasSidewaysList(m_target, scene, false);
-    } else if (m_tapEnabled && !m_ignorePointer && m_content) {
+    } else if (m_tapEnabled && !contentIgnoresPointer() && m_content) {
         const QPointF c = mapToItem(m_content, pos);
         m_touch.tap = m_content->childAt(c.x(), c.y()) != nullptr;
     }
@@ -1282,7 +1305,8 @@ void PlatformScroller::mousePressEvent(QMouseEvent *event)
     if (m_pressThrough && QQuickItem::contains(event->position())) {
         if (!drags && m_touch.state == Touch::None && !m_contentIgnored
             && !inEdgeStrip(event->position())) {
-            event->setAccepted(m_ignorePointer); // a fling goes on, and its rows get nothing
+            // a fling goes on, and its rows get nothing
+            event->setAccepted(contentIgnoresPointer());
             return;
         }
         if (m_touch.state != Touch::None
