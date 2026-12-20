@@ -2187,7 +2187,7 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
         // it now, and this item holds the grab
         m_heldPress = std::move(copy);
         // Qt's default, the coarse timer, may be 5 % off, also too early
-        m_pressTimer.start(int(kPressTimeoutMs), Qt::PreciseTimer, this);
+        m_pressTimer.start(int(std::max<qreal>(0, m_pressTimeout)), Qt::PreciseTimer, this);
         event->accept();
         return true;
     }

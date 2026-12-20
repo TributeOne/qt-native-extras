@@ -173,7 +173,10 @@ Things to know:
   rows' own controls get the presses instead and show their pressed state; a finger's
   press reaches them after Flutter's 100 ms press timeout (at once when the finger lifts
   first), a mouse press at once, and a row loses its press (`canceled()`) when the scroll
-  drag wins. `tapped` is not emitted then. While the list drags or flings, its vertical
+  drag wins. `tapped` is not emitted then. How long a finger's press is held back is the
+  scroller's `pressTimeout` (ms), by default Flutter's `kPressTimeout` of 100; an app that
+  wants rows to show pressed later while a list is scrolled sets it longer. It is read at
+  touch down, so a change applies from the next touch. While the list drags or flings, its vertical
   `ScrollIndicator` and `ScrollBar` are active; a `ScrollBar` that is hovered or pressed
   works out its `active` again itself (Qt 6.11) and may hide while the list still
   scrolls. See `platformscroller.h` and

@@ -288,6 +288,11 @@ class PlatformScroller : public QQuickItem
     // wins (see the class comment). tapEnabled and tapped() do not apply then.
     Q_PROPERTY(bool pressThrough READ pressThrough WRITE setPressThrough
                        NOTIFY pressThroughChanged FINAL)
+    // how long a touch's press is held from the content in pressThrough mode before it reaches
+    // it (ms): Flutter's press timeout, 100, by default. An app may hold presses longer, as
+    // UIScrollView holds a touch until its own timer fires (delaysContentTouches). Taken at
+    // touch down; 0 or less passes the press at the next event loop turn.
+    Q_PROPERTY(qreal pressTimeout MEMBER m_pressTimeout NOTIFY pressTimeoutChanged FINAL)
     // a horizontal drag from the left edge competes with scrolling (back swipe); checked at
     // touch down like the enabledCallback of Flutter's back gesture detector. The strip lies
     // at the left edge of `edgeReference` (setEdgeGesture; else of this item) and takes
@@ -364,6 +369,7 @@ signals:
     void alwaysScrollableChanged();
     void tapEnabledChanged();
     void pressThroughChanged();
+    void pressTimeoutChanged();
     void edgeGestureChanged();
     void edgeDraggingChanged();
     void contentIgnoredChanged();
@@ -593,6 +599,7 @@ private:
     double m_lastContentY = 0; // before a top margin change (Flickable clamps contentY first)
     bool m_tapEnabled = false;
     bool m_pressThrough = false;
+    qreal m_pressTimeout = flutter::kPressTimeoutMs;
     bool m_edgeEnabled = false;
     qreal m_edgeWidth = 20;
     QPointer<QQuickItem> m_edgeReference;

@@ -294,6 +294,7 @@ private slots:
     void touchPressNearEdgeIsHeld();
     void touchSmallMoveKeepsHeldPress();
     void touchTimeoutIsPrecise();
+    void touchTimeoutIsTheScrollersOwn();
     void touchLiftBeforeTimeout();
     void touchCancelWhileHeld();
     void touchDragBeforeTimeoutDropsPress();
@@ -704,6 +705,32 @@ void PressThroughTest::touchTimeoutIsPrecise()
     }
     qInfo("the press came after %.1f to %.1f ms", earliest, latest);
     QVERIFY(earliest >= flutter::kPressTimeoutMs);
+}
+
+// An app may hold presses longer than Flutter's press timeout (UIScrollView holds them until
+// its own timer fires): pressTimeout is the scroller's, in ms, 100 by default
+void PressThroughTest::touchTimeoutIsTheScrollersOwn()
+{
+    QCOMPARE(m_scroller->property("pressTimeout").toDouble(), flutter::kPressTimeoutMs);
+    QSignalSpy changed(m_scroller, SIGNAL(pressTimeoutChanged()));
+    m_scroller->setProperty("pressTimeout", 150.0);
+    QCOMPARE(changed.size(), 1);
+    m_scroller->setProperty("pressTimeout", 150.0);
+    QCOMPARE(changed.size(), 1);
+    QQuickItem *b = button(2);
+    QElapsedTimer clock;
+    clock.start();
+    touchPress(onButton(2));
+    QTest::qWait(int(flutter::kPressTimeoutMs) + 25);
+    QVERIFY(!pressed(b)); // still held after Flutter's timeout
+    while (!pressed(b) && clock.elapsed() < 1000)
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 1);
+    const double ms = clock.nsecsElapsed() / 1e6;
+    qInfo("the press came after %.1f ms", ms);
+    QVERIFY(ms >= 150.0);
+    touchRelease(onButton(2));
+    QCOMPARE(count(b, "clicks"), 1);
+    m_scroller->setProperty("pressTimeout", flutter::kPressTimeoutMs);
 }
 
 void PressThroughTest::touchLiftBeforeTimeout()
