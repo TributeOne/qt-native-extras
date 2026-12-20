@@ -90,7 +90,8 @@ if(NOT IOS AND NOT ANDROID)
     # with Qt Quick Controls as rows; runs on the offscreen platform.
     qt_add_executable(NativeExtrasPressThroughTest pressthroughtest.cpp)
     target_link_libraries(NativeExtrasPressThroughTest PRIVATE
-        Qt6::Test Qt6::Quick NativeExtras::Physics NativeExtras::Navigation)
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Physics NativeExtras::Navigation
+        NativeExtras::Core)
     add_test(NAME pressthrough COMMAND NativeExtrasPressThroughTest -platform offscreen)
 
     # PlatformScroller's trackpad scrolling under wheel events with phases, as Qt's macOS
@@ -161,6 +162,16 @@ if(NOT IOS AND NOT ANDROID)
     target_link_libraries(NativeExtrasExactTouchTest PRIVATE
         Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Physics NativeExtras::Core)
     add_test(NAME exacttouch COMMAND NativeExtrasExactTouchTest -platform offscreen)
+
+    # The finger's exact position, press position and velocity put into the touch events
+    # before Qt Quick delivers them; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasTouchCorrectionTest touchcorrectiontest.cpp)
+    target_link_libraries(NativeExtrasTouchCorrectionTest PRIVATE
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Core)
+    add_test(NAME touchcorrection COMMAND NativeExtrasTouchCorrectionTest -platform offscreen)
+    # the same under an application made again in the same process
+    add_test(NAME touchcorrection-newapp
+        COMMAND NativeExtrasTouchCorrectionTest --recreate-application)
 
     # The frames around the lift of a finger: a fling, the stretch at an edge and a page go on
     # without a standing frame; runs on the offscreen platform.

@@ -247,8 +247,8 @@ private slots:
     void preciseAhead_firmOnlyRowKeepsTouch();
     void preciseAhead_sliderKeepsTouch_data() { preciseAhead(); }
     void preciseAhead_sliderKeepsTouch();
-    void preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls_data();
-    void preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls();
+    void preciseAheadDiagonalSteeperThan45_listScrolls_data();
+    void preciseAheadDiagonalSteeperThan45_listScrolls();
 
 private:
     using Rule = SwipeRowStandIn::Rule;
@@ -818,11 +818,12 @@ void SwipeRowTest::exactSwipe(int first, int step, double ahead)
     }
 }
 
-// On iOS Qt delivers a touch at whole points, and the scroller follows the finger's exact
-// position (TouchPrecision), up to a point ahead. A row that keeps its grab once its own
-// sideways travel, on Qt's positions, passes the slop keeps the touch, also where the exact
-// travel passes the slop an event before Qt's: the scroller's tap gives up, and its wait for
-// the row's answer is spent, on the travel the content sees.
+// On iOS Qt delivers a touch at whole points, and TouchPrecision puts the finger's exact
+// position, up to a point ahead, into the event before Qt Quick delivers it (0042): the
+// scroller and the row both see the exact travel. A row that keeps its grab once its
+// sideways travel passes the slop keeps the touch, also where the exact travel passes the
+// slop an event before Qt's whole points would: the scroller's tap gives up, and its wait
+// for the row's answer is spent, on the travel the content sees (0041).
 void SwipeRowTest::preciseAhead_firmOnlyRowKeepsTouch()
 {
     QFETCH(int, first);
@@ -838,13 +839,13 @@ void SwipeRowTest::preciseAhead_firmOnlyRowKeepsTouch()
     QVERIFY2(kept, qPrintable(describe(r)));
     QCOMPARE(r->cancels, 0);
     QCOMPARE(r->releases, 1);
-    QCOMPARE(r->travel.x(), 120.0);
+    QCOMPARE(r->travel.x(), 120.0 + ahead); // the exact way, not Qt's 120
     QVERIFY(!listDrags);
     QCOMPARE(contentY(), 0.0);
 }
 
 // The same for a Slider whose touch drag threshold is the slop: it keeps its grab from the
-// move whose travel on Qt's positions passes it
+// move whose travel passes it
 void SwipeRowTest::preciseAhead_sliderKeepsTouch()
 {
     QFETCH(int, first);
@@ -866,7 +867,7 @@ void SwipeRowTest::preciseAhead_sliderKeepsTouch()
     QCOMPARE(contentY(), 0.0);
 }
 
-void SwipeRowTest::preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls_data()
+void SwipeRowTest::preciseAheadDiagonalSteeperThan45_listScrolls_data()
 {
     QTest::addColumn<Rule>("rule");
     QTest::addColumn<int>("step");
@@ -885,10 +886,12 @@ void SwipeRowTest::preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyList
 }
 
 // Moves of (step, -step) from x 120, y 330 on row 5, the exact position `ahead` beyond Qt's
-// upwards: the diagonal at 45 degrees goes to a DragFilter row and to the list with FirmOnly,
-// as without exact positions (diagonalAt45_...): the vertical drag's slop is judged on the
-// travel the row sees, too
-void SwipeRowTest::preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls()
+// upwards: on Qt's whole points a diagonal at 45 degrees, which goes to a DragFilter row
+// (diagonalAt45_...), but the finger's exact way is steeper. The row and the scroller both
+// see the exact way (0042), so both rules leave the touch to the list: DragFilter lets its
+// grab go as the way is higher than wide, and no event finds the row and the list's slop on
+// different travels.
+void SwipeRowTest::preciseAheadDiagonalSteeperThan45_listScrolls()
 {
     QFETCH(Rule, rule);
     QFETCH(int, step);
@@ -907,18 +910,10 @@ void SwipeRowTest::preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyList
     QTest::qWait(60);
     exactTouch(p, half, QEventPoint::State::Released);
     qInfo().noquote() << "exact diagonal:" << describe(r) << "list dragging" << listDrags;
-    if (rule == SwipeRowStandIn::DragFilter) {
-        QVERIFY2(!listDrags, qPrintable(describe(r)));
-        QCOMPARE(r->cancels, 0);
-        QCOMPARE(r->moves, 6);
-        QVERIFY(r->dragging);
-        QCOMPARE(contentY(), 0.0);
-    } else {
-        QVERIFY(listDrags);
-        QCOMPARE(r->cancels, 1);
-        QVERIFY(!r->dragging);
-        QVERIFY(contentY() > 0.0);
-    }
+    QVERIFY2(listDrags, qPrintable(describe(r)));
+    QCOMPARE(r->cancels, 1);
+    QVERIFY(!r->dragging);
+    QVERIFY(contentY() > 0.0);
 }
 
 } // namespace NativeExtras

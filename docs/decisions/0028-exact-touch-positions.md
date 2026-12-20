@@ -1,6 +1,7 @@
 # 0028. Exact touch positions come from a gesture recognizer of our own
 
-Status: accepted (2026-12-12)
+Status: accepted (2026-12-12); "Qt's events themselves stay as they are" superseded by
+[0042](0042-exact-positions-in-qt-events.md)
 
 ## Context
 

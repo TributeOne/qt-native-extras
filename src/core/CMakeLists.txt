@@ -10,6 +10,10 @@ else()
     set(platform_sources framelog_stub.cpp refreshrate_stub.cpp touchprecision_stub.cpp)
 endif()
 
+# QMutableEventPoint and QPointingDevicePrivate: TouchPrecision corrects the points of the
+# touch events (touchprecision.cpp)
+find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+
 nativeextras_add_module(Core
     SOURCES frameclock.h frameclock.cpp framelog.h framelog.cpp framelog_p.h refreshrate.h
         composedlayers_p.h composedlayers.cpp
@@ -17,6 +21,7 @@ nativeextras_add_module(Core
         touchactivity_p.h touchactivity.cpp
         touchprecision_p.h touchprecision.cpp
         ${platform_sources}
+    PRIVATE_LIBRARIES Qt6::GuiPrivate
 )
 
 if(IOS)

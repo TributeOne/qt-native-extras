@@ -1114,11 +1114,12 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
         m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
     }
     // The travel before the arena decides, as the content sees it: on the positions Qt
-    // delivers, without TouchPrecision's offset. The content's items measure their own
-    // thresholds on those, and the recognizers here stand for theirs or compete with them, so
-    // the slops below are passed on the same event for both; the drag itself follows the
-    // exact position. (On the exact one the tap gave up, and the wait for the content's
-    // grabber was spent, a move before the one on which a row could see the slop passed.)
+    // Quick delivers to the content's items, which measure their own thresholds on them; the
+    // recognizers here stand for theirs or compete with them, so the slops below are passed
+    // on the same event for both (0041). Since TouchPrecision corrects the touch events
+    // themselves (0042) those are the exact positions, and `exact`, the offset still to add
+    // to a delivered point, is zero: delivered and exact positions are the same. It is kept
+    // for a point that reaches this item uncorrected (a test's synthetic event).
     const QPointF travel = scene - exact - m_touch.downScene;
     // the tap (deepest, so first) gives up beyond the slop, measured as a distance
     if (m_touch.tap && QLineF(QPointF(), travel).length() > kTouchSlop)
@@ -1634,8 +1635,11 @@ public:
         WindowPointerFilter *filter = instance();
         if (!filter)
             return;
-        if (filter->m_scrollers.isEmpty())
+        if (filter->m_scrollers.isEmpty()) {
             QCoreApplication::instance()->installEventFilter(filter);
+            // the exact positions go into the touch before this filter sees it
+            TouchPrecision::instance()->start();
+        }
         filter->m_scrollers.append(scroller);
     }
 
@@ -2162,7 +2166,10 @@ bool PlatformScroller::replayPress()
         s_replaying = false;
         return false;
     }
-    QCoreApplication::sendEvent(window, press.get());
+    {
+        const TouchPrecision::Replaying replaying; // a replay for TouchPrecision too
+        QCoreApplication::sendEvent(window, press.get());
+    }
     s_replaying = false;
     return !self.isNull();
 }

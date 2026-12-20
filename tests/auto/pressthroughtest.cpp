@@ -6,6 +6,7 @@
 #include "flutterphysics.h"
 #include "platformscroller.h"
 #include "pressrival_p.h"
+#include "touchprecision_p.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -21,6 +22,7 @@
 #include <QSignalSpy>
 #include <QStyleHints>
 #include <QTest>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <limits>
 #include <algorithm>
@@ -360,6 +362,7 @@ private slots:
     void sidewaysList_data();
     void sidewaysList();
     void sidewaysListBackAndForth();
+    void sidewaysListExactHeldPress();
     void sidewaysListVerticalSwipe_data();
     void sidewaysListVerticalSwipe();
     void sidewaysListAtItsEnd();
@@ -1896,6 +1899,59 @@ void PressThroughTest::sidewaysList()
     p = touchDrag(onButton(5), QPoint(0, -10), 10);
     QVERIFY(dragging(m_scroller));
     touchRelease(p);
+}
+
+// The same list on exact positions (iOS, TouchPrecision), the press held: on the move that
+// passes the slop sideways the scroller sends the held press, then that move goes to the list
+// at its own exact position, not at the press's (a replayed press is no new touch, 0042).
+// The list follows as far as on whole points.
+void PressThroughTest::sidewaysListExactHeldPress()
+{
+    QQuickItem *strip = addStrip();
+    QVERIFY(strip);
+    const auto swipe = [&](bool exact) {
+        QQmlProperty::write(strip, "contentX", 0);
+        ulong ms = exact ? 1'500'000'000 : 0;
+        // as Qt's iOS plugin delivers it, at whole points, with the exact one recorded
+        const auto touch = [&](QPointF at, QEventPoint::State state) {
+            ms += 8;
+            TouchPrecision::instance()->record(ms, at, double(ms));
+            QWindowSystemInterface::TouchPoint point;
+            point.id = 0;
+            point.state = state;
+            point.area = QRectF(m_view->mapToGlobal(QPointF(at.toPoint())), QSizeF(0, 0));
+            QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+                    m_view.get(), ms, m_touch, { point });
+        };
+        QPointF p(350.3, 150.4);
+        if (exact)
+            touch(p, QEventPoint::State::Pressed);
+        else
+            touchPress(p.toPoint());
+        for (int i = 0; i < 8; ++i) {
+            QTest::qWait(8);
+            p += QPointF(-10, 0);
+            if (exact)
+                touch(p, QEventPoint::State::Updated);
+            else
+                touchMove(p.toPoint());
+        }
+        const double x = contentX(strip);
+        QTest::qWait(8);
+        if (exact)
+            touch(p, QEventPoint::State::Released);
+        else
+            touchRelease(p.toPoint());
+        // -1: the touch did not end
+        return QTest::qWaitFor([&] { return !tracking(m_scroller); }) ? x : -1.0;
+    };
+    const double whole = swipe(false);
+    QTest::qWait(1500); // the list's fling ends
+    const double exact = swipe(true);
+    qInfo("sideways list, press held: contentX %.2f on whole points, %.2f exact", whole, exact);
+    QVERIFY(whole > 30);
+    QVERIFY2(std::abs(exact - whole) < 1.0, qPrintable(QString::number(exact)));
+    QCOMPARE(contentY(m_list), 0.0);
 }
 
 void PressThroughTest::sidewaysListBackAndForth()

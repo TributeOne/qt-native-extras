@@ -45,8 +45,10 @@ private slots:
     void findsTheFinger();
     void tellsFingersApart();
     void findsNothingElse();
+    void findsTheCorrectedFinger();
     void keepsTheNewest();
 
+    void scrollerGetsTheCorrectedTouch();
     void evenSteps_data();
     void evenSteps();
     void flingSpeed_data();
@@ -149,7 +151,22 @@ void ExactTouchTest::findsNothingElse()
     precision.record(1008, QPointF(100.33, 250.67), 1008.7);
     QVERIFY(!precision.find(1009, QPointF(100, 251)));
     QVERIFY(!precision.find(1008, QPointF(101, 251)));
-    QVERIFY(!precision.find(1008, QPointF(100.33, 250.67))); // not rounded: not Qt's plugin
+    QVERIFY(!precision.find(1008, QPointF(100.5, 250.5))); // neither rounded nor exact
+}
+
+// A point that the touch correction has put at its exact position: no offset left, so
+// nothing is added twice, and the exact time, which a point cannot hold (whole ms)
+void ExactTouchTest::findsTheCorrectedFinger()
+{
+    TouchPrecision precision;
+    precision.record(1008, QPointF(100.33, 250.67), 1008.7);
+    precision.record(1008, QPointF(300.5, 90.1), 1008.2);
+    const auto exact = precision.find(1008, QPointF(100.33, 250.67));
+    QVERIFY(exact);
+    QVERIFY(std::abs(exact->offset.x()) < 1e-9);
+    QVERIFY(std::abs(exact->offset.y()) < 1e-9);
+    QCOMPARE(exact->timestamp, 1008.7);
+    QCOMPARE(precision.find(1008, QPointF(300.5, 90.1))->timestamp, 1008.2);
 }
 
 void ExactTouchTest::keepsTheNewest()
@@ -159,6 +176,22 @@ void ExactTouchTest::keepsTheNewest()
         precision.record(1000 + i, QPointF(10.2, 20.2), 1000.5 + i);
     QVERIFY(!precision.find(1000, QPointF(10, 20)));
     QCOMPARE(precision.find(1199, QPointF(10, 20))->timestamp, 1199.5);
+}
+
+// The touch correction puts the exact position into the event before the scroller sees it
+// (TouchPrecision's filter runs ahead of the scroller's window filter): the scroller finds
+// the corrected point with no offset left and its exact time, so its slops, offsets and
+// samples are all on the exact position, the one the content's items get too
+void ExactTouchTest::scrollerGetsTheCorrectedTouch()
+{
+    const QList<Sample> samples = way(300, 3);
+    send(samples[0], QEventPoint::State::Pressed, true);
+    send(samples[1], QEventPoint::State::Updated, true);
+    const QPointF scene = m_view->contentItem()->mapToScene(samples[1].position);
+    QVERIFY(QLineF(m_s->m_touch.lastScene, scene).length() < 1e-6);
+    QCOMPARE(m_s->m_touch.lastTimestamp, samples[1].timestamp);
+    QVERIFY(QLineF(m_s->m_touch.downScene, samples[0].position).length() < 1e-6);
+    send(samples[1], QEventPoint::State::Released, true);
 }
 
 void ExactTouchTest::evenSteps_data()

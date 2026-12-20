@@ -3,6 +3,7 @@
 #include "heldpresses_p.h"
 
 #include "platformscroller.h"
+#include "touchprecision_p.h"
 
 #include <QCoreApplication>
 #include <QQuickItem>
@@ -38,6 +39,8 @@ HeldPresses::HeldPresses(QQuickItem *area) : QObject(area), m_area(area)
     // and so asked first. While the window has a Drawer or an open popup it delivers touches and
     // presses itself and keeps them (QQuickOverlay::eventFilter, Qt 6.11.3).
     QCoreApplication::instance()->installEventFilter(this);
+    // the exact positions go into the touch before this filter sees it
+    TouchPrecision::instance()->start();
     connect(area, &QQuickItem::windowChanged, this, &HeldPresses::watch);
     watch(area->window());
 }
