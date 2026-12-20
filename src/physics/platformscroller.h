@@ -132,6 +132,39 @@ class WindowPointerFilter;
 //   while also passing the control's threshold (a diagonal swipe), the list wins here;
 //   Flutter's control would win with its deeper horizontal recognizer.
 //
+//   An item that starts a sideways drag of its own (a row swiped sideways to reveal actions)
+//   is marked with the attached property PlatformScroller.sidewaysDrag as well:
+//
+//       Item {                               // the row, which drags itself sideways
+//           PlatformScroller.pressAtOnce: true
+//           PlatformScroller.sidewaysDrag: true
+//       }
+//
+//   A press inside it makes it a sideways member of the arena, like the horizontal drag
+//   recognizer it would have in Flutter. Without the mark the tap gives up on the travel's
+//   length, so a slow swipe that drifts by a point as it reaches 18 lp sideways leaves the
+//   vertical drag as the last member, and it wins a move before the row passes its slop.
+//   With it the row leaves the arena on the move whose sideways travel passes 18 lp, the one
+//   on which it starts its drag; the vertical drag, then the last member, waits for its
+//   answer. The row's contract: it takes the press, so that it is the touch's exclusive
+//   grabber, and sets keepTouchGrab (or keepMouseGrab) on a later move, once its own
+//   threshold is passed; it gets the touch on the first move that finds the grab kept. The
+//   wait goes on over as many moves as it takes (a row that decides a frame late, or that
+//   Qt Quick's touch compression gives every other move), until the vertical travel passes
+//   18 lp: then the vertical drag takes the touch and the row is canceled, so a row that
+//   refuses (a side it has nothing to reveal on) leaves no touch to nobody; at a release
+//   before that the row is canceled without a click. The vertical drag wins a tie (a move
+//   that passes 18 lp both ways, a diagonal at 45 degrees), as without the mark. The item
+//   counts as for pressAtOnce. With the mark alone the press is held as usual, and goes to
+//   the row first once its travel passes the slop, where the row is alone with the
+//   vertical drag (not inside a PageScroller, in the edge strip or beside a drag contender:
+//   there it waits for the press timeout). A release before either axis passed 18 lp, after
+//   the tap gave up on the travel's length, goes to the drag as without the mark (no click).
+//   A press that the row holds back itself and sends to the window again (a replay,
+//   TouchPrecision::isReplay) goes to the content with no arena and no hold; touches that a
+//   host forwards (QQuickWidget) are followed as any. No effect on a mouse or a stylus that
+//   comes as a mouse event. See docs/decisions/0043.
+//
 //   A Flickable in the content that can scroll sideways (a horizontal ListView, the bar of
 //   tabs that do not fit) needs no mark: it competes like the horizontal recognizer it has in
 //   Flutter. Once the finger has travelled 18 lp sideways, the press goes to the content and the
@@ -370,7 +403,7 @@ private slots:
 private:
     // tests/auto (physicstest.cpp, routetest.cpp, pressthroughtest.cpp, trackpadtest.cpp,
     // topedgetest.cpp, scrollerlifetimetest.cpp, shortcontenttest.cpp,
-    // exacttouchtest.cpp); not part of the library
+    // exacttouchtest.cpp, swiperowtest.cpp); not part of the library
     friend class PhysicsTest;
     friend class RouteTest;
     friend class PressThroughTest;
@@ -380,6 +413,7 @@ private:
     friend class ShortContentTest;
     friend class ExactTouchTest;
     friend class FlingStartTest;
+    friend class SwipeRowTest;
     friend class EditMenuTest;
     friend class PullTest;
     friend class PressCatcher;
@@ -510,6 +544,9 @@ private:
     // counts for this scroller, or in a text input in the target (TextInput, TextEdit and what
     // derives from them)
     bool pressesAtOnce(QPointF scenePos) const;
+    // a touch press at scenePos lies in a marked item (PlatformScroller.sidewaysDrag) that
+    // counts for this scroller
+    bool dragsSidewaysAt(QPointF scenePos) const;
     // whether anything could take a press at scenePos besides the drag: an item or a pointer
     // handler in the target, or a rival around it (see the class comment)
     bool pressIsContested(QPointF scenePos) const;
@@ -543,6 +580,7 @@ private:
     QPointer<QQuickWindow> m_filterWindow;        // the window whose pointer events are followed
     PressCatcher *m_catcher = nullptr;
     std::unique_ptr<QPointerEvent> m_pendingPress; // copy of a touch press before delivery
+    bool m_replayedPress = false; // the touch press on its way is one sent again (eventFilter)
     std::unique_ptr<QPointerEvent> m_heldPress;    // the press held for the press timeout
     QBasicTimer m_pressTimer;
     bool m_indicatorsActive = false;
@@ -636,6 +674,10 @@ private:
         double lastTimestamp = 0;
         bool tap = false, edge = false;    // competing recognizers still in the arena
         bool sideways = false;             // the same: a list in the content, see there
+        bool sidewaysRow = false;          // the sideways member is a marked row only
+                                           // (PlatformScroller.sidewaysDrag)
+        bool rowAnswer = false;            // its travel passed the slop: the drag waits for it
+                                           // to keep its grab, until the vertical slop
         bool pages = false;                // the same: a PageScroller around the target
         bool refused = false;              // the content cannot be dragged: no vertical drag
         bool stripOnly = false;            // in the edge strip outside this item: edge drag only
@@ -663,15 +705,16 @@ private:
     int m_testEdgeStarts = 0;
 };
 
-// PlatformScroller.pressAtOnce of any item: see the class comment of PlatformScroller.
+// PlatformScroller.pressAtOnce and PlatformScroller.sidewaysDrag of any item: see the class
+// comment of PlatformScroller.
 //
 // The marked items are kept in one list for all scrollers, not with the scroller of each:
 // an item does not know its scroller (one may be created, retargeted or moved later, and
 // an item may be reparented), while a scroller can check at a press whether its target is
 // an ancestor of a marked item. That check runs only on a finger's press that reaches a
 // scroller in the pressThrough mode, over the few items that are marked (the drag handles
-// of the rows a list has created). An item leaves the list when its pressAtOnce turns
-// false or it is destroyed (the attached object is its child), so the list holds no
+// of the rows a list has created). An item leaves the list when its mark turns false or it
+// is destroyed (the attached object is its child), so the list holds no
 // dangling pointer when a ListView destroys a row.
 class PlatformScrollerAttached : public QObject
 {
@@ -686,16 +729,27 @@ class PlatformScrollerAttached : public QObject
     // plain child or sibling filling the handle. Stacking is not checked.
     Q_PROPERTY(bool pressAtOnce READ pressAtOnce WRITE setPressAtOnce NOTIFY pressAtOnceChanged
                        FINAL)
+    // this item starts a sideways drag of its own (a row swiped sideways): a finger's press
+    // inside it makes it a sideways member of the arena of a scroller in the pressThrough
+    // mode whose target contains it, as a list in the content that scrolls sideways is. The
+    // scroller checks the item as for pressAtOnce: visible, enabled, inside its target, the
+    // press inside it. See the class comment of PlatformScroller and docs/decisions/0043.
+    Q_PROPERTY(bool sidewaysDrag READ sidewaysDrag WRITE setSidewaysDrag
+                       NOTIFY sidewaysDragChanged FINAL)
 
 public:
     explicit PlatformScrollerAttached(QObject *parent = nullptr);
     ~PlatformScrollerAttached() override;
 
+    QQuickItem *item() const { return m_item; }
     bool pressAtOnce() const { return m_pressAtOnce; }
     void setPressAtOnce(bool on);
+    bool sidewaysDrag() const { return m_sidewaysDrag; }
+    void setSidewaysDrag(bool on);
 
 signals:
     void pressAtOnceChanged();
+    void sidewaysDragChanged();
 
 private:
     friend class PlatformScroller;
@@ -703,9 +757,14 @@ private:
 
     // the attached objects whose pressAtOnce is true and whose attachee is an item
     static QList<PlatformScrollerAttached *> &marked();
+    // the same for sidewaysDrag
+    static QList<PlatformScrollerAttached *> &markedSideways();
+    // adds to or removes from a list of marked ones; only an item can be marked
+    void mark(QList<PlatformScrollerAttached *> &list, bool on, const char *property);
 
     QPointer<QQuickItem> m_item;
     bool m_pressAtOnce = false;
+    bool m_sidewaysDrag = false;
 };
 
 } // namespace NativeExtras

@@ -1024,8 +1024,9 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags, bo
     if (m_pressThrough) {
         m_touch.tap = !contentIgnoresPointer() && m_content
                 && (m_touch.refused || pressIsContested(scene));
-        m_touch.sideways = m_touch.tap && !m_touch.refused
-                && hasSidewaysList(m_target, scene, false);
+        const bool list = hasSidewaysList(m_target, scene, false);
+        m_touch.sideways = m_touch.tap && !m_touch.refused && (list || dragsSidewaysAt(scene));
+        m_touch.sidewaysRow = m_touch.sideways && !list;
     } else if (m_tapEnabled && !contentIgnoresPointer() && m_content) {
         const QPointF c = mapToItem(m_content, pos);
         m_touch.tap = m_content->childAt(c.x(), c.y()) != nullptr;
@@ -1142,10 +1143,34 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
     if (m_touch.refused)
         return; // no vertical drag in the arena
     // a list in the content: deeper than the vertical drag, so it wins a tie
-    if (m_touch.sideways && std::abs(travel.x()) > kTouchSlop) {
+    if (m_touch.sideways && !m_touch.sidewaysRow && std::abs(travel.x()) > kTouchSlop) {
         leaveTouch(timestamp);
         return;
     }
+    // A row that drags sideways (PlatformScroller.sidewaysDrag) starts its drag on this move,
+    // which reaches it after this filter: it leaves the arena, and the vertical drag, the last
+    // member, waits for the row's answer. The row gets the touch on the first move by which it
+    // keeps its grab (eventFilter: keepsGrab), which need not be this one's next: a row that
+    // decides a frame late, or that Qt Quick's touch compression gives every other move only,
+    // keeps it later. The wait ends when the vertical travel passes the slop: then the
+    // vertical drag takes the touch, so a row that refuses (nothing to reveal that way) does
+    // not leave it to nobody, and at the release (eventFilter). With nothing in the content
+    // holding the touch to answer, it ends on the next move. The vertical drag wins a tie,
+    // below, so a diagonal at 45 degrees goes as without the mark.
+    if (m_touch.sidewaysRow && std::abs(travel.x()) > kTouchSlop
+        && std::abs(travel.y()) <= kTouchSlop) {
+        m_touch.sideways = false;
+        m_touch.sidewaysRow = false;
+        if (!m_touch.tap && !m_touch.edge && !m_touch.pages && !m_touch.contender
+            && !m_touch.lastMemberDeferred) {
+            m_touch.lastMemberDeferred = true;
+            m_touch.rowAnswer = true; // a press still held goes to the row first (eventFilter)
+            return;
+        }
+    }
+    if (m_touch.rowAnswer && deferLastMember && std::abs(travel.y()) <= kTouchSlop)
+        return; // the row has not kept its grab yet
+    m_touch.rowAnswer = false;
     // vertical drag: only the vertical travel counts; or it is the last one left
     // (DragStartBehavior.start: the travel so far is dropped). A drag handler that watches
     // the touch is still in the arena (hasDragContender), wherever it sits.
@@ -1329,6 +1354,9 @@ void PlatformScroller::mousePressEvent(QMouseEvent *event)
         m_touch.id = m_mouseTouchId;
         m_touch.sideways = m_touch.sideways
                 && hasSidewaysList(m_target, mapToScene(event->position()), true);
+        // sidewaysDrag has no effect on a pointer that comes as a mouse (a stylus): both
+        // flags go, as for a list that a mouse cannot drag
+        m_touch.sidewaysRow = false;
         m_touch.device = event->pointingDevice();
         m_touch.filtered = true;
         // no press timeout: the press goes on to the content at once, unless the drag won at
@@ -1926,17 +1954,31 @@ bool PlatformScroller::hasSidewaysList(const QQuickItem *target, QPointF scenePo
     });
 }
 
+namespace {
+
+// a marked item (attached) that is visible, enabled, inside `target` and under scenePos
+bool marksPressAt(const QList<PlatformScrollerAttached *> &marked, const QQuickItem *target,
+                  QPointF scenePos)
+{
+    return std::any_of(marked.begin(), marked.end(), [&](const PlatformScrollerAttached *a) {
+        const QQuickItem *item = a->item();
+        // visible and enabled are the effective values (an ancestor hidden or disabled)
+        return item && item->isVisible() && item->isEnabled() && target->isAncestorOf(item)
+                && item->contains(item->mapFromScene(scenePos));
+    });
+}
+
+} // namespace
+
+bool PlatformScroller::dragsSidewaysAt(QPointF scenePos) const
+{
+    return marksPressAt(PlatformScrollerAttached::markedSideways(), m_target, scenePos);
+}
+
 bool PlatformScroller::pressesAtOnce(QPointF scenePos) const
 {
-    const QList<PlatformScrollerAttached *> &marked = PlatformScrollerAttached::marked();
-    for (const PlatformScrollerAttached *attached : marked) {
-        const QQuickItem *item = attached->m_item;
-        // visible and enabled are the effective values (an ancestor hidden or disabled)
-        if (item && item->isVisible() && item->isEnabled() && m_target->isAncestorOf(item)
-            && item->contains(item->mapFromScene(scenePos))) {
-            return true;
-        }
-    }
+    if (marksPressAt(PlatformScrollerAttached::marked(), m_target, scenePos))
+        return true;
     // text inputs need no mark
     return hasTextInputAt(m_target, scenePos);
 }
@@ -1971,6 +2013,18 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
     // the copy of the last press: still here, so this item was not hit by it
     m_pendingPress.reset();
     auto *pe = static_cast<QPointerEvent *>(event);
+    // A replayed touch event (TouchPrecision::isReplay): a press that an item in the content
+    // held back and sends again (a style's row, with the original point and timestamp), or
+    // the release that goes with it. The finger was followed when it came; the copy goes to
+    // the content as it is, with no arena of its own and no hold (pressThroughTouch), and its
+    // release ends nothing here. Read here and not in touchEvent(), for the event that the
+    // correction's filter classified. A touch that a host forwards (QQuickWidget) is no
+    // replay and is followed; a cancel never is one.
+    if (!mouse && TouchPrecision::instance()->isReplay(static_cast<QTouchEvent *>(event))) {
+        m_replayedPress = event->type() == QEvent::TouchBegin;
+        return false;
+    }
+    m_replayedPress = false;
     // a mouse event made from a touch: the touch itself is followed
     if (mouse && pe->pointingDevice()->type() == QInputDevice::DeviceType::TouchScreen)
         return false;
@@ -2043,11 +2097,11 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
             return false;
         if (m_touch.state == Touch::Dragging || m_touch.state == Touch::Edge)
             stealTouch(pe, *point);
-        else if (m_touch.state == Touch::Done && m_heldPress)
-            replayPress(); // left to a list in the content, which gets this move next
+        else if ((m_touch.state == Touch::Done || m_touch.rowAnswer) && m_heldPress)
+            replayPress(); // left to a list or a row in the content, which gets this move next
         return false;
     }
-    case QEventPoint::Released:
+    case QEventPoint::Released: {
         // a press still held reaches the content first, then this release follows it
         if (m_heldPress && !replayPress())
             return false;
@@ -2057,8 +2111,13 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
         }
         // the drag's win waited for the grabber's answer to the last move: a grabber that
         // kept its grab gets its release, any other loses the touch as it would have on
-        // that move (no click), and the drag ends at once
-        if (m_touch.state == Touch::Possible && m_touch.lastMemberDeferred
+        // that move (no click), and the drag ends at once. The same for a row marked
+        // sidewaysDrag that is still a member (neither axis past the slop) after the tap gave
+        // up on the travel's length: without the mark the vertical drag would be the last
+        // member there, waiting for the grabber's answer (no click for a diagonal nudge).
+        const bool rowStillIn = m_touch.sidewaysRow && !m_touch.tap && !m_touch.edge
+                && !m_touch.pages && !m_touch.contender;
+        if (m_touch.state == Touch::Possible && (m_touch.lastMemberDeferred || rowStillIn)
             && !keepsGrab(pe->exclusiveGrabber(*point))) {
             if (!startDrag(timestamp))
                 return false;
@@ -2066,6 +2125,7 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
         }
         pointerUp(pos, timestamp);
         return false;
+    }
     default:
         return false;
     }
@@ -2074,6 +2134,13 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
 bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
 {
     if (s_replaying) { // a replayed press goes on to the content
+        event->ignore();
+        return true;
+    }
+    if (m_replayedPress && event->type() == QEvent::TouchBegin) {
+        // a press another item replays (eventFilter): on to the content, nothing held, no
+        // arena; the touch it belongs to was followed, or left alone, when it came
+        m_replayedPress = false;
         event->ignore();
         return true;
     }
@@ -2269,6 +2336,7 @@ PlatformScrollerAttached::PlatformScrollerAttached(QObject *parent)
 PlatformScrollerAttached::~PlatformScrollerAttached()
 {
     marked().removeOne(this);
+    markedSideways().removeOne(this);
 }
 
 QList<PlatformScrollerAttached *> &PlatformScrollerAttached::marked()
@@ -2277,20 +2345,41 @@ QList<PlatformScrollerAttached *> &PlatformScrollerAttached::marked()
     return list;
 }
 
+QList<PlatformScrollerAttached *> &PlatformScrollerAttached::markedSideways()
+{
+    static QList<PlatformScrollerAttached *> list;
+    return list;
+}
+
+void PlatformScrollerAttached::mark(QList<PlatformScrollerAttached *> &list, bool on,
+                                    const char *property)
+{
+    if (!m_item) {
+        if (on)
+            qWarning("PlatformScroller.%s: only an Item can be marked", property);
+    } else if (on) {
+        list.append(this);
+    } else {
+        list.removeOne(this);
+    }
+}
+
 void PlatformScrollerAttached::setPressAtOnce(bool on)
 {
     if (on == m_pressAtOnce)
         return;
     m_pressAtOnce = on;
-    if (!m_item) {
-        if (on)
-            qWarning("PlatformScroller.pressAtOnce: only an Item can be marked");
-    } else if (on) {
-        marked().append(this);
-    } else {
-        marked().removeOne(this);
-    }
+    mark(marked(), on, "pressAtOnce");
     emit pressAtOnceChanged();
+}
+
+void PlatformScrollerAttached::setSidewaysDrag(bool on)
+{
+    if (on == m_sidewaysDrag)
+        return;
+    m_sidewaysDrag = on;
+    mark(markedSideways(), on, "sidewaysDrag");
+    emit sidewaysDragChanged();
 }
 
 } // namespace NativeExtras

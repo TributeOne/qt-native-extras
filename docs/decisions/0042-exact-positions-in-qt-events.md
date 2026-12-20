@@ -69,6 +69,8 @@ skipped every event that was not spontaneous: in such a host no touch was correc
 list scrolled, and `HeldPresses` counted no finger. A cancel is never a replay. The touches
 of the system and QTest's come through `QWindowSystemInterface` and are spontaneous.
 
+`PlatformScroller`'s window filter and `HeldPresses` read the same classification.
+
 For each point of a touch event to a `QQuickWindow` that is no replay and has a record, the
 filter sets:
 
@@ -140,9 +142,15 @@ scrollers thus keep their exact times for the velocity of a fling, and add no of
   9.8000 = 0.7 x 14, where Qt's own estimate jumps from 17 to 78 on an iPhone).
 - A replayed press changes nothing (`replayedPressChangesNothing`: nested in a move, in the
   release, in a second finger's press, at rest); a held press with records reaches a
-  sideways list (0032) at the exact move (`sidewaysListExactHeldPress` in
-  `pressthroughtest.cpp`).
-- A touch that a host forwards is real, and corrected (`forwardedTouchIsCorrected`).
+  sideways list (0032) and a row (0043) at the exact move
+  (`sidewaysListExactHeldPress` in `pressthroughtest.cpp`,
+  `sidewaysWithoutPressAtOnceExact_rowKeepsTouch`, `exactTapLiftedBeforeTimeout_*` and
+  `replayedPress_noSecondArenaNoHold` in `swiperowtest.cpp`). `PlatformScroller`'s window
+  filter and `HeldPresses` pass such copies by too: no arena and no hold of their own, no
+  finger counted twice.
+- A touch that a host forwards is real: it is corrected (`forwardedTouchIsCorrected`), the
+  scroller follows it and `HeldPresses` counts it (`forwardedTouch_listScrolls`,
+  `forwardedPressIsAFingerForThePageChange` in `swiperowtest.cpp`).
 - [0041](0041-arena-slops-on-delivered-positions.md) still holds: the scroller judges its
   slops on the positions Qt delivers, and these are now the exact ones on iOS. The scroller
   and the content's items again see the same positions, as in Flutter's arena; the travel

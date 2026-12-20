@@ -344,6 +344,8 @@ private slots:
     void pressAtOnceGoesThroughAtOnce();
     void pressAtOnceOffWaits();
     void pressAtOnceWithoutKeptGrabIsStolen();
+    void diagonalNudgeOnAButtonDoesNotClick_data();
+    void diagonalNudgeOnAButtonDoesNotClick();
     void pressAtOnceSliderFollowsFastSwipe();
     void pressAtOnceSliderLosesVerticalSwipe();
     void horizontalSwipeStealsOneMoveLater();
@@ -1663,6 +1665,47 @@ void PressThroughTest::pressAtOnceWithoutKeptGrabIsStolen()
     QCOMPARE(count(b, "clicks"), 0);
     QCOMPARE(count(b, "cancels"), 1);
     QVERIFY(contentY(m_list) > 0.0);
+}
+
+void PressThroughTest::diagonalNudgeOnAButtonDoesNotClick_data()
+{
+    QTest::addColumn<bool>("sideways");
+    QTest::addColumn<QPoint>("step");
+    for (const bool sideways : { false, true }) {
+        // travels of 21.2, 25.5 and 21.6 lp, each axis within the slop of 18
+        for (const QPoint step : { QPoint(5, 5), QPoint(6, -6), QPoint(4, 6) }) {
+            QTest::addRow("%s, 3 steps of (%d, %d)", sideways ? "sidewaysDrag" : "unmarked",
+                          step.x(), step.y())
+                    << sideways << step;
+        }
+    }
+}
+
+// A button pressed at once (pressAtOnce) that the finger slides off diagonally, by more than
+// the slop in all but by neither axis alone, and lifts: the tap gave up, so the button is
+// canceled and does not click. The same with sidewaysDrag (a swipe row that holds a button):
+// the row's sideways member is still in the arena at the lift, and the release goes to the
+// drag as for a row without the mark (0043).
+void PressThroughTest::diagonalNudgeOnAButtonDoesNotClick()
+{
+    QFETCH(bool, sideways);
+    QFETCH(QPoint, step);
+    QQuickItem *b = button(2);
+    setPressAtOnce(b, true);
+    if (sideways) {
+        QObject *attached = qmlAttachedPropertiesObject<PlatformScroller>(b);
+        QVERIFY(attached);
+        attached->setProperty("sidewaysDrag", true);
+    }
+    touchPress(onButton(2));
+    QVERIFY(pressed(b));
+    const QPoint end = touchDrag(onButton(2), step, 3);
+    QTest::qWait(8);
+    touchRelease(end);
+    qInfo("clicks %d, cancels %d", count(b, "clicks"), count(b, "cancels"));
+    QCOMPARE(count(b, "clicks"), 0);
+    QCOMPARE(count(b, "cancels"), 1);
+    QVERIFY(!tracking(m_scroller));
 }
 
 // A marked slider and a fast horizontal swipe whose first move passes the touch slop and

@@ -90,6 +90,19 @@ bool HeldPresses::eventFilter(QObject *watched, QEvent *event)
     switch (event->type()) {
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+        // the same for a touch event that another item sends again (a style's row that held
+        // the press back; TouchPrecision::isReplay): only real fingers count, also those that
+        // a host forwards (QQuickWidget)
+        if (TouchPrecision::instance()->isReplay(static_cast<QTouchEvent *>(event)))
+            return false;
+        break;
+    default:
+        break;
+    }
+    switch (event->type()) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
     case QEvent::TouchEnd: {
         const auto *touch = static_cast<QTouchEvent *>(event);
         m_device = touch->pointingDevice();

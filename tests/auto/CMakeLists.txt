@@ -261,6 +261,12 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Navigation NativeExtras::Physics
         NativeExtras::Core)
     add_test(NAME swiperow COMMAND NativeExtrasSwipeRowTest -platform offscreen)
+    # the contract of sidewaysDrag with Qt Quick's touch compression on (its default): the
+    # rows see the moves merged per frame
+    add_test(NAME swiperow-compressed COMMAND NativeExtrasSwipeRowTest -platform offscreen
+        sidewaysContract sidewaysSlowSwipeWithDrift_rowKeepsTouch
+        sidewaysFastSwipeWithDrift_rowKeepsTouch sidewaysVerticalDrag_listScrolls)
+    set_tests_properties(swiperow-compressed PROPERTIES ENVIRONMENT SWIPEROW_TOUCH_COMPRESSION=1)
 
     # When a finger is down, for the touch rate of the high refresh rate; runs on the
     # offscreen platform.

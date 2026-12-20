@@ -186,6 +186,28 @@ Things to know:
   that takes no input: the scroller only looks at where the press lies. A control with
   its own horizontal gesture in a row (a `Slider`, an item swiped sideways) needs the mark
   too; without it the list takes a fast horizontal swipe.
+- A row that is swiped sideways (to reveal actions) also gets
+  `PlatformScroller.sidewaysDrag: true`, beside `pressAtOnce`. It then competes for the finger
+  as a horizontal recognizer does in Flutter, also when the finger drifts a little vertically
+  on a slow swipe; a vertical travel that passes 18 lp first, or on the same move, still
+  scrolls the list. The row's part: it takes the press (it is the touch's exclusive grabber)
+  and, once its own sideways travel passes its threshold, sets `keepTouchGrab`. The list
+  waits for that from the move on which the sideways travel passes 18 lp, also over later
+  moves (a row that decides a frame late, or sees every other move under Qt Quick's touch
+  compression), until the vertical travel passes 18 lp: then the list takes the touch and
+  the row is canceled. A row that never keeps its grab (nothing to reveal on that side) is
+  canceled at the release, without a click, also after a short diagonal nudge. A press that
+  the row holds back and sends to the window again (same point and timestamp) goes to the
+  content as it is; touches that a host forwards (`QQuickWidget`) are followed as any. With
+  the mark alone (no `pressAtOnce`) the held press reaches the row at the slop only where the
+  row is alone with the list's drag, not inside a `PageScroller`, in the edge strip or beside
+  a drag handler. See `docs/decisions/0043-sideways-drag-rows-compete.md`.
+- Qt Quick's touch compression (on unless the app sets `QML_NO_TOUCH_COMPRESSION`) merges the
+  moves of a frame before the items see them. Marked rows (`sidewaysDrag`) wait for that;
+  every other control in a list (a `pressAtOnce` row, a `Slider`, a reorder handle) keeps
+  the scroller's one-move wait and can lose a sideways swipe to the list with compression
+  on, so set `QML_NO_TOUCH_COMPRESSION=1` before the application is made. Even a marked row
+  is canceled when a whole flick, moves and lift, falls into one frame.
 - The mouse drags neither a list nor pages, as in Flutter: it clicks, selects text and moves the
   `ScrollBar`. The wheel, a trackpad, a finger and a stylus scroll.
 - `PlatformScroller.physics` is `PlatformScroller.Platform` unless set: Android's behavior
