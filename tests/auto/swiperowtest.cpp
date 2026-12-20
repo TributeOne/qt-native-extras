@@ -7,6 +7,7 @@
 // These tests record what happens; they are no wish list. Runs offscreen.
 #include "pagenavigator.h"
 #include "platformscroller.h"
+#include "touchprecision_p.h"
 
 #include <QGuiApplication>
 #include <QPointingDevice>
@@ -17,6 +18,7 @@
 #include <QQuickView>
 #include <QStyleHints>
 #include <QTest>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <cmath>
 #include <memory>
@@ -133,10 +135,12 @@ private:
 // A page with a list of 100 swipeable rows, 60 high, scrolled by a PlatformScroller in
 // pressThrough mode (bouncing physics, as PressThroughTest::addScroller makes it). Each row
 // is marked with pressAtOnce and has a reorder handle, x 0 to 52, that keeps its finger
-// (preventStealing) and is marked too. %1 is the page's declaration of its scroller, or
-// nothing: without one, the navigator's own filter has the edge strip.
+// (preventStealing) and is marked too. With `sliders`, a row holds a marked Slider instead,
+// x 60 to 360, whose touch drag threshold is the slop. %1 is the page's declaration of its
+// scroller, or nothing: without one, the navigator's own filter has the edge strip.
 static const char *const kPage = R"(
 import QtQuick
+import QtQuick.Controls.Basic
 import NativeExtras.Physics
 import SwipeRowTest
 
@@ -145,6 +149,7 @@ Item {
 
     property int rule: SwipeRowStandIn.DragFilter
     property bool handles: true
+    property bool sliders: false
     readonly property ListView list: list
     readonly property PlatformScroller listScroller: listScroller
     %1
@@ -181,6 +186,17 @@ Item {
                 onPositionChanged: moves++
                 onCanceled: cancels++
                 onReleased: releases++
+            }
+            Loader {
+                x: 60
+                width: 300
+                height: row.height
+                active: page.sliders
+                sourceComponent: Slider {
+                    objectName: "slider"
+                    touchDragThreshold: 18
+                    PlatformScroller.pressAtOnce: true
+                }
             }
         }
     }
@@ -227,11 +243,18 @@ private slots:
     void briefKeepThenVertical();
     void slowSwipe_rowKeepsTouch_data();
     void slowSwipe_rowKeepsTouch();
+    void preciseAhead_firmOnlyRowKeepsTouch_data() { preciseAhead(); }
+    void preciseAhead_firmOnlyRowKeepsTouch();
+    void preciseAhead_sliderKeepsTouch_data() { preciseAhead(); }
+    void preciseAhead_sliderKeepsTouch();
+    void preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls_data();
+    void preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls();
 
 private:
     using Rule = SwipeRowStandIn::Rule;
     static void rules();
-    void make(bool declares, Rule rule, bool handles = true);
+    static void preciseAhead();
+    void make(bool declares, Rule rule, bool handles = true, bool sliders = false);
     SwipeRowStandIn *row(int index) const;
     QQuickItem *handle(int index) const;
     double contentY() const { return m_list->property("contentY").toDouble(); }
@@ -243,6 +266,13 @@ private:
     // the outcome of a drag of n steps from x 120 on row 2, with the row's view of it
     void diagonal(QPoint step, int n);
     static int count(const QObject *o, const char *name) { return o->property(name).toInt(); }
+    // A touch as Qt's iOS plugin delivers it, at whole points (`at`), 8 ms after the last one,
+    // while TouchPrecision holds where the finger really was: `at` plus `ahead`
+    void exactTouch(QPoint at, QPointF ahead, QEventPoint::State state);
+    // a sideways swipe by exactTouch from x 120 on row 2 to x 240: a first move of `first`,
+    // then moves of `step`; the finger is `ahead` / 2 behind at the press and as much ahead
+    // on every move, so its exact travel is always `ahead` beyond Qt's
+    void exactSwipe(int first, int step, double ahead);
     static QString describe(const SwipeRowStandIn *r);
 
     QPointingDevice *m_device = nullptr;
@@ -252,6 +282,7 @@ private:
     QQuickItem *m_second = nullptr;
     QQuickItem *m_list = nullptr;
     QObject *m_scroller = nullptr;
+    ulong m_ms = 0; // exactTouch's clock
 };
 
 void SwipeRowTest::initTestCase()
@@ -295,13 +326,15 @@ void SwipeRowTest::rules()
 }
 
 // two pages, the second one current: its back swipe strip is active
-void SwipeRowTest::make(bool declares, Rule rule, bool handles)
+void SwipeRowTest::make(bool declares, Rule rule, bool handles, bool sliders)
 {
     m_page = std::make_unique<QQmlComponent>(m_view->engine());
     const QString declaration = declares ? "property PlatformScroller scroller: listScroller" : "";
     m_page->setData(QString::fromLatin1(kPage).arg(declaration).toUtf8(),
                     QUrl("swiperowtest.qml"));
-    const QVariantMap properties { { "rule", int(rule) }, { "handles", handles } };
+    const QVariantMap properties { { "rule", int(rule) },
+                                   { "handles", handles },
+                                   { "sliders", sliders } };
     QVERIFY2(m_navigator->push(m_page.get(), properties, true), qPrintable(m_page->errorString()));
     m_second = m_navigator->push(m_page.get(), properties, true);
     QVERIFY(m_second);
@@ -735,6 +768,157 @@ void SwipeRowTest::slowSwipe_rowKeepsTouch()
     QCOMPARE(r->travel.x(), 120.0);
     QVERIFY(!listDrags);
     QCOMPARE(contentY(), 0.0);
+}
+
+// ---------------------------------------------------------------- exact positions
+
+void SwipeRowTest::preciseAhead()
+{
+    QTest::addColumn<int>("first");
+    QTest::addColumn<int>("step");
+    QTest::addColumn<double>("ahead");
+    for (const double ahead : { 0.1, 0.5, 0.9 }) {
+        // Qt's travel lands on the slop (18) itself, where the exact one passes it an event
+        // before Qt's does; with steps of 4 from 0 both pass it on the same event (20)
+        for (const auto &[first, step] : { std::pair { 1, 1 }, std::pair { 2, 2 },
+                                           std::pair { 3, 3 }, std::pair { 6, 6 },
+                                           std::pair { 2, 4 }, std::pair { 4, 4 } }) {
+            QTest::addRow("first %d, steps of %d, %.1f ahead", first, step, ahead)
+                    << first << step << ahead;
+        }
+    }
+}
+
+void SwipeRowTest::exactTouch(QPoint at, QPointF ahead, QEventPoint::State state)
+{
+    if (m_ms == 0)
+        m_ms = 1'000'000'000; // far from the clock of QTest's touches
+    m_ms += 8;
+    TouchPrecision::instance()->record(m_ms, QPointF(at) + ahead, double(m_ms));
+    QWindowSystemInterface::TouchPoint point;
+    point.id = 0;
+    point.state = state;
+    point.area = QRectF(m_view->mapToGlobal(QPointF(at)), QSizeF(0, 0));
+    QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+            m_view.get(), m_ms, m_device, { point });
+}
+
+void SwipeRowTest::exactSwipe(int first, int step, double ahead)
+{
+    const QPointF half(ahead / 2, 0);
+    QPoint p(120, 150);
+    exactTouch(p, -half, QEventPoint::State::Pressed);
+    p.rx() += first;
+    for (;;) {
+        QTest::qWait(8);
+        exactTouch(p, half, QEventPoint::State::Updated);
+        if (p.x() >= 240)
+            break;
+        p.rx() = std::min(p.x() + step, 240);
+    }
+}
+
+// On iOS Qt delivers a touch at whole points, and the scroller follows the finger's exact
+// position (TouchPrecision), up to a point ahead. A row that keeps its grab once its own
+// sideways travel, on Qt's positions, passes the slop keeps the touch, also where the exact
+// travel passes the slop an event before Qt's: the scroller's tap gives up, and its wait for
+// the row's answer is spent, on the travel the content sees.
+void SwipeRowTest::preciseAhead_firmOnlyRowKeepsTouch()
+{
+    QFETCH(int, first);
+    QFETCH(int, step);
+    QFETCH(double, ahead);
+    make(false, SwipeRowStandIn::FirmOnly);
+    SwipeRowStandIn *r = row(2);
+    exactSwipe(first, step, ahead);
+    const bool kept = r->keepTouchGrab();
+    const bool listDrags = listDragging();
+    exactTouch(QPoint(240, 150), QPointF(ahead / 2, 0), QEventPoint::State::Released);
+    qInfo().noquote() << "exact swipe:" << describe(r) << "list dragging" << listDrags;
+    QVERIFY2(kept, qPrintable(describe(r)));
+    QCOMPARE(r->cancels, 0);
+    QCOMPARE(r->releases, 1);
+    QCOMPARE(r->travel.x(), 120.0);
+    QVERIFY(!listDrags);
+    QCOMPARE(contentY(), 0.0);
+}
+
+// The same for a Slider whose touch drag threshold is the slop: it keeps its grab from the
+// move whose travel on Qt's positions passes it
+void SwipeRowTest::preciseAhead_sliderKeepsTouch()
+{
+    QFETCH(int, first);
+    QFETCH(int, step);
+    QFETCH(double, ahead);
+    make(false, SwipeRowStandIn::FirmOnly, true, true);
+    QQuickItem *slider = row(2)->findChild<QQuickItem *>(QStringLiteral("slider"));
+    QVERIFY(slider);
+    exactSwipe(first, step, ahead);
+    const bool pressed = slider->property("pressed").toBool();
+    const bool listDrags = listDragging();
+    const double value = slider->property("value").toDouble();
+    exactTouch(QPoint(240, 150), QPointF(ahead / 2, 0), QEventPoint::State::Released);
+    qInfo("exact swipe on a slider: pressed %d, value %.3f, list dragging %d", pressed, value,
+          listDrags);
+    QVERIFY(pressed);
+    QVERIFY(!listDrags);
+    QVERIFY(value > 0.5); // followed the finger: x 120 to 240 of 60 to 360
+    QCOMPARE(contentY(), 0.0);
+}
+
+void SwipeRowTest::preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls_data()
+{
+    QTest::addColumn<Rule>("rule");
+    QTest::addColumn<int>("step");
+    QTest::addColumn<double>("ahead");
+    for (const auto &[name, rule] : { std::pair { "DragFilter", SwipeRowStandIn::DragFilter },
+                                      std::pair { "FirmOnly", SwipeRowStandIn::FirmOnly } }) {
+        // the vertical travel lands on the slop itself on the move on which DragFilter keeps
+        // its grab (steps of 9: the second; of 18: the first); steps of 12 for comparison
+        for (const int step : { 9, 18, 12 }) {
+            for (const double ahead : { 0.1, 0.5, 0.9 }) {
+                QTest::addRow("%s, steps of %d, %.1f ahead", name, step, ahead)
+                        << rule << step << ahead;
+            }
+        }
+    }
+}
+
+// Moves of (step, -step) from x 120, y 330 on row 5, the exact position `ahead` beyond Qt's
+// upwards: the diagonal at 45 degrees goes to a DragFilter row and to the list with FirmOnly,
+// as without exact positions (diagonalAt45_...): the vertical drag's slop is judged on the
+// travel the row sees, too
+void SwipeRowTest::preciseAheadDiagonalAt45_dragFilterRowKeepsTouch_firmOnlyListScrolls()
+{
+    QFETCH(Rule, rule);
+    QFETCH(int, step);
+    QFETCH(double, ahead);
+    make(false, rule);
+    SwipeRowStandIn *r = row(5);
+    const QPointF half(0, -ahead / 2);
+    QPoint p(120, 330);
+    exactTouch(p, -half, QEventPoint::State::Pressed);
+    for (int i = 0; i < 6; ++i) {
+        QTest::qWait(8);
+        p += QPoint(step, -step);
+        exactTouch(p, half, QEventPoint::State::Updated);
+    }
+    const bool listDrags = listDragging();
+    QTest::qWait(60);
+    exactTouch(p, half, QEventPoint::State::Released);
+    qInfo().noquote() << "exact diagonal:" << describe(r) << "list dragging" << listDrags;
+    if (rule == SwipeRowStandIn::DragFilter) {
+        QVERIFY2(!listDrags, qPrintable(describe(r)));
+        QCOMPARE(r->cancels, 0);
+        QCOMPARE(r->moves, 6);
+        QVERIFY(r->dragging);
+        QCOMPARE(contentY(), 0.0);
+    } else {
+        QVERIFY(listDrags);
+        QCOMPARE(r->cancels, 1);
+        QVERIFY(!r->dragging);
+        QVERIFY(contentY() > 0.0);
+    }
 }
 
 } // namespace NativeExtras

@@ -984,7 +984,8 @@ PlatformScroller::Finger PlatformScroller::finger(const QEventPoint &point) cons
     return { QPointF(), double(point.timestamp()) };
 }
 
-bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags, bool contended)
+bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags, bool contended,
+                                   QPointF exact)
 {
     if (!m_target || m_touch.state != Touch::None)
         return false; // one finger at a time
@@ -999,7 +1000,8 @@ bool PlatformScroller::pointerDown(QPointF pos, double timestamp, bool drags, bo
     m_touch.down = pos;
     m_touch.lastTimestamp = timestamp;
     const QPointF scene = mapToScene(pos);
-    m_touch.downScene = m_touch.lastScene = scene;
+    m_touch.lastScene = scene;
+    m_touch.downScene = scene - exact;
     addSample(scene, timestamp);
     if (inStrip && !QQuickItem::contains(pos)) {
         // the strip outside the page (a page still sliding in): the scrollable and its
@@ -1065,7 +1067,8 @@ void PlatformScroller::startEdgeDrag(QPointF scene, double timestamp)
         emit edgeDragStarted(scene.x(), scene.y(), timestamp);
 }
 
-void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLastMember)
+void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLastMember,
+                                   QPointF exact)
 {
     if (m_touch.state == Touch::None || m_touch.state == Touch::Done)
         return;
@@ -1110,14 +1113,19 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
         m_tracker.addPosition(timestamp, pos.x(), pos.y());
         m_plainTracker.addPosition(timestamp, pos.x(), pos.y());
     }
-    m_touch.pendingX += delta.x();
-    m_touch.pendingY += delta.y();
+    // The travel before the arena decides, as the content sees it: on the positions Qt
+    // delivers, without TouchPrecision's offset. The content's items measure their own
+    // thresholds on those, and the recognizers here stand for theirs or compete with them, so
+    // the slops below are passed on the same event for both; the drag itself follows the
+    // exact position. (On the exact one the tap gave up, and the wait for the content's
+    // grabber was spent, a move before the one on which a row could see the slop passed.)
+    const QPointF travel = scene - exact - m_touch.downScene;
     // the tap (deepest, so first) gives up beyond the slop, measured as a distance
-    if (m_touch.tap && QLineF(m_touch.downScene, scene).length() > kTouchSlop)
+    if (m_touch.tap && QLineF(QPointF(), travel).length() > kTouchSlop)
         m_touch.tap = false;
     // horizontal edge drag: first in the arena, so it wins a tie with the vertical drag;
     // DragStartBehavior.start, the travel so far is dropped
-    if (m_touch.edge && std::abs(m_touch.pendingX) > kTouchSlop) {
+    if (m_touch.edge && std::abs(travel.x()) > kTouchSlop) {
         if (!m_touch.stripOnly && !rejectTouch())
             return;
         startEdgeDrag(scene, timestamp);
@@ -1126,21 +1134,21 @@ void PlatformScroller::pointerMove(QPointF pos, double timestamp, bool deferLast
     // outside the page nothing else can take it: the edge drag gives up when the vertical
     // travel passes the slop first, then the touch only runs out
     if (m_touch.stripOnly) {
-        if (std::abs(m_touch.pendingY) > kTouchSlop)
+        if (std::abs(travel.y()) > kTouchSlop)
             m_touch.edge = false;
         return;
     }
     if (m_touch.refused)
         return; // no vertical drag in the arena
     // a list in the content: deeper than the vertical drag, so it wins a tie
-    if (m_touch.sideways && std::abs(m_touch.pendingX) > kTouchSlop) {
+    if (m_touch.sideways && std::abs(travel.x()) > kTouchSlop) {
         leaveTouch(timestamp);
         return;
     }
     // vertical drag: only the vertical travel counts; or it is the last one left
     // (DragStartBehavior.start: the travel so far is dropped). A drag handler that watches
     // the touch is still in the arena (hasDragContender), wherever it sits.
-    if (std::abs(m_touch.pendingY) > kTouchSlop) {
+    if (std::abs(travel.y()) > kTouchSlop) {
         startDrag(timestamp);
     } else if (!m_touch.tap && !m_touch.edge && !m_touch.sideways && !m_touch.pages
                && !m_touch.contender) {
@@ -1254,7 +1262,8 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
         const QPointF pos = mapFromGlobal(point.globalPosition() + exact.offset);
         if (m_touch.state == Touch::None) {
             if (point.state() == QEventPoint::Pressed
-                && pointerDown(pos, exact.timestamp, true, hasDragContender(event, point))) {
+                && pointerDown(pos, exact.timestamp, true, hasDragContender(event, point),
+                               exact.offset)) {
                 m_touch.id = point.id();
                 taken = true;
             }
@@ -1264,7 +1273,7 @@ void PlatformScroller::touchEvent(QTouchEvent *event)
             continue;
         if (point.state() == QEventPoint::Updated) {
             m_touch.contender = hasDragContender(event, point);
-            pointerMove(pos, exact.timestamp);
+            pointerMove(pos, exact.timestamp, false, exact.offset);
         } else if (point.state() == QEventPoint::Released) {
             pointerUp(pos, exact.timestamp);
         }
@@ -2025,7 +2034,7 @@ bool PlatformScroller::eventFilter(QObject *watched, QEvent *event)
         }
         m_touch.contender = hasDragContender(pe, *point);
         const QPointer<PlatformScroller> self(this); // a move may delete this item (setPixels)
-        pointerMove(pos, timestamp, deferLastMember);
+        pointerMove(pos, timestamp, deferLastMember, exact.offset);
         if (!self)
             return false;
         if (m_touch.state == Touch::Dragging || m_touch.state == Touch::Edge)
@@ -2085,7 +2094,8 @@ bool PlatformScroller::pressThroughTouch(QTouchEvent *event)
     if (!QQuickItem::contains(pos))
         return false; // the edge strip outside this item: as without pressThrough
     std::unique_ptr<QPointerEvent> copy = std::move(m_pendingPress);
-    if (!pointerDown(pos, exact.timestamp, true, hasDragContender(event, *press))) {
+    if (!pointerDown(pos, exact.timestamp, true, hasDragContender(event, *press),
+                     exact.offset)) {
         // the content ignores pointers: the press stops here, the rows and what lies below
         // the list do not get it (Flutter's IgnorePointer over the page); nothing is held
         event->accept();

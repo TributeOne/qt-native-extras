@@ -247,7 +247,8 @@ if(NOT IOS AND NOT ANDROID)
     # platform.
     qt_add_executable(NativeExtrasSwipeRowTest swiperowtest.cpp)
     target_link_libraries(NativeExtrasSwipeRowTest PRIVATE
-        Qt6::Test Qt6::Quick NativeExtras::Navigation NativeExtras::Physics)
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Navigation NativeExtras::Physics
+        NativeExtras::Core)
     add_test(NAME swiperow COMMAND NativeExtrasSwipeRowTest -platform offscreen)
 
     # When a finger is down, for the touch rate of the high refresh rate; runs on the

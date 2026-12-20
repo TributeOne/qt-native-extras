@@ -392,11 +392,15 @@ private:
     // coordinates, timestamps in ms (the test mode calls these directly). pointerDown
     // returns false if the touch is not taken (contentIgnored), so it may go further down.
     // drags: whether the device may drag the content (dragsContent). contended: a drag
-    // handler watches the touch (hasDragContender)
-    bool pointerDown(QPointF pos, double timestamp, bool drags = true, bool contended = false);
+    // handler watches the touch (hasDragContender). exact: what pos holds beyond the
+    // position Qt delivered (Finger::offset); the arena's slops are judged without it, on
+    // the positions the content sees, while the drag follows pos
+    bool pointerDown(QPointF pos, double timestamp, bool drags = true, bool contended = false,
+                     QPointF exact = {});
     // deferLastMember (pressThrough): the vertical drag does not win on this move only
     // because the tap gave up; the decision falls at the touch's next event, see eventFilter
-    void pointerMove(QPointF pos, double timestamp, bool deferLastMember = false);
+    void pointerMove(QPointF pos, double timestamp, bool deferLastMember = false,
+                     QPointF exact = {});
     void pointerUp(QPointF pos, double timestamp);
     bool pointerCancel(double timestamp); // false: this item is gone (see setPixels)
     // the trackpad's drag after unpacking the wheel event's phase (the test mode calls these
@@ -627,9 +631,9 @@ private:
         enum State { None, Possible, Dragging, Edge, Done } state = None;
         int id = -1;
         QPointF down;                      // this item's coordinates (the tapped row)
-        QPointF downScene, lastScene;      // window coordinates: the page may move (a push)
+        QPointF downScene, lastScene;      // window coordinates: the page may move (a push);
+                                           // downScene as Qt delivered it (the arena's slops)
         double lastTimestamp = 0;
-        double pendingX = 0, pendingY = 0; // movement before the arena decided
         bool tap = false, edge = false;    // competing recognizers still in the arena
         bool sideways = false;             // the same: a list in the content, see there
         bool pages = false;                // the same: a PageScroller around the target
