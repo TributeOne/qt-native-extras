@@ -225,6 +225,8 @@ private slots:
     void handleHorizontalDrag_handleKeepsTouch();
     void briefKeepThenVertical_data() { rules(); }
     void briefKeepThenVertical();
+    void slowSwipe_rowKeepsTouch_data();
+    void slowSwipe_rowKeepsTouch();
 
 private:
     using Rule = SwipeRowStandIn::Rule;
@@ -686,6 +688,53 @@ void SwipeRowTest::briefKeepThenVertical()
         QVERIFY(contentY() > 0.0);
         QCOMPARE(r->cancels, 1);
     }
+}
+
+// ---------------------------------------------------------------- slow swipes
+
+void SwipeRowTest::slowSwipe_rowKeepsTouch_data()
+{
+    QTest::addColumn<Rule>("rule");
+    QTest::addColumn<int>("slopMs"); // time until the sideways travel passes the slop
+    QTest::addColumn<int>("restMs"); // the finger rests this long before it moves
+    for (const auto &[name, rule] : { std::pair { "DragFilter", SwipeRowStandIn::DragFilter },
+                                      std::pair { "FirmOnly", SwipeRowStandIn::FirmOnly } }) {
+        for (int ms : { 150, 300, 600, 1000 })
+            QTest::addRow("%s %d ms", name, ms) << rule << ms << 0;
+        QTest::addRow("%s rest 300 ms, then 150 ms", name) << rule << 150 << 300;
+    }
+}
+
+// A finger that moves sideways slowly: 1 px per move, real waits between the moves, so that
+// the travel passes the slop (19 px) after slopMs; then on to 120 px. The row must keep it.
+void SwipeRowTest::slowSwipe_rowKeepsTouch()
+{
+    QFETCH(Rule, rule);
+    QFETCH(int, slopMs);
+    QFETCH(int, restMs);
+    make(false, rule);
+    SwipeRowStandIn *r = row(2);
+    const QPoint start(120, 150);
+    press(start);
+    if (restMs > 0)
+        QTest::qWait(restMs);
+    const int gap = slopMs / 19;
+    QPoint p = start;
+    for (int i = 0; i < 120; ++i) {
+        QTest::qWait(i < 19 ? gap : 8);
+        p += QPoint(1, 0);
+        QTest::touchEvent(m_view.get(), m_device).move(0, p);
+    }
+    const bool kept = r->keepTouchGrab();
+    const bool listDrags = listDragging();
+    release(p);
+    qInfo().noquote() << "slow swipe:" << describe(r) << "list dragging" << listDrags;
+    QVERIFY2(kept, qPrintable(describe(r)));
+    QCOMPARE(r->cancels, 0);
+    QCOMPARE(r->moves, 120);
+    QCOMPARE(r->travel.x(), 120.0);
+    QVERIFY(!listDrags);
+    QCOMPARE(contentY(), 0.0);
 }
 
 } // namespace NativeExtras
