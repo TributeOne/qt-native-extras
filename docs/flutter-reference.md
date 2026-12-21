@@ -1081,3 +1081,29 @@ Flutter on macOS uses the fast rate for a finger, too; the port does so only for
 Deliberate deviation in the port: once the way is decided (the finger has lifted, or `goTo()` runs), a finger on the page the pages go to is not caught by them. It competes as on resting pages: its tap reaches the page's row while the pages go on, and 18 lp sideways it takes the pages again, from where they are (the travel so far is dropped, as at rest). A finger on the page they leave holds them, as in Flutter. Measured in `NativeExtrasPageScrollerTest` at a device pixel ratio of 3 (offscreen, a swipe of 150 lp in 200 ms): Flutter's spring is done 800 ms after the lift, while the pages are within 1 lp of their place from about 680 ms; until then a tap on the new page did nothing but hold the pages, which then set out again, so the rest came at about 930 ms. Now the tap counts at every moment of the way, and the pages rest at 800 ms as before; their curves are unchanged (`PageScroller::onDecidedPage`; `tapOnTheDecidedPage`, `tapOnTheDecidedPageOfGoTo`, `decidedPageTakenAgain` and `mouseOnTheDecidedPage`).
 
 `NativeExtrasPageScrollerTest` has Flutter's positions for 11 moves of a finger on iOS and on Android, 5 of a trackpad on macOS and a tap on a tab, each with the frames after it; the port meets them to 0.0015 lp. They were read with a widget test that moves a `TabBarView` of three lists and logs the position after every event and every frame of 16 ms.
+
+## 20. The system's text size on iOS: textScaleFactor
+
+Unlike the sections above, this one comes from the Flutter **engine**, not the framework:
+`engine/src/flutter/shell/platform/darwin/ios/framework/Source/FlutterViewController.mm`,
+`- (CGFloat)textScaleFactor`, lines 2288-2345 at tag `3.41.7` (the same checkout; online at
+`https://raw.githubusercontent.com/flutter/flutter/3.41.7/engine/src/flutter/shell/platform/darwin/ios/framework/Source/FlutterViewController.mm`).
+The engine sends the factor to the framework in its settings message (`textScaleFactor`,
+:2279), where it becomes the `MediaQuery`'s text scale (`MediaQueryData.fromView`:
+`SystemTextScaler`; `MediaQueryData.textScaleFactor` is its deprecated getter).
+
+- It reads `UIApplication.preferredContentSizeCategory`. In an app extension, which has no
+  `sharedApplication`, it returns 1.0 (`FlutterSharedApplication.application` is nil there:
+  `FlutterSharedApplication.mm:16-31`, the `NSExtension` key of the main bundle's Info.plist).
+- Body sizes per step, "approximating Apple's typography guidelines" (:2299-2314): extra small
+  14, small 15, medium 16, large 17, extra large 19, extra extra large 21, extra extra extra
+  large 23; accessibility medium 28, large 33, extra large 40, extra extra large 47, extra
+  extra extra large 53.
+- The factor is the step's size over 17, the size of large, the default (:2316-2341); any
+  other value, `UIContentSizeCategoryUnspecified` among them, gives 1.0 (:2342-2344).
+- Linear, no limit, and no check whether the app wants the accessibility sizes.
+
+Port: `src/text/textscale_p.h` (the table), `src/text/textscale_ios.mm` (UIKit's steps and the
+app extension check). `NativeExtrasTextScaleTest` checks the twelve factors against these
+literal numbers. There is no reference script in `tools/` for it: the table is constant, with
+nothing to simulate ([decision 0044](decisions/0044-system-text-size-as-a-factor.md)).

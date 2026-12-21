@@ -21,3 +21,26 @@ In the box below the field ("Drag in this box"):
 - [ ] Lifting the finger hides the loupe with the system's animation.
 - [ ] "Sweep the loupe" moves the loupe without a finger: the status line counts the moves, but no loupe is expected on the screen (UIKit shows it only under a touch).
 - [ ] Look of the loupe: as over a text field of the system (size, place above the finger); note the iOS version (glass on iOS 26).
+
+## Text size
+
+At the top of the Text page: the line "Text size: ..." and the sample text below it. Change the
+size in Settings > Display & Brightness > Text Size and come back to the app each time without
+restarting it.
+
+- [ ] Walk the slider through its seven steps, from the left end to the right; after each one the line reads, in this order:
+  - [ ] `extraSmall, factor 0.824`
+  - [ ] `small, factor 0.882`
+  - [ ] `medium, factor 0.941`
+  - [ ] `large, factor 1.000` (the system's default)
+  - [ ] `extraLarge, factor 1.118`
+  - [ ] `extraExtraLarge, factor 1.235`
+  - [ ] `extraExtraExtraLarge, factor 1.353`
+- [ ] The sample text grows and shrinks with each step ("Sample at ... px" is 17 times the factor).
+- [ ] Set the text size back to the default: `large, factor 1.000` again. Note the iOS version.
+
+The five accessibility steps (`accessibilityMedium` 1.647 to `accessibilityExtraExtraExtraLarge`
+3.118) stay unchecked by this walk. To check them, turn on Settings > Accessibility > Display &
+Text Size > Larger Text > Larger Accessibility Sizes and move that slider beyond the seven steps
+above; at its right end the line reads `accessibilityExtraExtraExtraLarge, factor 3.118` and is
+still on the screen. Note which of them were checked.

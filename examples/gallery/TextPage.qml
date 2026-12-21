@@ -14,6 +14,7 @@ import NativeExtras.Text
 // drawn by Qt. The clock and the bar change every frame, so the loupe shows whether it
 // magnifies Qt's frames as they come. The sweep button moves the loupe without a finger: the
 // system shows it only while a touch drives it, so the sweep shows whether that still holds.
+// At the top, the system's text size as TextScale reads it, and a text sized by its factor.
 Item {
     id: page
 
@@ -109,7 +110,30 @@ Item {
         anchors.rightMargin: 16
         spacing: 12
 
+        // The system's text size: on iOS it changes with Settings > Display & Brightness >
+        // Text Size (or the accessibility sizes) while the app runs. At the top, so that it stays
+        // on the screen at the largest sizes, where the page grows beyond it (it does not scroll:
+        // the loupe box below takes its drags as they come).
+        Label {
+            objectName: "textScaleState"
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Text size: %1, factor %2")
+                  .arg(TextScale.category.length > 0 ? TextScale.category : qsTr("unknown"))
+                  .arg(TextScale.factor.toFixed(3))
+        }
+        Text {
+            objectName: "textScaleSample"
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: palette.text
+            // the body size of the default step, 17, times the factor
+            font.pixelSize: 17 * TextScale.factor
+            text: qsTr("Sample at %1 px").arg((17 * TextScale.factor).toFixed(1))
+        }
+
         Rectangle {
+            Layout.topMargin: 4
             Layout.fillWidth: true
             Layout.preferredHeight: 120
             color: "transparent"

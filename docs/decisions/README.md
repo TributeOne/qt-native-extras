@@ -49,6 +49,7 @@ before changing it.
 | [0041](0041-arena-slops-on-delivered-positions.md) | The arena's slops are judged on the positions Qt delivers |
 | [0042](0042-exact-positions-in-qt-events.md) | Qt's touch events carry the exact positions |
 | [0043](0043-sideways-drag-rows-compete.md) | Rows that drag sideways compete for the finger when marked |
+| [0044](0044-system-text-size-as-a-factor.md) | The system's text size is a factor in `NativeExtras.Text` |
 
 ## Adding a record
 

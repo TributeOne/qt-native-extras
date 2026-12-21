@@ -43,8 +43,16 @@ it, with a header saying so:
 `src/core/refreshrate_ios.mm` follows the same engine in how it keeps touches at the
 display's rate (`FlutterViewController.mm`, touch events rate correction).
 
+The system's text size follows the engine at version 3.41.7: the factor its iOS embedding
+derives from Dynamic Type (`FlutterViewController.mm`, `textScaleFactor`, lines 2288-2345) and
+how it tells an app extension (`FlutterSharedApplication.mm`, lines 16-31). Derived from it,
+with a header saying so:
+
+- `src/text/textscale_p.h` (the table of body sizes)
+- `src/text/textscale_ios.mm` (UIKit's steps and the app extension check)
+
 The engine carries the same license with the copyright line "Copyright 2013 The Flutter
-Authors. All rights reserved." These files also hold a port of the engine's
+Authors. All rights reserved." The keyboard's files also hold a port of the engine's
 `third_party/spring_animation`, see the next section.
 
 Flutter is distributed under the following license:

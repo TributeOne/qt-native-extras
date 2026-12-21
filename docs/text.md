@@ -1,14 +1,20 @@
-# Text selection (`NativeExtras.Text`)
+# Text (`NativeExtras.Text`)
 
-The system's own parts for a text selection that the app draws itself in Qt Quick: a style
-that turns Qt's own edit menu and handles off (`Qt::ImhNoEditMenu | Qt::ImhNoTextHandles`) and
-draws its handles, but wants the system's menu over the selection
-([decision 0040](decisions/0040-system-edit-menu-for-qt-text.md)).
+The system's own parts for text in Qt Quick:
+
+- for a text selection that the app draws itself: a style that turns Qt's own edit menu and
+  handles off (`Qt::ImhNoEditMenu | Qt::ImhNoTextHandles`) and draws its handles, but wants the
+  system's menu over the selection ([decision 0040](decisions/0040-system-edit-menu-for-qt-text.md)):
+  `TextEditMenu` and `TextLoupe`;
+- the text size the user chose in the system's settings, as a factor for the sizes an app or a
+  style sets itself ([decision 0044](decisions/0044-system-text-size-as-a-factor.md)):
+  `TextScale`.
 
 Status: new. The interfaces are covered by automated tests against recording backends
-(`tests/auto/texteditmenutest.cpp`, `tests/auto/textloupetest.cpp`). Neither the menu nor the
-loupe has been run on a device yet (`tests/manual/text.md`); for the loupe that run decides
-whether the system's loupe can show Qt's content.
+(`tests/auto/texteditmenutest.cpp`, `tests/auto/textloupetest.cpp`); `TextScale`'s table and
+change signals by `tests/auto/textscaletest.cpp`. None of them has been run on a device yet
+(`tests/manual/text.md`); for the loupe that run decides whether the system's loupe can show
+Qt's content.
 
 ## TextEditMenu
 
@@ -127,3 +133,56 @@ handle", and tracking the caret needs a valid rect):
 - UIKit shows the loupe only while a touch drives it: begun and moved without a finger on the
   screen (the gallery's sweep button), the session is active but nothing appears. Handle drags
   and long presses always have one.
+
+## TextScale
+
+`TextScale` (a singleton) gives the text size the user chose in the system's settings as a
+factor, as Flutter does with `MediaQuery.textScaleFactor`: an app or a style multiplies the
+pixel sizes it sets itself, and they follow the setting while the app runs.
+
+```qml
+import NativeExtras.Text
+
+Text { font.pixelSize: 17 * TextScale.factor }
+```
+
+| Property | |
+|---|---|
+| `factor` | The system's text size relative to its default. On iOS the Flutter engine's table (below); 1.0 for a step the table does not know, in an app extension and on every other platform |
+| `category` | The system's step: `"extraSmall"`, `"small"`, `"medium"`, `"large"` (the default), `"extraLarge"`, `"extraExtraLarge"`, `"extraExtraExtraLarge"`, `"accessibilityMedium"`, `"accessibilityLarge"`, `"accessibilityExtraLarge"`, `"accessibilityExtraExtraLarge"`, `"accessibilityExtraExtraExtraLarge"`. Empty when unknown or not on iOS |
+
+Both are read-only and change together; each signal comes only when its value changed.
+
+On iOS the step is Dynamic Type, `UIApplication.preferredContentSizeCategory`, read when a
+`TextScale` is created and again at every `UIContentSizeCategoryDidChangeNotification`. The
+factor is the Flutter engine's (3.41.7, `FlutterViewController.mm` `textScaleFactor`): the
+size of body text at the step over 17, its size at the default step `"large"`:
+
+| Step | Body size | `factor` |
+|---|---|---|
+| extraSmall | 14 | 0.824 |
+| small | 15 | 0.882 |
+| medium | 16 | 0.941 |
+| large | 17 | 1.0 |
+| extraLarge | 19 | 1.118 |
+| extraExtraLarge | 21 | 1.235 |
+| extraExtraExtraLarge | 23 | 1.353 |
+| accessibilityMedium | 28 | 1.647 |
+| accessibilityLarge | 33 | 1.941 |
+| accessibilityExtraLarge | 40 | 2.353 |
+| accessibilityExtraExtraLarge | 47 | 2.765 |
+| accessibilityExtraExtraExtraLarge | 53 | 3.118 |
+
+As in Flutter the factor is linear in the body size, has no upper limit, and the accessibility
+steps count whether or not the app asks for them. In an app extension, which has no
+`UIApplication.sharedApplication`, the toolkit reads nothing and the factor stays at 1.0 (it
+tells an extension by the `NSExtension` key of its Info.plist, as Flutter does). On the other
+platforms there is no setting to follow: `category` is empty and `factor` 1.0.
+
+QML makes one singleton per engine; every one of them follows the setting.
+
+Qt's own theme fonts already follow Dynamic Type on iOS when an app sets no font: Qt maps them
+to UIKit's text styles (`qcoretextfontdatabase.mm`, body text to `UIFontTextStyleBody`) and
+builds its font database again at `UIContentSizeCategoryDidChangeNotification`
+(`qiostheme.mm`). `factor` is meant for the pixel sizes an app or a style sets itself;
+applied on top of Qt's default font it would scale twice.
