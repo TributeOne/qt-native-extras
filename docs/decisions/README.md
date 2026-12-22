@@ -51,6 +51,7 @@ before changing it.
 | [0043](0043-sideways-drag-rows-compete.md) | Rows that drag sideways compete for the finger when marked |
 | [0044](0044-system-text-size-as-a-factor.md) | The system's text size is a factor in `NativeExtras.Text` |
 | [0045](0045-frame-time-from-the-display-link.md) | The frame clock takes its time from Qt's display link on iOS |
+| [0046](0046-interactive-render-thread.md) | Qt Quick's render thread in the main thread's scheduling class on iOS and macOS |
 
 ## Adding a record
 

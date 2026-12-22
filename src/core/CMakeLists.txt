@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# NativeExtras.Core: the frame clock the other modules animate on, frame measurement, and
-# the opt-in request for the display's high refresh rate.
+# NativeExtras.Core: the frame clock the other modules animate on, frame measurement, the
+# opt-in request for the display's high refresh rate and the opt-in interactive render thread.
 # touchactivity.cpp and composedlayers.cpp have no user but refreshrate_ios.mm and their
 # tests.
 if(IOS)
@@ -10,6 +10,13 @@ else()
     set(platform_sources frameclock_stub.cpp framelog_stub.cpp refreshrate_stub.cpp
         touchprecision_stub.cpp)
 endif()
+# Qt's QThread::setServiceLevel() reaches the scheduling class on iOS and macOS; on Windows it
+# means something else (renderthread_stub.cpp)
+if(APPLE)
+    list(APPEND platform_sources renderthread_apple.cpp)
+else()
+    list(APPEND platform_sources renderthread_stub.cpp)
+endif()
 
 # QMutableEventPoint and QPointingDevicePrivate: TouchPrecision corrects the points of the
 # touch events (touchprecision.cpp)
@@ -18,6 +25,7 @@ find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 nativeextras_add_module(Core
     SOURCES frameclock.h frameclock_p.h frameclock.cpp framelog.h framelog.cpp framelog_p.h
         refreshrate.h
+        renderthread.h renderthread_p.h renderthread.cpp
         composedlayers_p.h composedlayers.cpp
         keyboardfirst_p.h keyboardfirst.cpp
         touchactivity_p.h touchactivity.cpp

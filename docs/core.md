@@ -1,7 +1,7 @@
 # Core (`NativeExtras.Core`)
 
-What the other modules share, and two things an app can use directly: the frame log and
-the request for the display's high refresh rate.
+What the other modules share, and three things an app can use directly: the frame log, the
+request for the display's high refresh rate and the interactive render thread.
 
 - `FrameClock` (C++, `frameclock.h`): one tick per rendered frame with a sub-millisecond
   frame time. On iOS with the high refresh rate enabled it is the target time of Qt's display
@@ -12,6 +12,8 @@ the request for the display's high refresh rate.
 - `FrameLog` (QML singleton): the frame rate of the frames that were actually rendered.
 - `NativeExtras::setHighRefreshRateEnabled()` (C++, `refreshrate.h`): 120 Hz on ProMotion
   devices.
+- `NativeExtras::setInteractiveRenderThreadEnabled()` (C++, `renderthread.h`): Qt Quick's
+  render thread in the main thread's scheduling class on iOS and macOS.
 
 ## High refresh rate
 
@@ -85,6 +87,56 @@ alpha channel is left as it is. See
 **With the keyboard.** The same can happen when the keyboard comes or goes while a page moves.
 The layers are therefore not opaque for 1.1 s from each such moment either, at the same price.
 See [decision 0031](decisions/0031-composed-layers-with-the-keyboard.md).
+
+## Interactive render thread
+
+Qt Quick's threaded render loop, the one it uses on iOS and macOS, starts each window's render
+thread without a quality-of-service class. The thread then runs in the default class, while
+the main thread that prepares its frames runs as user-interactive. Under load the render
+thread is the one that waits. An app that wants it in the main thread's class says so, once,
+in `main()`, beside the high refresh rate:
+
+```cpp
+#include "refreshrate.h"
+#include "renderthread.h"
+
+int main(int argc, char *argv[])
+{
+    NativeExtras::setHighRefreshRateEnabled(true);
+    NativeExtras::setInteractiveRenderThreadEnabled(true);
+    QGuiApplication app(argc, argv);
+    ...
+}
+```
+
+Measured on an iPhone at 120 Hz, 12 alternating runs of 275 s of list movement per setting,
+without and with: refreshes lost 6 and 0, frames rendered for longer than 1.5 refreshes 6
+and 0, late ticks 12 and 5, hitches at speed 18 and 5.
+
+Rules:
+
+- **Off by default.** Linking a module changes no thread's class.
+- **Before or after the `QGuiApplication`**, from the main thread. Called first it waits for
+  the application object.
+- **Every window, every render thread.** Each `QQuickWindow` with a platform surface, also
+  one made later, raises its render thread at that thread's first frame with Qt's own
+  `QThread::setServiceLevel(QThread::QualityOfService::High)`, which Qt maps to
+  `QOS_CLASS_USER_INTERACTIVE`. A render thread that Qt makes anew, after a window was hidden
+  and shown, is raised again.
+- **Not the main thread.** Under the basic render loop, which renders on the main thread,
+  nothing changes.
+- **Never lower, never above the main thread.** User-interactive is the highest class and the
+  main thread's own.
+- **A choice made at start.** Disabling stops the raising from then on; a raised thread keeps
+  its class until it ends.
+- **Other platforms**: the function does nothing and
+  `isInteractiveRenderThreadEnabled()` returns `false`. (Qt's call does nothing on Linux and
+  Android; on Windows it turns off the power throttling of the thread, which the toolkit
+  leaves alone.)
+
+On macOS the class was read back on a render thread in a test (21, the default, without; 33,
+user-interactive, with); whether frames gain from it there was not measured. See
+[decision 0046](decisions/0046-interactive-render-thread.md).
 
 ## FrameLog
 

@@ -89,7 +89,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 
 | QML module | Link target | What it has |
 |---|---|---|
-| `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames) and `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks). See [docs/core.md](docs/core.md) |
+| `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames), `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks) and `setInteractiveRenderThreadEnabled()` (C++: Qt Quick's render thread in the main thread's scheduling class on iOS and macOS, off unless the app asks). See [docs/core.md](docs/core.md) |
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `PlatformScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping`. `PageScroller`: turns pages that lie side by side, a port of Flutter's `TabBarView` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute`; on Android by default with Android's transition and its predictive back transition, a port of Flutter's `MaterialPageRoute` there (`pageTransition` selects either) |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. `Keyboard`: the software keyboard as an inset of the window. See [docs/shell.md](docs/shell.md) |
@@ -278,6 +278,9 @@ Things to know:
   (`refreshrate.h`, `NativeExtras::Core`) in `main()` before the `QGuiApplication` is
   constructed, and on iPhone add `CADisableMinimumFrameDurationOnPhone` to the app's
   `Info.plist`. See [docs/core.md](docs/core.md).
+- Qt Quick's render thread in the main thread's scheduling class on iOS and macOS is opt-in,
+  too: call `NativeExtras::setInteractiveRenderThreadEnabled(true)` (`renderthread.h`,
+  `NativeExtras::Core`) in `main()`. See [docs/core.md](docs/core.md#interactive-render-thread).
 - iOS: use CMake's Xcode generator. The iOS backends are Objective-C++ and Swift; a
   project that adds this one with `add_subdirectory()` should call
   `enable_language(OBJCXX Swift)` in its top-level `CMakeLists.txt`.

@@ -2,7 +2,7 @@
 # The automated tests: the host app of the comparison tests, and the Qt Test programs of
 # the media session, the audio session, the background task, the scroller's presses, its
 # trackpad scrolling, its edges under a ListView's own fixups and its end in mid-work, the
-# frame clock, the keyboard's inset and the system's text size.
+# frame clock, the render thread's class, the keyboard's inset and the system's text size.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -294,6 +294,24 @@ if(NOT IOS AND NOT ANDROID)
     target_link_libraries(NativeExtrasFrameClockTest PRIVATE
         Qt6::Test Qt6::Gui NativeExtras::Core NativeExtras::Physics)
     add_test(NAME frameclock COMMAND NativeExtrasFrameClockTest -platform offscreen)
+
+    # The interactive render thread: the hook's rule on threads of the test's own, which
+    # windows it reaches, and on iOS and macOS the class Qt's High gives a thread; runs on the
+    # offscreen platform.
+    qt_add_executable(NativeExtrasRenderThreadTest renderthreadtest.cpp)
+    target_link_libraries(NativeExtrasRenderThreadTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Core)
+    add_test(NAME renderthread COMMAND NativeExtrasRenderThreadTest -platform offscreen)
+    # a real window on a render thread: the offscreen platform renders with Qt Quick's
+    # software backend, on the main thread unless the threaded loop is asked for
+    add_test(NAME renderthread-threaded
+        COMMAND NativeExtrasRenderThreadTest -platform offscreen realWindow)
+    set_tests_properties(renderthread-threaded PROPERTIES ENVIRONMENT QSG_RENDER_LOOP=threaded)
+    # the same with the switch turned on before the application object, as an app does
+    add_test(NAME renderthread-threaded-early
+        COMMAND NativeExtrasRenderThreadTest -platform offscreen realWindow:on)
+    set_tests_properties(renderthread-threaded-early
+        PROPERTIES ENVIRONMENT "QSG_RENDER_LOOP=threaded;RENDERTHREAD_ENABLE_FIRST=1")
 
     # Keyboard's inset: the port of Flutter's iOS keyboard following against
     # tools/keyboard_ref.py, and the singleton on the frame clock; runs on the offscreen
