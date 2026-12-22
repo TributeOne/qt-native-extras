@@ -7,6 +7,7 @@
 // rebuilds a fling or a spring when the bounds change, and lets a move of the application
 // win. Frames are run by hand (test mode), and after each frame the list's layout pass runs
 // explicitly (ensurePolished), as the window's polish pass would run it. Runs offscreen.
+#include "flickablevelocity_p.h"
 #include "flutterphysics.h"
 #include "platformscroller.h"
 
@@ -72,6 +73,43 @@ ListView {
 }
 )";
 
+// the rows of kMixedScene, and a signal from each row the list builds
+static const char *const kBuildScene = R"(
+import QtQuick
+
+ListView {
+    signal built(int index)
+
+    width: 400
+    height: 600
+    model: 300
+    delegate: Rectangle {
+        required property int index
+
+        width: 400
+        height: index % 5 < 2 ? 71 : 56
+        color: index % 2 ? "white" : "gray"
+        Component.onCompleted: ListView.view.built(index)
+    }
+}
+)";
+
+// a Flickable whose contentHeight grows on every change of contentY once `grow` is set: Qt
+// rounds the content at once on each change of contentHeight (QQuickFlickable::setContentHeight,
+// fixupY), also on each write-back
+static const char *const kGrowScene = R"(
+import QtQuick
+
+Flickable {
+    property bool grow: false
+
+    width: 400
+    height: 600
+    contentHeight: 5000
+    onContentYChanged: if (grow) contentHeight += 1
+}
+)";
+
 // a frame at 120 Hz
 constexpr double kFrameMs = 1000.0 / 120.0;
 
@@ -105,6 +143,12 @@ private slots:
     void roundingDuringDrag();
     void roundingDuringHold();
     void roundingWhileIdleStands();
+    void secondWriteBack();
+    void writeBacksStopAtTheBound();
+    void buildsAheadOfTheMove_data();
+    void buildsAheadOfTheMove();
+    void listSignalsNoMovement();
+    void velocityFollowsTheScroller();
 
 protected slots:
     // appMoveInLayoutPassAtBottom: the application's handler of contentYChanged, which
@@ -163,6 +207,11 @@ private:
         m_s->goBallistic(0.0);
         QVERIFY(flinging());
     }
+    // one frame or one step of a drag after real time, as on a screen: a list that built a row
+    // in view puts off building ahead to a timer, which runs in that time. Returns how many rows the
+    // list built in it that are in view: rows built late, in the frame that shows them. All
+    // rows it built, also in the wait, count in m_builtCount.
+    int lateRows(const std::function<void()> &step);
     // the list of the scene `qml` in the view, with a scroller on it
     void load(const char *qml);
     QQuickItem *row(int index) const;
@@ -177,6 +226,8 @@ private:
     QQuickItem *m_list = nullptr;
     PlatformScroller *m_s = nullptr;
     std::unique_ptr<QSignalSpy> m_contentYChanges;
+    std::unique_ptr<QSignalSpy> m_built; // kBuildScene: the rows built
+    int m_builtCount = 0;                // lateRows: all rows built
     bool m_frameFailed = false; // checkFrames found a frame that was not the scroller's
     bool m_moveArmed = false;   // moveOnForeignChange moves at the next foreign change
     bool m_pendingAtMove = false; // the scroller had not judged that change yet
@@ -213,6 +264,7 @@ void TopEdgeTest::load(const char *qml)
 
 void TopEdgeTest::cleanup()
 {
+    m_built.reset();
     m_contentYChanges.reset();
     delete m_list;
     m_list = nullptr;
@@ -338,6 +390,7 @@ void TopEdgeTest::resetCounts()
     m_s->m_testFixups = 0;
     m_s->m_testRoundings = 0;
     m_s->m_testWriteBacks = 0;
+    m_s->m_testSecondWriteBacks = 0;
     m_s->m_testNestedWriteBacks = 0;
 }
 
@@ -565,7 +618,7 @@ void TopEdgeTest::appMoveToSameEdgeKeepsSpring()
 
 void TopEdgeTest::moveOnForeignChange()
 {
-    if (!m_moveArmed || m_s->m_writing || m_s->m_writingBack)
+    if (!m_moveArmed || m_s->m_writing || m_s->m_writeBackDepth > 0)
         return;
     m_moveArmed = false;
     m_pendingAtMove = m_s->m_pending.has_value();
@@ -734,6 +787,211 @@ void TopEdgeTest::roundingWhileIdleStands()
     QCOMPARE(m_contentYChanges->count(), 1); // Qt's rounding only
     QCOMPARE(m_s->m_testWriteBacks, 0);
     QCOMPARE(m_s->m_written, contentY());
+}
+
+int TopEdgeTest::lateRows(const std::function<void()> &step)
+{
+    m_built->clear();
+    QTest::qWait(8); // also the list's buffer fill it put off to after the frame
+    m_builtCount += int(m_built->size());
+    m_built->clear();
+    step();
+    m_builtCount += int(m_built->size());
+    layout();
+    const double top = contentY(), bottom = top + m_list->height();
+    int late = 0;
+    for (const QList<QVariant> &args : std::as_const(*m_built)) {
+        const QQuickItem *r = row(args.at(0).toInt());
+        if (r && r->isVisible() && r->y() + r->height() > top && r->y() < bottom)
+            ++late;
+    }
+    return late;
+}
+
+// A fling into the top where a write-back runs the building ahead that the list put off after a
+// frame that built a row in view: that changes the estimated contentHeight, Qt rounds the
+// content again, and a second write-back undoes it. Every frame shows the scroller's position.
+void TopEdgeTest::secondWriteBack()
+{
+    startFling(10, -4000.0);
+    int second = 0;
+    for (int n = 0; n < 2000 && flinging(); ++n) {
+        resetCounts();
+        const double wrote = frame(n);
+        second += m_s->m_testSecondWriteBacks;
+        QVERIFY2(frameIsScrollers(n, wrote), "a frame was not the scroller's (see the warning)");
+    }
+    QVERIFY(idle());
+    QVERIFY(second > 0);
+}
+
+// Qt rounds the content again on every write-back: the write-backs stop two deep, and Qt's last
+// rounding stands
+void TopEdgeTest::writeBacksStopAtTheBound()
+{
+    load(kGrowScene);
+    m_list->setProperty("contentY", 1000.0);
+    QVERIFY(m_s->startDrag(0));
+    m_list->setProperty("grow", true);
+    resetCounts();
+    QVERIFY(m_s->scrollTo(1000.1));
+    QCOMPARE(m_s->m_testRoundings, 3);
+    QCOMPARE(m_s->m_testWriteBacks, 2);
+    QCOMPARE(m_s->m_testSecondWriteBacks, 1);
+    QCOMPARE(m_s->m_testNestedWriteBacks, 1);
+    QCOMPARE(contentY(), 1000.0);
+    QCOMPARE(m_s->m_writeBackDepth, 0);
+}
+
+// A fling or a drag of the scroller up or down a long list: the list builds each row before
+// the frame that shows it (its cacheBuffer, the default), on both sides. The scroller moves
+// the list by writing contentY, which tells Qt no velocity of its own: Qt then builds ahead
+// below the view only, so every row that comes in at the top is built in the frame that
+// shows it (QQuickListView::viewportMoved sets the side from Flickable's velocity).
+void TopEdgeTest::buildsAheadOfTheMove_data()
+{
+    QTest::addColumn<bool>("fling");
+    QTest::addColumn<bool>("up");
+    QTest::addRow("fling up") << true << true;
+    QTest::addRow("fling down") << true << false;
+    QTest::addRow("drag up") << false << true;
+    QTest::addRow("drag down") << false << false;
+}
+
+void TopEdgeTest::buildsAheadOfTheMove()
+{
+    QFETCH(bool, fling);
+    QFETCH(bool, up);
+    load(kBuildScene);
+    m_built = std::make_unique<QSignalSpy>(m_list, SIGNAL(built(int)));
+    QVERIFY(m_built->isValid());
+    QMetaObject::invokeMethod(m_list, "positionViewAtIndex", Q_ARG(int, 150), Q_ARG(int, 0));
+    layout();
+    QTest::qWait(20); // the list's own buffer fill after the move
+    int late = 0, judged = 0;
+    m_builtCount = 0;
+    const double sign = up ? -1.0 : 1.0;
+    if (fling) {
+        m_s->goBallistic(sign * 3000.0);
+        QVERIFY(flinging());
+        for (int n = 0; n < 100 && flinging(); ++n) {
+            double wrote = 0;
+            resetCounts();
+            late += lateRows([&] { wrote = positionAt(n * kFrameMs); m_s->frameTick(n * kFrameMs); });
+            judged += m_s->m_testFixups + m_s->m_testRoundings;
+            QVERIFY2(frameIsScrollers(n, wrote), "a frame was not the scroller's (see the warning)");
+        }
+        QVERIFY(flinging());
+    } else {
+        QVERIFY(m_s->startDrag(0));
+        double target = contentY();
+        for (int step = 0; step < 100; ++step) {
+            target += sign * 23.3;
+            resetCounts();
+            late += lateRows([&] { QVERIFY(m_s->scrollTo(target)); });
+            judged += m_s->m_testFixups + m_s->m_testRoundings;
+            QVERIFY2(frameIsScrollers(step, target), "a step was not the scroller's (see the warning)");
+        }
+    }
+    qInfo("%d rows built, %d of them late; %d fixups and roundings of Qt's undone", m_builtCount,
+          late, judged);
+    QVERIFY(m_builtCount >= 15);
+    // Up, the first frame of the move may build the row that comes in at the top: a list at rest
+    // has built rows ahead below the view only (its own moves at rest have velocity 0,
+    // QQuickListView::viewportMoved), and a frame that builds a row in view puts building ahead
+    // off to a timer (QQuickItemViewPrivate::refill, bufferPause, Qt 6.11)
+    QVERIFY2(late <= (up ? 1 : 0), qPrintable(QString::number(late)));
+}
+
+// The scroller's moves are no movement, flick or drag of the list's: the list tells none of
+// those, only its velocity
+void TopEdgeTest::listSignalsNoMovement()
+{
+    load(kBuildScene);
+    m_built = std::make_unique<QSignalSpy>(m_list, SIGNAL(built(int)));
+    QMetaObject::invokeMethod(m_list, "positionViewAtIndex", Q_ARG(int, 150), Q_ARG(int, 0));
+    layout();
+    const char *const quiet[] = {
+        SIGNAL(movingChanged()),        SIGNAL(movingVerticallyChanged()),
+        SIGNAL(movingHorizontallyChanged()), SIGNAL(movementStarted()),
+        SIGNAL(movementEnded()),        SIGNAL(flickingChanged()),
+        SIGNAL(flickingVerticallyChanged()), SIGNAL(flickStarted()),
+        SIGNAL(flickEnded()),           SIGNAL(draggingChanged()),
+        SIGNAL(draggingVerticallyChanged()), SIGNAL(dragStarted()),
+        SIGNAL(dragEnded()),
+    };
+    std::vector<std::unique_ptr<QSignalSpy>> spies;
+    for (const char *signal : quiet) {
+        spies.push_back(std::make_unique<QSignalSpy>(m_list, signal));
+        QVERIFY(spies.back()->isValid());
+    }
+    QSignalSpy vertical(m_list, SIGNAL(verticalVelocityChanged()));
+    QSignalSpy horizontal(m_list, SIGNAL(horizontalVelocityChanged()));
+    // a drag up and down, then a fling to its end
+    QVERIFY(m_s->startDrag(0));
+    double target = contentY();
+    for (int step = 0; step < 40; ++step) {
+        target += step < 20 ? -17.0 : 17.0;
+        lateRows([&] { QVERIFY(m_s->scrollTo(target)); });
+    }
+    m_s->goBallistic(-2000.0);
+    int n = 0;
+    for (; n < 2000 && flinging(); ++n)
+        lateRows([&] { m_s->frameTick(n * kFrameMs); });
+    QVERIFY(idle());
+    qInfo("verticalVelocityChanged %d, horizontalVelocityChanged %d over %d frames",
+          int(vertical.size()), int(horizontal.size()), n);
+    for (size_t i = 0; i < spies.size(); ++i)
+        QVERIFY2(spies[i]->isEmpty(), quiet[i] + 1);
+    QVERIFY(!vertical.isEmpty());
+    // Qt tells both on every change of either (QQuickFlickablePrivate::updateVelocity)
+    QCOMPARE(horizontal.size(), vertical.size());
+    QCOMPARE(m_list->property("horizontalVelocity").toDouble(), 0.0);
+}
+
+// The list's velocity is the scroller's: a drag's direction (the drag tracks no speed), also
+// when it turns, a fling's velocity, 0 while a touch holds the list and once it is idle
+void TopEdgeTest::velocityFollowsTheScroller()
+{
+    load(kBuildScene);
+    m_built = std::make_unique<QSignalSpy>(m_list, SIGNAL(built(int)));
+    QMetaObject::invokeMethod(m_list, "positionViewAtIndex", Q_ARG(int, 150), Q_ARG(int, 0));
+    layout();
+    const auto velocity = [this] { return m_list->property("verticalVelocity").toDouble(); };
+    QVERIFY(m_s->startDrag(0));
+    double target = contentY();
+    for (int step = 0; step < 5; ++step) {
+        target += 20.3;
+        QVERIFY(m_s->scrollTo(target));
+        layout();
+        QCOMPARE(velocity(), kDirectionOnlyVelocity);
+    }
+    target -= 20.3; // the drag turns
+    QVERIFY(m_s->scrollTo(target));
+    layout();
+    QCOMPARE(velocity(), -kDirectionOnlyVelocity);
+    QVERIFY(m_s->finishDrag(0.0)); // a lift without a fling: idle
+    QVERIFY(idle());
+    QCOMPARE(velocity(), 0.0);
+    m_s->goBallistic(-2000.0);
+    for (int n = 0; n < 20; ++n) {
+        frame(n);
+        if (n > 0) // frame 0 writes nothing
+            QCOMPARE(velocity(), m_s->m_sim->dx(m_s->m_simLastT));
+    }
+    QVERIFY(velocity() < 0);
+    // a touch catches the fling: the list stands
+    QVERIFY(m_s->hold());
+    QCOMPARE(velocity(), 0.0);
+    QVERIFY(m_s->startDrag(0));
+    QVERIFY(m_s->scrollTo(contentY() - 5.0));
+    QCOMPARE(velocity(), -kDirectionOnlyVelocity);
+    m_s->goBallistic(-2000.0);
+    int n = 0;
+    for (; n < 2000 && flinging(); ++n)
+        frame(n);
+    QVERIFY(idle());
+    QCOMPARE(velocity(), 0.0);
 }
 
 } // namespace NativeExtras

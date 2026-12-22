@@ -115,6 +115,33 @@ PageScroller {
 }
 )";
 
+// ten pages that tell when they are built, a short cacheBuffer
+static const char *const kBuildScene = R"(
+import QtQuick
+import NativeExtras.Physics
+
+PageScroller {
+    id: root
+    signal built(int index)
+    width: 400; height: 600
+    target: pages
+    ListView {
+        id: pages
+        anchors.fill: parent
+        orientation: ListView.Horizontal
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: false
+        cacheBuffer: 100
+        model: 10
+        delegate: Rectangle {
+            required property int index
+            width: 400; height: 600
+            Component.onCompleted: root.built(index)
+        }
+    }
+}
+)";
+
 using Steps = QList<std::pair<int, double>>; // how many, how far each
 
 class PageScrollerTest : public QObject
@@ -174,6 +201,8 @@ private slots:
     void startedInAHandler();
     void goneInAHandler_data();
     void goneInAHandler();
+    void buildsAheadOfTheMove_data();
+    void buildsAheadOfTheMove();
 
 private:
     void touch(const char *what, QPoint at);
@@ -1160,6 +1189,63 @@ void PageScrollerTest::mouseOnTheDecidedPage()
     QCOMPARE(count("clicks"), 1);
     QVERIFY(m_scroller->moving());
     QTRY_COMPARE(contentX(), 400.0);
+}
+
+// Pages driven to a page two away: the list builds the second page before the frame that
+// shows it, on both sides (cacheBuffer 100), and its velocity follows the move and is 0 once
+// the pages settle. The scroller writes contentX, which tells Qt no velocity of its own: Qt
+// then builds ahead on the right only (QQuickListView::viewportMoved).
+void PageScrollerTest::buildsAheadOfTheMove_data()
+{
+    QTest::addColumn<int>("to");
+    QTest::addRow("left") << 3;
+    QTest::addRow("right") << 7;
+}
+
+void PageScrollerTest::buildsAheadOfTheMove()
+{
+    QFETCH(int, to);
+    cleanup();
+    m_view = std::make_unique<QQuickView>();
+    m_view->resize(400, 600);
+    m_component = std::make_unique<QQmlComponent>(m_view->engine());
+    m_component->setData(kBuildScene, QUrl("pagescrollertest.qml"));
+    m_scroller = qobject_cast<PageScroller *>(m_component->create());
+    QVERIFY2(m_scroller, qPrintable(m_component->errorString()));
+    m_pages = m_scroller->target();
+    m_scroller->setParentItem(m_view->contentItem());
+    m_view->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_view.get()));
+    m_scroller->m_testMode = true;
+    m_scroller->goTo(5, 0);
+    m_pages->ensurePolished();
+    QTest::qWait(20);
+    QSignalSpy built(m_scroller, SIGNAL(built(int)));
+    const auto velocity = [this] { return m_pages->property("horizontalVelocity").toDouble(); };
+    m_scroller->goTo(to, 600);
+    QVERIFY(m_scroller->moving());
+    // the frame that builds the second page on the way, and the frame that first shows it
+    int builtAt = -1, shownAt = -1;
+    double wrongVelocity = qQNaN(); // a velocity while moving that is not the move's side
+    for (int n = 0; n < 100 && m_scroller->moving(); ++n) {
+        QTest::qWait(8);
+        m_frame += 16;
+        m_scroller->frameTick(m_frame);
+        m_pages->ensurePolished();
+        if (builtAt < 0 && built.contains(QVariantList { to }))
+            builtAt = n;
+        if (shownAt < 0 && std::abs(contentX() - to * 400.0) < 400.0)
+            shownAt = n;
+        if (m_scroller->moving() && n > 0 && !(to < 5 ? velocity() < 0 : velocity() > 0))
+            wrongVelocity = velocity();
+    }
+    QVERIFY(!m_scroller->moving());
+    QCOMPARE(contentX(), to * 400.0);
+    QVERIFY(shownAt >= 0);
+    QVERIFY2(builtAt >= 0 && builtAt < shownAt,
+             qPrintable(QString("built in frame %1, shown in frame %2").arg(builtAt).arg(shownAt)));
+    QVERIFY2(qIsNaN(wrongVelocity), qPrintable(QString::number(wrongVelocity)));
+    QCOMPARE(velocity(), 0.0);
 }
 
 } // namespace NativeExtras

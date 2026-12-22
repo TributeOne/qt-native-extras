@@ -6,6 +6,7 @@
 
 #include "pagescroller.h"
 
+#include "flickablevelocity_p.h"
 #include "frameclock.h"
 #include "framelog.h"
 #include "platformscroller.h"
@@ -162,8 +163,16 @@ void PageScroller::updatePolish()
 
 void PageScroller::write(double pixels)
 {
-    if (m_target)
-        m_target->setProperty("contentX", pixels);
+    if (!m_target)
+        return;
+    // the list builds its pages ahead on the side they move to: the spring's velocity, the
+    // direction of a drag or a tap's move (PlatformScroller::setPixels)
+    if (m_activity == Activity::Ballistic && m_spring)
+        setFlickableVelocity(m_target, Qt::Horizontal, m_spring->dx(m_lastT));
+    else if (moving() && pixels != this->pixels())
+        setFlickableVelocity(m_target, Qt::Horizontal,
+                             pixels > this->pixels() ? kDirectionOnlyVelocity : -kDirectionOnlyVelocity);
+    m_target->setProperty("contentX", pixels);
 }
 
 double PageScroller::moveTo(double to)
@@ -176,6 +185,8 @@ double PageScroller::moveTo(double to)
 void PageScroller::setActivity(Activity activity)
 {
     const bool wasDragging = dragging(), wasMoving = moving();
+    if (activity == Activity::Idle && wasMoving)
+        setFlickableVelocity(m_target, Qt::Horizontal, 0.0); // the pages at rest (see write)
     m_activity = activity;
     if (activity != Activity::Drag)
         m_drag.reset();

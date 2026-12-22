@@ -240,7 +240,7 @@ class WindowPointerFilter;
 // - it lands exactly on the bound that the scroller's own position is past (the top for an
 //   overscroll at the top, the bottom at the bottom): Qt's fixup. The scroller writes its
 //   position back at once, inside the change's notification, so no frame shows the bound;
-//   the write-back does not recurse. (Clamping, which has no overscroll, keeps the bound.)
+//   a write-back causes at most one more. (Clamping, which has no overscroll, keeps the bound.)
 // - it rounds a position in range by less than 1 lp onto a whole pixel: Qt's rounding. The
 //   scroller writes its position back at once as well (Flutter never rounds the position),
 //   also under Clamping; an idle content keeps Qt's rounding.
@@ -509,7 +509,7 @@ private:
     bool settlePending();
     void undoFixup(double value);
     void undoRounding();
-    void writeBack(); // m_written over a move of Qt's, once (not inside another write-back)
+    void writeBack(); // m_written over a move of Qt's; at most two inside each other
     // ScrollPositionWithSingleContext.jumpTo for a move of the application to contentY
     void jumpTo();
     bool rejectTouch();
@@ -629,7 +629,7 @@ private:
     double m_written = 0;
     bool m_writing = false;           // inside the scroller's own write of contentY
     bool m_movedWhileWriting = false; // Qt moved the content again inside that write
-    bool m_writingBack = false;       // inside the write-back of Qt's fixup or rounding
+    int m_writeBackDepth = 0;         // write-backs of Qt's fixup or rounding running (writeBack)
     // a foreign change not judged yet: the value it set and the position written then
     struct Pending {
         double value;
@@ -646,6 +646,7 @@ private:
     double m_simStart = qQNaN();         // frame time of t = 0
     double m_simLastT = 0;               // last ticked simulation time (s)
     double m_heldVelocity = 0;           // _heldPreviousVelocity
+    double m_dragDirection = 1.0;        // of the drag's last move: 1 down the content, -1 up
     std::optional<flutter::ScrollDragController> m_drag;
     flutter::IOSVelocityTracker m_tracker;
     flutter::VelocityTracker m_plainTracker; // the one Clamping reads; both get every sample
@@ -707,11 +708,12 @@ private:
     std::function<void(double, double)> m_frameLog; // live-fling: (t ms, pixels) per frame
     std::function<void(double, double)> m_stretchLog; // (t ms, stretch) per frame of its animation
     int m_testTaps = 0;
-    // Qt's fixups and roundings recognised, the write-backs that undid them, and the
-    // write-backs that a write-back caused (not written)
+    // Qt's fixups and roundings recognised, the write-backs that undid them, those of them
+    // inside another write-back, and the write-backs past the bound (not written)
     int m_testFixups = 0;
     int m_testRoundings = 0;
     int m_testWriteBacks = 0;
+    int m_testSecondWriteBacks = 0;
     int m_testNestedWriteBacks = 0;
     int m_testEdgeStarts = 0;
 };

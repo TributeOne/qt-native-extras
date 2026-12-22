@@ -10,6 +10,7 @@
 #include "platformscroller.h"
 
 #include "editmenu_p.h"
+#include "flickablevelocity_p.h"
 #include "frameclock.h"
 #include "framelog.h"
 #include "pagescroller.h"
@@ -422,8 +423,8 @@ bool PlatformScroller::targetShown() const
 //   would show the rounded one. In a list of rows of different heights the estimated
 //   contentHeight changes whenever a row is built, so without the write-back a fling or a
 //   drag shows such a frame (off by up to 1 lp, then back) every few frames. A move of Qt's
-//   that the write-back causes in turn is not written back again (writeBack), so the two
-//   cannot loop.
+//   that the write-back causes in turn is written back at most once more (writeBack), so the
+//   two cannot loop.
 // - Anything else is pending, not judged yet: in the layout pass originY is re-estimated
 //   while contentHeight is not set yet, so maxExtent read there is off (by hundreds of lp in
 //   a long list of rows of different heights), and Qt's fixup onto its own bottom bound or
@@ -533,18 +534,26 @@ void PlatformScroller::undoRounding()
     writeBack();
 }
 
+// Write-backs inside each other, at most. A write-back carries the motion's direction
+// (setPixels), so the building ahead that the list put off after a frame that built a row in
+// view runs inside it (QQuickItemViewPrivate::refill, bufferPause, Qt 6.11), changes the
+// estimated contentHeight, and Qt rounds the content again: one more write-back undoes that.
+constexpr int kMaxWriteBackDepth = 2;
+
 // Writes the written position back over a move of Qt's. A move of Qt's that the write-back
-// itself causes is not written back again.
+// causes is written back once more, not beyond (kMaxWriteBackDepth), so the two cannot loop.
 void PlatformScroller::writeBack()
 {
-    if (m_writingBack) {
-        ++m_testNestedWriteBacks; // a write-back that caused another move of Qt's: not written
+    if (m_writeBackDepth >= kMaxWriteBackDepth) {
+        ++m_testNestedWriteBacks; // a write-back past the bound: not written
         return;
     }
     ++m_testWriteBacks;
-    m_writingBack = true;
+    if (m_writeBackDepth > 0)
+        ++m_testSecondWriteBacks;
+    ++m_writeBackDepth;
     if (setPixels(m_written))
-        m_writingBack = false;
+        --m_writeBackDepth;
 }
 
 // ScrollPositionWithSingleContext.jumpTo (widgets/scroll_position_with_single_context.dart
@@ -577,6 +586,16 @@ bool PlatformScroller::setPixels(double pixels)
     const bool wasWriting = m_writing; // a write-back runs inside another write
     m_writing = true;
     m_movedWhileWriting = false;
+    // the list builds its rows ahead on the side the activity moves to: a fling's velocity, a
+    // drag's direction (a write-back pulls the content back by a fraction of a pixel and keeps
+    // the direction); a hold stands
+    if (m_activity == Activity::Ballistic && m_sim) {
+        setFlickableVelocity(m_target, Qt::Vertical, m_sim->dx(m_simLastT));
+    } else if (m_activity == Activity::Drag) {
+        if (m_writeBackDepth == 0)
+            m_dragDirection = pixels > this->pixels() ? 1.0 : -1.0;
+        setFlickableVelocity(m_target, Qt::Vertical, m_dragDirection * kDirectionOnlyVelocity);
+    }
     m_contentY.write(m_target, pixels);
     if (!self)
         return false;
@@ -776,6 +795,8 @@ void PlatformScroller::setActivity(Activity activity, bool ignorePointer)
 {
     const bool wasScrolling = scrolling();
     const bool wasDrag = m_activity == Activity::Drag;
+    if (activity == Activity::Idle || activity == Activity::Hold)
+        setFlickableVelocity(m_target, Qt::Vertical, 0.0); // the list stands (see setPixels)
     m_activity = activity;
     m_ignorePointer = ignorePointer;
     m_dragMoved = false;
