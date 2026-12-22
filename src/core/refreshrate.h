@@ -33,6 +33,10 @@ namespace NativeExtras {
 // it dropped to that rate now and then. Again only on displays faster than 60 Hz. A window with
 // an alpha channel keeps it.
 //
+// Enabled before the application object, the first display link added afterwards (Qt's) is
+// also remembered for FrameClock (frameclock.h), which takes its frame time from it; enabled
+// later, the clock follows the wall clock.
+//
 // Disabling stops the requests for display links added from then on. A link that was
 // already asked keeps its range, and Qt's link lives as long as the app, so this is a
 // choice made once at start, not a switch for run time.

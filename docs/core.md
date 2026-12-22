@@ -4,8 +4,11 @@ What the other modules share, and two things an app can use directly: the frame 
 the request for the display's high refresh rate.
 
 - `FrameClock` (C++, `frameclock.h`): one tick per rendered frame with a sub-millisecond
-  frame time. The scroll physics and the page transitions animate on it. Apps do not need
-  it.
+  frame time. On iOS with the high refresh rate enabled it is the target time of Qt's display
+  link, when the frame is shown, so a tick delayed by other work does not move an animation
+  further; elsewhere it follows the wall clock
+  ([0045](decisions/0045-frame-time-from-the-display-link.md)). The scroll physics and the page
+  transitions animate on it. Apps do not need it.
 - `FrameLog` (QML singleton): the frame rate of the frames that were actually rendered.
 - `NativeExtras::setHighRefreshRateEnabled()` (C++, `refreshrate.h`): 120 Hz on ProMotion
   devices.

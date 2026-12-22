@@ -40,6 +40,11 @@
 // the navigation bar), so the table is only touched under its lock.
 static NSHashTable<CADisplayLink *> *g_displayLinks; // set once, before the swap
 static std::atomic<bool> g_enabled { false };
+// Qt's link for the frame clock: the first link added on the main thread after an enable that
+// came before the application object (see recordedDisplayLink). Main thread only.
+static __weak CADisplayLink *g_firstLink;
+static bool g_firstOnMainRunLoop = false;
+static bool g_recordFirst = false;
 
 @interface CADisplayLink (NativeExtrasRefreshRate)
 - (void)nativeextras_addToRunLoop:(NSRunLoop *)runLoop forMode:(NSRunLoopMode)mode;
@@ -53,6 +58,11 @@ static std::atomic<bool> g_enabled { false };
         self.preferredFrameRateRange = NativeExtras::highRefreshRateRange();
     @synchronized (g_displayLinks) {
         [g_displayLinks addObject:self];
+    }
+    if (g_recordFirst && NSThread.isMainThread) {
+        g_recordFirst = false;
+        g_firstLink = self;
+        g_firstOnMainRunLoop = runLoop == NSRunLoop.mainRunLoop;
     }
     [self nativeextras_addToRunLoop:runLoop forMode:mode]; // the original, after the swap
 }
@@ -159,6 +169,8 @@ void setHighRefreshRateEnabled(bool enabled)
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             g_displayLinks = [NSHashTable weakObjectsHashTable];
+            // Qt's link is the next one added only while there is no application object yet
+            g_recordFirst = !QCoreApplication::instance();
             Class cls = CADisplayLink.class;
             method_exchangeImplementations(
                 class_getInstanceMethod(cls, @selector(addToRunLoop:forMode:)),
@@ -183,6 +195,14 @@ void setHighRefreshRateEnabled(bool enabled)
         }
     }
     g_enabled.store(enabled);
+}
+
+CADisplayLink *recordedDisplayLink(bool *onMainRunLoop)
+{
+    CADisplayLink *link = g_firstLink;
+    if (onMainRunLoop)
+        *onMainRunLoop = link && g_firstOnMainRunLoop;
+    return link;
 }
 
 bool isHighRefreshRateEnabled()

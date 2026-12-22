@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "frameclock.h"
 
+#include "frameclock_p.h"
 #include "refreshrate.h"
 
 #include <QWindow>
@@ -8,8 +9,8 @@
 namespace NativeExtras {
 
 FrameClock::FrameClock()
+    : m_source{ frameClockNowMs, frameClockLink }
 {
-    m_timer.start();
 }
 
 FrameClock *FrameClock::instance()
@@ -65,7 +66,7 @@ void FrameClock::updateCurrentTime(int)
 {
     if (m_starting || m_inFrame)
         return;
-    m_frameTime = m_timer.nsecsElapsed() / 1e6;
+    m_frameTime = nextFrameTime();
     m_inFrame = true;
     const quint64 last = m_serial;
     // callbacks may subscribe and unsubscribe; walk a copy, skip the ones gone meanwhile
@@ -83,6 +84,33 @@ void FrameClock::updateCurrentTime(int)
     m_subscribers.removeIf([](const Subscriber &s) { return !s.owner; });
     if (m_subscribers.isEmpty())
         stop();
+}
+
+// The time at which the frame this tick makes will be shown, as Flutter's engine hands its
+// framework the display link's target time (vsync_waiter_ios.mm, animator.cc): Qt's display
+// link's, while it is known and fired for this frame. Otherwise the last frame's time plus the
+// wall clock's step since the last tick, so a frame without the link (or every frame, where
+// none is known) moves as far as the wall clock and the time never goes back.
+double FrameClock::nextFrameTime()
+{
+    const double now = m_source.now();
+    const double wallStep = m_haveFrame ? now - m_lastTickWall : 0.0;
+    m_lastTickWall = now;
+    FrameClockLink link;
+    // the link is used only while it runs on the main thread's run loop, as Qt's does, has
+    // fired for this frame (not paused, its vsync at most two refreshes ago) and shows a frame
+    // after the last one; a wrong guess falls back to the wall clock, never to a wrong time
+    if (m_source.link(&link) && link.onMainRunLoop && link.timestamp > 0 && !link.paused
+        && now - link.timestamp <= 2 * link.duration
+        && (!m_haveFrame || link.target > m_frameTime)) {
+        m_haveFrame = true;
+        return link.target;
+    }
+    if (!m_haveFrame) {
+        m_haveFrame = true;
+        return now;
+    }
+    return m_frameTime + wallStep;
 }
 
 } // namespace NativeExtras

@@ -2,7 +2,7 @@
 # The automated tests: the host app of the comparison tests, and the Qt Test programs of
 # the media session, the audio session, the background task, the scroller's presses, its
 # trackpad scrolling, its edges under a ListView's own fixups and its end in mid-work, the
-# keyboard's inset and the system's text size.
+# frame clock, the keyboard's inset and the system's text size.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -287,6 +287,13 @@ if(NOT IOS AND NOT ANDROID)
     target_link_libraries(NativeExtrasComposedLayersTest PRIVATE
         Qt6::Test Qt6::Quick NativeExtras::Core)
     add_test(NAME composedlayers COMMAND NativeExtrasComposedLayersTest -platform offscreen)
+
+    # FrameClock's frame time from a fake display link and wall clock, and a fling's positions
+    # on tick times measured on an iPhone; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasFrameClockTest frameclocktest.cpp)
+    target_link_libraries(NativeExtrasFrameClockTest PRIVATE
+        Qt6::Test Qt6::Gui NativeExtras::Core NativeExtras::Physics)
+    add_test(NAME frameclock COMMAND NativeExtrasFrameClockTest -platform offscreen)
 
     # Keyboard's inset: the port of Flutter's iOS keyboard following against
     # tools/keyboard_ref.py, and the singleton on the frame clock; runs on the offscreen
