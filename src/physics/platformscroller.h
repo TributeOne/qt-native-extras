@@ -241,8 +241,9 @@ class WindowPointerFilter;
 //   overscroll at the top, the bottom at the bottom): Qt's fixup. The scroller writes its
 //   position back at once, inside the change's notification, so no frame shows the bound;
 //   the write-back does not recurse. (Clamping, which has no overscroll, keeps the bound.)
-// - it rounds a position in range by less than 1 lp onto a whole pixel: Qt's rounding, left
-//   for the next frame to overwrite.
+// - it rounds a position in range by less than 1 lp onto a whole pixel: Qt's rounding. The
+//   scroller writes its position back at once as well (Flutter never rounds the position),
+//   also under Clamping; an idle content keeps Qt's rounding.
 // - anything else is not judged yet. In the item view's layout pass originY is
 //   re-estimated before the new contentHeight is set, so the bottom bound read there is
 //   off, and Qt's fixup onto its own bottom bound or its rounding would look like something
@@ -507,6 +508,8 @@ private:
     void foreignMove();
     bool settlePending();
     void undoFixup(double value);
+    void undoRounding();
+    void writeBack(); // m_written over a move of Qt's, once (not inside another write-back)
     // ScrollPositionWithSingleContext.jumpTo for a move of the application to contentY
     void jumpTo();
     bool rejectTouch();
@@ -621,12 +624,12 @@ private:
     double m_dragDistance = 0;
     bool m_stretchAtStart = true;
     // the position the scroller wrote last: ScrollPosition.pixels as the scroller knows it.
-    // contentY differs from it after a move of Qt's that was not undone (an in-range
-    // rounding, which the next frame overwrites) until the activity follows.
+    // contentY differs from it after a move that is not the scroller's until that move is
+    // written back (Qt's fixup or rounding) or judged (judgeForeign in platformscroller.cpp).
     double m_written = 0;
     bool m_writing = false;           // inside the scroller's own write of contentY
     bool m_movedWhileWriting = false; // Qt moved the content again inside that write
-    bool m_writingBack = false;       // inside the write-back of Qt's fixup
+    bool m_writingBack = false;       // inside the write-back of Qt's fixup or rounding
     // a foreign change not judged yet: the value it set and the position written then
     struct Pending {
         double value;
@@ -704,9 +707,10 @@ private:
     std::function<void(double, double)> m_frameLog; // live-fling: (t ms, pixels) per frame
     std::function<void(double, double)> m_stretchLog; // (t ms, stretch) per frame of its animation
     int m_testTaps = 0;
-    // Qt's fixups recognised, the write-backs that undid them, and the write-backs that a
-    // write-back caused (not written)
+    // Qt's fixups and roundings recognised, the write-backs that undid them, and the
+    // write-backs that a write-back caused (not written)
     int m_testFixups = 0;
+    int m_testRoundings = 0;
     int m_testWriteBacks = 0;
     int m_testNestedWriteBacks = 0;
     int m_testEdgeStarts = 0;

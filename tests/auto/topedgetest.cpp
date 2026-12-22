@@ -2,7 +2,8 @@
 // Tests of PlatformScroller against a ListView that moves its content itself: rows of
 // different heights make the list re-estimate its contentHeight and originY while it
 // scrolls, and the list's layout pass puts an overscrolled content back onto its bound
-// (Flickable's Immediate fixup). The scroller keeps its own position through those fixups,
+// (Flickable's Immediate fixup) and an in-range one onto a whole pixel. The scroller keeps its
+// own position through those fixups and roundings while it owns the position,
 // rebuilds a fling or a spring when the bounds change, and lets a move of the application
 // win. Frames are run by hand (test mode), and after each frame the list's layout pass runs
 // explicitly (ensurePolished), as the window's polish pass would run it. Runs offscreen.
@@ -16,6 +17,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -50,6 +52,26 @@ ListView {
 }
 )";
 
+// 300 rows of 56 and 71 lp (two of every five tall) in a 600 lp list: the list's estimate of
+// its contentHeight, the mean height of the rows it has built times the count, changes by a
+// fraction of a row whenever it builds a row
+static const char *const kMixedScene = R"(
+import QtQuick
+
+ListView {
+    width: 400
+    height: 600
+    model: 300
+    delegate: Rectangle {
+        required property int index
+
+        width: 400
+        height: index % 5 < 2 ? 71 : 56
+        color: index % 2 ? "white" : "gray"
+    }
+}
+)";
+
 // a frame at 120 Hz
 constexpr double kFrameMs = 1000.0 / 120.0;
 
@@ -78,6 +100,11 @@ private slots:
     void appMoveToSameEdgeKeepsSpring();
     void appMoveInLayoutPassAtBottom();
     void appMoveDuringHoldSettlesQueued();
+    void roundingDuringFling_data();
+    void roundingDuringFling();
+    void roundingDuringDrag();
+    void roundingDuringHold();
+    void roundingWhileIdleStands();
 
 protected slots:
     // appMoveInLayoutPassAtBottom: the application's handler of contentYChanged, which
@@ -121,14 +148,13 @@ private:
         m_s->goBallistic(0.0);
         QVERIFY(flinging());
     }
-    // every frame until idle shows the scroller's position (or Qt's rounding of one in
-    // range), with at most three changes of contentY; returns whether it went past `past`
+    // every frame until idle shows the scroller's position; returns whether it went past `past`
     // (-1: the top, 1: the bottom); `change` runs after the frame `changeAt`
     bool checkFrames(int n, int past, int changeAt = -1, const std::function<void()> &change = {});
-    // the scroller's counts of Qt's fixups and its write-backs, from zero
+    // the scroller's counts of Qt's fixups and roundings and its write-backs, from zero
     void resetCounts();
-    // the frame n shows what the scroller wrote (or Qt's rounding of it), and each fixup
-    // was undone by one write-back that caused no other (warns and returns false if not)
+    // the frame n shows what the scroller wrote, and each fixup or rounding was undone by one
+    // write-back that caused no other (warns and returns false if not)
     bool frameIsScrollers(int n, double wrote);
     // a spring back from `overscroll` lp past the top
     void springFromTop(double overscroll)
@@ -137,7 +163,11 @@ private:
         m_s->goBallistic(0.0);
         QVERIFY(flinging());
     }
+    // the list of the scene `qml` in the view, with a scroller on it
+    void load(const char *qml);
     QQuickItem *row(int index) const;
+    // the first row whose top is at least `below` lp under the top of the view
+    QQuickItem *rowInView(double below) const;
     void startFling(int index, double velocity);
     // calls the application's move `how`: "beginning", "index" (row 50 at the beginning) or
     // "contentY" (a plain write of 1000)
@@ -154,10 +184,16 @@ private:
 
 void TopEdgeTest::init()
 {
+    load(kScene);
+}
+
+void TopEdgeTest::load(const char *qml)
+{
+    cleanup();
     m_view = std::make_unique<QQuickView>();
     m_view->resize(400, 600);
     QQmlComponent component(m_view->engine());
-    component.setData(kScene, QUrl("topedgetest.qml"));
+    component.setData(qml, QUrl("topedgetest.qml"));
     m_list = qobject_cast<QQuickItem *>(component.create());
     QVERIFY2(m_list, qPrintable(component.errorString()));
     m_list->setParentItem(m_view->contentItem());
@@ -193,6 +229,20 @@ QQuickItem *TopEdgeTest::row(int index) const
             return item;
     }
     return nullptr;
+}
+
+QQuickItem *TopEdgeTest::rowInView(double below) const
+{
+    const QQuickItem *content = m_list->property("contentItem").value<QQuickItem *>();
+    const double top = contentY() + below;
+    QQuickItem *found = nullptr;
+    for (QQuickItem *item : content->childItems()) {
+        if (!item->property("index").isValid() || !item->isVisible() || item->y() < top)
+            continue;
+        if (!found || item->y() < found->y())
+            found = item;
+    }
+    return found;
 }
 
 void TopEdgeTest::startFling(int index, double velocity)
@@ -271,8 +321,7 @@ void TopEdgeTest::boundChangeDuringSpring()
 }
 
 // A fling from far down into the top, while the list re-estimates its bounds: every frame
-// shows the scroller's position (Qt's rounding of an in-range position to a whole pixel
-// aside, which the next frame overwrites), every fixup of Qt's is undone by exactly one
+// shows the scroller's position, every fixup or rounding of Qt's is undone by exactly one
 // write-back and no write-back causes another (no write-back loop), and a fling that
 // reached the top ends there.
 void TopEdgeTest::flingIntoTop_data()
@@ -287,6 +336,7 @@ void TopEdgeTest::flingIntoTop_data()
 void TopEdgeTest::resetCounts()
 {
     m_s->m_testFixups = 0;
+    m_s->m_testRoundings = 0;
     m_s->m_testWriteBacks = 0;
     m_s->m_testNestedWriteBacks = 0;
 }
@@ -294,16 +344,18 @@ void TopEdgeTest::resetCounts()
 bool TopEdgeTest::frameIsScrollers(int n, double wrote)
 {
     const double shown = contentY();
-    const bool rounded = qAbs(shown - wrote) < 1.0 && shown == std::round(shown);
-    if (shown != wrote && !rounded) {
-        qWarning("frame %d: the scroller wrote %g, the list shows %g (min %g, max %g, %s)", n,
+    // setContentY ignores a change qFuzzyCompare takes for none (a part in 1e12)
+    if (std::abs(shown - wrote) > 1e-9) {
+        qWarning("frame %d: the scroller wrote %.17g, the list shows %.17g (min %g, max %g, %s)", n,
                  wrote, shown, m_s->minExtent(), m_s->maxExtent(),
-                 flinging() ? "flinging" : "idle");
+                 flinging() ? "flinging" : idle() ? "idle" : "held or dragged");
         return false;
     }
-    if (m_s->m_testWriteBacks != m_s->m_testFixups || m_s->m_testNestedWriteBacks != 0) {
-        qWarning("frame %d: %d fixups, %d write-backs, %d nested write-backs", n,
-                 m_s->m_testFixups, m_s->m_testWriteBacks, m_s->m_testNestedWriteBacks);
+    if (m_s->m_testWriteBacks != m_s->m_testFixups + m_s->m_testRoundings
+        || m_s->m_testNestedWriteBacks != 0) {
+        qWarning("frame %d: %d fixups, %d roundings, %d write-backs, %d nested write-backs", n,
+                 m_s->m_testFixups, m_s->m_testRoundings, m_s->m_testWriteBacks,
+                 m_s->m_testNestedWriteBacks);
         return false;
     }
     return true;
@@ -561,6 +613,127 @@ void TopEdgeTest::appMoveDuringHoldSettlesQueued()
     QVERIFY(m_s->m_pending.has_value());
     QTRY_VERIFY(idle());
     QCOMPARE(contentY(), 1000.0);
+}
+
+// A fling over rows of 56 and 71 lp: the list builds rows as it scrolls and changes its
+// estimated contentHeight by a fraction of a row, and Flickable's Immediate fixup on that
+// change puts the in-range position onto a whole pixel (QQuickFlickablePrivate::fixup). The
+// scroller writes its position back at once: every frame shows exactly the simulation's
+// position, never Qt's rounding of it. The same with Clamping physics, whose positions in
+// range are written back the same way.
+void TopEdgeTest::roundingDuringFling_data()
+{
+    QTest::addColumn<int>("index");
+    QTest::addColumn<double>("velocity");
+    QTest::addColumn<bool>("clamping");
+    for (bool clamping : { false, true })
+        for (int i : { 60, 150, 240 })
+            for (double v : { -3000.0, 3000.0, -6000.0, 6000.0 })
+                QTest::addRow("%s i%d v%d", clamping ? "clamping" : "bouncing", i, int(v))
+                        << i << v << clamping;
+}
+
+void TopEdgeTest::roundingDuringFling()
+{
+    QFETCH(int, index);
+    QFETCH(double, velocity);
+    QFETCH(bool, clamping);
+    load(kMixedScene);
+    if (clamping)
+        m_s->setPhysics(PlatformScroller::Clamping);
+    startFling(index, velocity);
+    QSignalSpy heights(m_list, SIGNAL(contentHeightChanged()));
+    int changesInRange = 0;
+    for (int n = 0; n < 2000 && flinging(); ++n) {
+        resetCounts();
+        heights.clear();
+        double wrote = frame(n);
+        if (clamping) // Clamping stops the fling at an edge, where the simulation goes on
+            wrote = std::clamp(wrote, m_s->minExtent(), m_s->maxExtent());
+        if (!heights.isEmpty() && wrote > m_s->minExtent() && wrote < m_s->maxExtent())
+            ++changesInRange;
+        QVERIFY2(frameIsScrollers(n, wrote), "a frame was not the scroller's (see the warning)");
+        QVERIFY(std::abs(m_s->m_written - wrote) <= 1e-9);
+    }
+    QVERIFY(idle());
+    QVERIFY2(changesInRange > 0, "no frame changed the contentHeight in range");
+}
+
+// A drag over the same rows, in steps that land on fractional positions while the list
+// builds rows: after each step contentY is the position the drag wrote
+void TopEdgeTest::roundingDuringDrag()
+{
+    load(kMixedScene);
+    QMetaObject::invokeMethod(m_list, "positionViewAtIndex", Q_ARG(int, 150), Q_ARG(int, 1));
+    layout();
+    QVERIFY(m_s->startDrag(0));
+    QSignalSpy heights(m_list, SIGNAL(contentHeightChanged()));
+    int changes = 0;
+    double target = contentY() + 0.3;
+    for (int step = 0; step < 200; ++step) {
+        resetCounts();
+        heights.clear();
+        target += step < 100 ? 13.37 : -13.37;
+        QVERIFY(m_s->scrollTo(target));
+        layout();
+        changes += heights.isEmpty() ? 0 : 1;
+        QVERIFY2(frameIsScrollers(step, target), "a step was not the scroller's (see the warning)");
+    }
+    QVERIFY(m_s->m_activity == PlatformScroller::Activity::Drag);
+    QVERIFY2(changes > 0, "no step changed the contentHeight");
+}
+
+// A fling caught by a touch (hold); then a row in view grows, which changes the contentHeight:
+// the list stays at the held position, also when that is not a whole pixel
+void TopEdgeTest::roundingDuringHold()
+{
+    load(kMixedScene);
+    startFling(150, -3000.0);
+    int n = 0;
+    for (; n < 3 || contentY() == std::round(contentY()); ++n)
+        frame(n);
+    QVERIFY(m_s->hold());
+    QVERIFY(m_s->m_activity == PlatformScroller::Activity::Hold);
+    const double held = contentY();
+    QCOMPARE(m_s->m_written, held);
+    QSignalSpy heights(m_list, SIGNAL(contentHeightChanged()));
+    for (const double grow : { 0.4, 15.0, -7.3 }) {
+        QQuickItem *r = rowInView(100);
+        QVERIFY(r);
+        resetCounts();
+        heights.clear();
+        r->setHeight(r->height() + grow);
+        layout();
+        QVERIFY(!heights.isEmpty());
+        QVERIFY2(frameIsScrollers(n, held), "the hold was not kept (see the warning)");
+    }
+    QVERIFY(m_s->m_activity == PlatformScroller::Activity::Hold);
+}
+
+// An idle list owns its position: a change of the contentHeight lets Qt's rounding stand, and
+// the scroller writes nothing
+void TopEdgeTest::roundingWhileIdleStands()
+{
+    load(kMixedScene);
+    QMetaObject::invokeMethod(m_list, "positionViewAtIndex", Q_ARG(int, 150), Q_ARG(int, 1));
+    layout();
+    m_list->setProperty("contentY", contentY() + 0.4);
+    layout();
+    QVERIFY(idle());
+    QVERIFY(contentY() != std::round(contentY()));
+    QQuickItem *r = rowInView(100);
+    QVERIFY(r);
+    resetCounts();
+    m_contentYChanges->clear();
+    QSignalSpy heights(m_list, SIGNAL(contentHeightChanged()));
+    r->setHeight(r->height() + 15);
+    layout();
+    QVERIFY(!heights.isEmpty());
+    QVERIFY(idle());
+    QCOMPARE(contentY(), std::round(contentY()));
+    QCOMPARE(m_contentYChanges->count(), 1); // Qt's rounding only
+    QCOMPARE(m_s->m_testWriteBacks, 0);
+    QCOMPARE(m_s->m_written, contentY());
 }
 
 } // namespace NativeExtras

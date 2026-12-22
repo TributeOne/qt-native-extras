@@ -417,8 +417,13 @@ bool PlatformScroller::targetShown() const
 // scroller owns the position (drag, hold, fling):
 // - Fixup: it lands exactly on the bound that the written position is past. The written
 //   position is put back at once, inside the notification, so no frame shows the bound.
-// - Rounding: a written position in range moved by less than 1 lp onto a whole pixel. Left
-//   for the next frame to overwrite.
+// - Rounding: a written position in range moved by less than 1 lp onto a whole pixel. Put
+//   back at once like the fixup: Flutter never rounds the position, and the frame being built
+//   would show the rounded one. In a list of rows of different heights the estimated
+//   contentHeight changes whenever a row is built, so without the write-back a fling or a
+//   drag shows such a frame (off by up to 1 lp, then back) every few frames. A move of Qt's
+//   that the write-back causes in turn is not written back again (writeBack), so the two
+//   cannot loop.
 // - Anything else is pending, not judged yet: in the layout pass originY is re-estimated
 //   while contentHeight is not set yet, so maxExtent read there is off (by hundreds of lp in
 //   a long list of rows of different heights), and Qt's fixup onto its own bottom bound or
@@ -456,11 +461,7 @@ void PlatformScroller::foreignMove()
         // bounds are judged when the target is shown
         if (!m_testMode && !targetShown() && judgeForeign(p, m_written) == ForeignKind::Fixup) {
             m_dimensionsPending = true;
-            if (!m_writingBack) {
-                m_writingBack = true;
-                if (setPixels(m_written))
-                    m_writingBack = false;
-            }
+            writeBack();
             return;
         }
         m_written = p;
@@ -473,6 +474,7 @@ void PlatformScroller::foreignMove()
         return;
     case ForeignKind::Rounding:
         m_pending.reset();
+        undoRounding();
         return;
     case ForeignKind::Other:
         m_pending = Pending { p, m_written };
@@ -502,6 +504,7 @@ bool PlatformScroller::settlePending()
         undoFixup(pending.value); // writes contentY
         break;
     case ForeignKind::Rounding:
+        undoRounding(); // writes contentY
         break;
     case ForeignKind::Other:
         jumpTo();
@@ -519,8 +522,23 @@ void PlatformScroller::undoFixup(double value)
         return;
     }
     ++m_testFixups;
+    writeBack();
+}
+
+// Qt's rounding of a position in range: the written position goes back at once, with
+// Clamping too (it is in range, so the bound plays no part)
+void PlatformScroller::undoRounding()
+{
+    ++m_testRoundings;
+    writeBack();
+}
+
+// Writes the written position back over a move of Qt's. A move of Qt's that the write-back
+// itself causes is not written back again.
+void PlatformScroller::writeBack()
+{
     if (m_writingBack) {
-        ++m_testNestedWriteBacks; // a write-back that caused another fixup: not written
+        ++m_testNestedWriteBacks; // a write-back that caused another move of Qt's: not written
         return;
     }
     ++m_testWriteBacks;
