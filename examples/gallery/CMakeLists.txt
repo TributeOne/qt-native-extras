@@ -37,6 +37,7 @@ qt_add_qml_module(NativeExtrasGalleryQml
         KeyboardPage.qml
         AlertPage.qml
         GlassBoxPage.qml
+        SheetPage.qml
         MenuPage.qml
         TextPage.qml
         SidePagesPage.qml

@@ -89,6 +89,13 @@ Window {
             }
         },
         PageEntry {
+            title: qsTr("Sheet")
+            description: qsTr("Sheet: a list or a form of the app in the system's sheet")
+            page: Component {
+                SheetPage {}
+            }
+        },
+        PageEntry {
             title: qsTr("Menus")
             description: qsTr("PopupMenu: a Menu as the system's menu")
             page: Component {
