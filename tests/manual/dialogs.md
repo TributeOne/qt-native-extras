@@ -74,3 +74,72 @@ Other paths
 
 iOS before 26, and the simulator of such a system
 - [ ] The page says the system's glass box is not available; Automatic and Native open nothing ("no box on this system with this backend"), Qt Quick opens the pane.
+
+# Hand test: the sheet (iPhone with iOS 26 or later)
+
+Open the gallery's Sheet page. Tick off on the device; note the device and the iOS version.
+Backend Automatic unless said otherwise. A real finger: the runs so far sent their touches
+from inside the app.
+
+The sheet
+- [ ] "A short list": the system's sheet comes up from the lower edge, with the system's grabber. It floats: a little free at both sides and at the bottom, large round corners, the page behind shows through its material and is dimmed. It is as high as its rows.
+- [ ] "A long list": the sheet reaches up to the status bar, edge to edge, and its rows scroll under the title, which stays.
+- [ ] "A form": title, a field and four buttons (Cancel, Rename, Discard, Save); the sheet is as high as they need.
+- [ ] "Controls": a slider, a row of tiles and Close; the sheet is as high as they need.
+- [ ] Open and close each several times, also quickly: it looks the same every time, nothing is cut at the lower edge, the rows keep clear of the grabber and of the home indicator.
+- [ ] What is in a floating sheet is a little smaller than the same on the page (the system's scale), and sharp.
+
+The drag rule
+- [ ] Short list: a drag down anywhere on it moves the sheet; let go after a little: it springs back. A long or quick drag down sends it away ("swiped away").
+- [ ] A tap on a row chooses it ("chose row ..."); a drag that begins on a row never chooses it.
+- [ ] Long list at its beginning: a finger up scrolls the rows, the sheet stays; let go while moving: the rows run on (a flick).
+- [ ] Long list scrolled: a finger down scrolls back, the sheet stays, also when the rows reach their beginning under the finger. Lift, then drag down again from the beginning: now the sheet moves.
+- [ ] A drag on the grabber and on the dim beside the sheet moves the sheet, whatever the rows do.
+- [ ] "Controls": the slider follows a finger sideways, the tiles scroll sideways and run on after a flick; the sheet does not move under either. A drag down that begins on the slider or on a tile moves the sheet.
+- [ ] Two fingers: rest one finger on the title of the long list and scroll the rows with another; lift the first while the second still scrolls: the rows keep scrolling, the sheet stays.
+- [ ] No drag leaves a row lit, moves both the rows and the sheet, or leaves the rows out of place.
+- [ ] A tap beside the sheet sends it away ("closed by a press beside the sheet").
+
+Held open
+- [ ] Switch "A person may send it away" off, open the form: a drag down gives a little and springs back, a tap beside it does nothing; "Cancel" closes it.
+- [ ] "Save" in the form holds the sheet for 2 s (the buttons are off) and then closes it; during the 2 s it cannot be swiped away, before and after it can.
+
+Closing while a finger is on it
+- [ ] Open the form, switch "Close the sheet 3 s after "Discard" is asked" on, "Discard", "Keep", then drag the sheet half down and hold it until the 3 s are over: the sheet goes when the finger lets go, whether it is let go downward or pushed back up; nothing stays on the screen, the page reacts to taps, and the next sheet opens whole.
+- [ ] Tap "A short list" and, as fast as possible, a row: the sheet that just came up goes again, and the page is as before.
+- [ ] Choose a row and tap "A form" at once, while the list still goes down: the form comes up whole when the list has gone.
+- [ ] In the form, "Discard" with the 3 s switch on, "Keep", close the sheet with "Cancel" and tap "A form" and "Rename" as fast as possible: whatever was opened last shows and stays; nothing disappears by itself.
+- [ ] Swipe a sheet five times half down and let it spring back, then leave it open for a minute: nothing in it moves or flickers (its place is looked at four times a second, not more).
+
+The keyboard
+- [ ] Tap the form's field: the keyboard comes, the sheet grows upward by it, title, field and buttons stay above the keyboard; the page behind does not move.
+- [ ] Type; a long press shows the system's loupe at the finger; a double tap selects a word and the system's edit menu appears at it (in the floating sheet: not shifted, not at another size).
+- [ ] The keyboard goes (Return): the sheet is as it was.
+- [ ] Tap "A field of the page" so that the keyboard is up, then open the form: the sheet comes up whole, and the keyboard follows the field that has the keys.
+
+Content that changes
+- [ ] "Add rows while open" in the short list: the sheet grows with each row, floating, and becomes full when they no longer fit; "Remove rows": back.
+
+A box and an alert over the sheet
+- [ ] "Rename" in the form opens a glass box over the sheet; type, Cancel: the sheet's field has the keyboard again and takes what is typed.
+- [ ] The sheet closes under the box: with the 3 s switch on, "Discard", "Keep", then "Rename" within the 3 s: sheet and box go together, nothing stays on the screen, and the page has the keys (tap "A field of the page" and type).
+- [ ] "Discard" opens the system's alert over the sheet; "Keep": the sheet is as before. Close the sheet from the app while the alert is up (the 3 s switch): both go, "the alert went without a button".
+
+Looks
+- [ ] System appearance dark, then light: open each sheet. The material follows; the rows are readable in both.
+- [ ] Rotate to landscape with a sheet open: the system shows it over the full screen; the rows are laid out for it and scroll; back to portrait: as before.
+
+VoiceOver
+- [ ] With VoiceOver on, open the short list: the focus rectangle lies exactly on each row (not shifted, not at another size), also with the keyboard up in the form.
+- [ ] Swiping right goes through the sheet's elements only; the grabber is the system's element.
+- [ ] "Add rows while open": the new rows can be reached at once; "Remove rows": the removed ones are gone from the order. The same in the glass box with its line "A playlist needs a name.".
+- [ ] The escape gesture (a two-finger Z) sends the sheet away where a person may ("closed by a press beside the sheet"), and does nothing with "A person may send it away" off.
+- [ ] After the sheet closed, the focus is on the page again.
+
+Other paths
+- [ ] Backend Qt Quick: a plain pane in the app's style at the window's lower edge, no grabber, the same rows; it comes and goes at once; a tap beside it closes it; it does not move under a drag.
+- [ ] Open a sheet, send the app to the background and bring it back: the sheet is still open.
+- [ ] Device log: no "Sheet:" warning in any of the above.
+
+iOS before 26, and the simulator of such a system
+- [ ] The page says the system's sheet is not available; Automatic and Native open nothing, Qt Quick opens the pane.

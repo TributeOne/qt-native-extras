@@ -61,6 +61,19 @@ public:
     // which NativeExtras.Shell's Keyboard knows a window that a container keeps above the
     // keyboard (the modules do not link each other).
     QQuickWindow *moveIntoWindow(qreal width);
+    // The container gives the item's window `size` and shows it `scale` times as large as
+    // the item is laid out (a sheet of the system that floats is shown smaller than the
+    // window it is shown over, with all it holds): the item is laid out for the size divided
+    // by the scale, now, also where the window hears of its size only later. The scale is
+    // that of an item between the window and the app's item, which keeps its own.
+    void setShown(QSizeF size, qreal scale);
+
+    // Whether a finger's vertical drag from `position` (in the item's window) would scroll
+    // something of the item: a Flickable under it with more content than room; and whether
+    // that can still go back, towards its beginning.
+    enum Scroll { ScrollsNothing = 0, Scrolls = 1, ScrollsBack = 2 };
+    int scrollAt(QPointF position) const;
+
     // The keyboard focus to the item (and to its window, if it has one of its own) ...
     void takeFocus();
     // ... and back to where it was: to the window that had it (the window of a container
@@ -84,8 +97,13 @@ signals:
 private:
     void take();
     void fill();
+    void layOut();
     void settle();
     QWindow *focusTarget() const;
+    // hostedcontent_ios.mm: what Qt's iOS plugin tells assistive technology of the window
+    // is built anew soon (accessiblecache_p.h)
+    void followAccessibility();
+    void refreshAccessibilitySoon();
 
     QPointer<QQuickItem> m_item;
     QPointer<QQuickWindow> m_over;
@@ -107,7 +125,11 @@ private:
     bool m_formerFocus = false;
     bool m_taken = false;
     bool m_leaving = false; // returnFocus() was called
+    qreal m_scale = 1;
+    QSizeF m_shownSize; // setShown(): the size the window is getting; empty once it has it
     QPointF m_reported; // hostLaidOut(): the window's place Qt was told last
+    bool m_accessibilityDue = false;
+    qint64 m_accessibilityBuilt = 0;
 };
 
 } // namespace NativeExtras

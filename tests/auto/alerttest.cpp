@@ -96,6 +96,8 @@ void AlertTest::cleanup()
 {
     m_view.reset();
     m_root = nullptr;
+    // what a test left to be deleted later goes now, not when the program leaves
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 // the window's items, through the item tree: a popup's items are not QObject children of the

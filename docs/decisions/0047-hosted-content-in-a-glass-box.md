@@ -1,6 +1,8 @@
 # 0047. A form of the app stands in a native container: the glass box
 
-Status: accepted (2026-12-23)
+Status: accepted (2026-12-23); amended by
+[0048](0048-a-sheet-of-the-system-for-an-item-of-the-app.md) (the accessibility elements
+of a hosted window are built anew when its item changes)
 
 ## Context
 

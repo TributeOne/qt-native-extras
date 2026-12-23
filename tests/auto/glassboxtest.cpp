@@ -46,6 +46,10 @@ private slots:
     void outsidePress();
     void outsidePressWhileClosing();
     void openWhileClosing();
+    void openWhileClosingRefused();
+    void openWhileClosingWithoutABackend();
+    void openFromOpenedChanged_data();
+    void openFromOpenedChanged();
     void openFromDismissed();
     void openFromClosed();
     void openFromWithdrawn();
@@ -247,6 +251,8 @@ void GlassBoxTest::cleanup()
 {
     m_view.reset();
     m_root = nullptr;
+    // what a test left to be deleted later goes now, not when the program leaves
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 // the window's items, through the item tree
@@ -445,6 +451,82 @@ void GlassBoxTest::openWhileClosing()
     box()->close();
     second->go();
     QCOMPARE(*told, QStringList({ "opened", "not opened", "dismissed Closed", "closed" }));
+}
+
+// The box on its way out has gone for a new one that the backend then does not show: it is
+// closed, and says so.
+void GlassBoxTest::openWhileClosingRefused()
+{
+    const std::shared_ptr<Record> first = TestGlassBoxBackend::install(box());
+    box()->open();
+    box()->close();
+    const std::shared_ptr<Record> second = TestGlassBoxBackend::install(box());
+    second->refuse = true;
+    QStringList *told = follow(box());
+    box()->open();
+    QVERIFY(!box()->isOpened());
+    QCOMPARE(first->hidesNow, 1);
+    QCOMPARE(*told, QStringList({ "closed" }));
+    const std::shared_ptr<Record> third = TestGlassBoxBackend::install(box());
+    box()->open();
+    QCOMPARE(third->shows, 1);
+}
+
+// without a backend for the new one, the box on its way out goes on as it was
+void GlassBoxTest::openWhileClosingWithoutABackend()
+{
+    const std::shared_ptr<Record> first = TestGlassBoxBackend::install(box());
+    box()->open();
+    box()->close();
+    QStringList *told = follow(box());
+    QTest::ignoreMessage(QtWarningMsg, "GlassBox: the system has no glass box here, not shown");
+    box()->open();
+    QVERIFY(!box()->isOpened());
+    QCOMPARE(first->hides, 1);
+    QCOMPARE(first->hidesNow, 0);
+    QVERIFY(told->isEmpty());
+    first->go();
+    QCOMPARE(*told, QStringList({ "closed" }));
+}
+
+void GlassBoxTest::openFromOpenedChanged_data()
+{
+    QTest::addColumn<QString>("by");
+    QTest::newRow("close()") << "close";
+    QTest::newRow("a press beside it") << "press";
+    QTest::newRow("a withdrawal") << "go";
+}
+
+// A handler of openedChanged that opens the box again: the box that went is not told any
+// further, neither dismissed() nor closed() come after "opened".
+void GlassBoxTest::openFromOpenedChanged()
+{
+    QFETCH(QString, by);
+    const std::shared_ptr<Record> first = TestGlassBoxBackend::install(box());
+    box()->open();
+    QStringList *told = follow(box());
+    std::shared_ptr<Record> second;
+    connect(box(), &GlassBox::openedChanged, this, [&] {
+        if (!box()->isOpened() && !second) {
+            second = TestGlassBoxBackend::install(box());
+            box()->open();
+        }
+    });
+    QStringList expected({ "not opened", "opened" });
+    if (by == "close") {
+        box()->close();
+    } else if (by == "press") {
+        first->pressOutside();
+        expected.prepend(QStringLiteral("outside"));
+    } else {
+        first->go();
+    }
+    QVERIFY(box()->isOpened());
+    QCOMPARE(*told, expected);
+    QCOMPARE(second->shows, 1);
+    QCOMPARE(second->hides, 0);
+    QTRY_VERIFY(first->dropped);
+    QCOMPARE(*told, expected);
 }
 
 void GlassBoxTest::openFromDismissed()

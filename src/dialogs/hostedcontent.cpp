@@ -3,9 +3,12 @@
 
 #include <QGuiApplication>
 #include <QHash>
+#include <QMetaEnum>
+#include <QMetaProperty>
 #include <QSurfaceFormat>
 #include <QTimer>
 
+#include <algorithm>
 #include <utility>
 
 namespace NativeExtras {
@@ -163,15 +166,24 @@ QQuickWindow *HostedContent::moveIntoWindow(qreal width)
     m_window->setFormat(format);
     m_window->setColor(Qt::transparent);
     m_window->setProperty("_nativeextras_hosted", true);
-    m_holder = m_window->contentItem();
-    // as in moveInto(); from the window, whose content item follows it only once it is shown
-    connect(m_window, &QWindow::widthChanged, this, &HostedContent::fill);
-    connect(m_window, &QWindow::heightChanged, this, &HostedContent::fill);
+    // Between the window and the app's item: it carries the scale a container shows the
+    // window at (setShown), so that the item's own scale, and a binding on it, stay the app's
+    auto *scaled = new QQuickItem(m_window->contentItem());
+    scaled->setTransformOrigin(QQuickItem::TopLeft);
+    m_holder = scaled;
+    // as in moveInto(); and from the window, whose content item follows it only once it is
+    // shown
+    connect(scaled, &QQuickItem::widthChanged, this, &HostedContent::fill);
+    connect(scaled, &QQuickItem::heightChanged, this, &HostedContent::fill);
+    connect(m_window, &QWindow::widthChanged, this, &HostedContent::layOut);
+    connect(m_window, &QWindow::heightChanged, this, &HostedContent::layOut);
     m_window->resize(qRound(width), qRound(implicitHeight()));
+    layOut();
     take();
     // What the item asks for now that it is shown at its width: a hidden control leaves
     // out what it counts only while it shows (Qt Quick Controls: a header, a footer).
     m_window->resize(m_window->width(), qRound(implicitHeight()));
+    layOut();
     return m_window;
 }
 
@@ -232,7 +244,95 @@ void HostedContent::fill()
     // not before the item's own place and size are noted
     if (!m_item || !m_holder || !m_taken)
         return;
-    m_item->setSize(m_window ? QSizeF(m_window->size()) : m_holder->size());
+    m_item->setSize(m_holder->size());
+}
+
+// In a window of its own: what the item lies in has the window's size divided by the scale.
+// The size a container said the window is getting counts until the window has it: Qt hears
+// of a window's new size when the call has returned to the event loop.
+void HostedContent::layOut()
+{
+    if (!m_window || !m_holder)
+        return;
+    if (!m_shownSize.isEmpty() && m_window->size() == m_shownSize.toSize())
+        m_shownSize = QSizeF();
+    const QSizeF size = m_shownSize.isEmpty() ? QSizeF(m_window->size()) : m_shownSize;
+    m_holder->setScale(m_scale);
+    m_holder->setSize(size / m_scale);
+}
+
+void HostedContent::setShown(QSizeF size, qreal scale)
+{
+    if (!m_window || size.isEmpty() || scale <= 0)
+        return;
+    m_shownSize = size;
+    m_scale = scale;
+    layOut();
+}
+
+namespace {
+
+bool flicksSidewaysOnly(const QQuickItem *flickable)
+{
+    const QMetaObject *meta = flickable->metaObject();
+    const QMetaProperty direction = meta->property(meta->indexOfProperty("flickableDirection"));
+    const char *key = direction.enumerator().valueToKey(direction.read(flickable).toInt());
+    return key && qstrcmp(key, "HorizontalFlick") == 0;
+}
+
+// What of `item` and of what it holds scrolls vertically at `point` (in the item's
+// coordinates). Not by QQuickItem::childAt(), which takes the last child at the point
+// whatever lies over what: a Page or a Pane of Qt Quick Controls holds its background
+// after its content, a scroll bar lies beside its list as a later sibling, and an item
+// without a size holds children that show. So: every child that shows, the topmost first
+// (by z, then by its order), down to the first branch in which something scrolls. A
+// Flickable counts where the point is in it, and what it holds is looked at only there;
+// so does an item that clips.
+int scrollIn(const QQuickItem *item, QPointF point, int depth)
+{
+    if (depth > 64)
+        return HostedContent::ScrollsNothing;
+    int scroll = HostedContent::ScrollsNothing;
+    const bool flickable = item->inherits("QQuickFlickable");
+    if ((flickable || item->clip()) && !item->contains(point))
+        return scroll;
+    // By its class name and its properties: QQuickFlickable has no public header.
+    // `interactive` is not asked: a scroller of the app's own may have taken the list's
+    // drags from Qt.
+    if (flickable && !flicksSidewaysOnly(item)) {
+        const bool atBeginning = item->property("atYBeginning").toBool();
+        if (!(atBeginning && item->property("atYEnd").toBool())) {
+            scroll |= HostedContent::Scrolls;
+            if (!atBeginning)
+                scroll |= HostedContent::ScrollsBack;
+        }
+    }
+    QList<QQuickItem *> children = item->childItems();
+    std::stable_sort(children.begin(), children.end(),
+                     [](const QQuickItem *a, const QQuickItem *b) { return a->z() < b->z(); });
+    for (auto it = children.crbegin(); it != children.crend(); ++it) {
+        const QQuickItem *child = *it;
+        if (!child->isVisible())
+            continue;
+        const int below = scrollIn(child, child->mapFromItem(item, point), depth + 1);
+        if (below != HostedContent::ScrollsNothing)
+            return scroll | below;
+    }
+    return scroll;
+}
+
+} // namespace
+
+int HostedContent::scrollAt(QPointF position) const
+{
+    const QQuickItem *item = m_item;
+    if (!item || !item->window())
+        return ScrollsNothing;
+    const QPointF point = item->mapFromScene(position);
+    // beside the item nothing of it scrolls, whatever it holds reaches out there
+    if (!item->contains(point))
+        return ScrollsNothing;
+    return scrollIn(item, point, 0);
 }
 
 void HostedContent::takeFocus()

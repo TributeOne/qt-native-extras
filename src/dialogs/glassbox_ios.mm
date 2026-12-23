@@ -53,7 +53,7 @@ const NSTimeInterval boxOutDuration = 0.2;
 }
 @end
 
-@interface NativeExtrasGlassBoxController : UIViewController
+@interface NativeExtrasGlassBoxController : UIViewController <NativeExtrasPresented>
 @property (nonatomic, strong) UIView *dim;
 @property (nonatomic, strong) UIVisualEffectView *glass;
 // Qt's view, once attached
@@ -63,6 +63,8 @@ const NSTimeInterval boxOutDuration = 0.2;
 @property (nonatomic, copy) void (^onLayout)(void);
 // dismissed, by whatever hand
 @property (nonatomic, copy) void (^onDismissed)(void);
+// NativeExtrasPresented
+@property (nonatomic) BOOL leaving;
 - (instancetype)initWithFrame:(CGRect)frame;
 - (void)setBoxHeight:(CGFloat)height;
 - (void)attachContent:(UIView *)view;
@@ -192,12 +194,32 @@ const NSTimeInterval boxOutDuration = 0.2;
         self.onLayout();
 }
 
-// Also when a controller further down is dismissed and takes this one with it; not when
-// another one covers it.
+// Gone, or only covered by something presented over it? UIKit does not promise either sign
+// for a controller that is taken along with the one below it: asked now, and again when the
+// call has returned and UIKit has finished its books. (A container of the module below this
+// one says so itself, presenterGoes.)
 - (void)viewDidDisappear:(BOOL)animated
 {
     [super viewDidDisappear:animated];
-    if ((self.beingDismissed || !self.presentingViewController) && self.onDismissed)
+    if (self.beingDismissed || !self.presentingViewController) {
+        if (self.onDismissed)
+            self.onDismissed();
+        return;
+    }
+    __weak NativeExtrasGlassBoxController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NativeExtrasGlassBoxController *strongSelf = weakSelf;
+        if (strongSelf && !strongSelf.presentingViewController && !strongSelf.viewIfLoaded.window
+            && strongSelf.onDismissed) {
+            strongSelf.onDismissed();
+        }
+    });
+}
+
+// NativeExtrasPresented
+- (void)presenterGoes
+{
+    if (self.onDismissed)
         self.onDismissed();
 }
 
@@ -270,22 +292,17 @@ struct Box
         NativeExtrasGlassBoxController *shown = std::exchange(controller, nil);
         if (!shown)
             return;
+        shown.leaving = YES;
         shown.onLayout = nil;
         shown.onOutside = nil;
         shown.onDismissed = nil;
+        // a container of the module that is presented over the box goes first
+        tellPresentedOf(shown);
         if (!std::exchange(hiding, true) && content)
             content->returnFocus();
         // Through the presenter: that takes the box and whatever is presented over it, an
-        // alert say. Asked of the box itself, UIKit dismisses only what the box presents and
-        // leaves the box (UIViewController.h, dismissViewControllerAnimated:completion:). A
-        // box without a presenter is one whose presentation UIKit has put off, while the
-        // dismissal of the box before it is under way: that one is asked itself.
-        if (UIViewController *presenter = shown.presentingViewController) {
-            if (!shown.beingDismissed)
-                [presenter dismissViewControllerAnimated:NO completion:nil];
-        } else {
-            [shown dismissViewControllerAnimated:NO completion:nil];
-        }
+        // alert say. Also while a transition of UIKit's runs (the way out of a sheet below).
+        dismissForSure(shown);
         content.reset();
         const GlassBoxBackend::Listener told = std::exchange(listener, {});
         if (told.closed)
@@ -375,15 +392,41 @@ public:
             if (const std::shared_ptr<Box> box = weak.lock())
                 box->tearDown();
         };
-        [presenter presentViewController:controller
-                                animated:NO
-                              completion:^{
-                                  // Qt gives a child window in a foreign view no focus by
-                                  // itself
-                                  const std::shared_ptr<Box> box = weak.lock();
-                                  if (box && box->content && !box->hiding)
-                                      box->content->takeFocus();
-                              }];
+        // Not while a transition runs on what presents it, nor before what the app has closed
+        // there has gone (a sheet that is still on its way out): UIKit may refuse it, and
+        // says nothing.
+        __weak UIView *weakAnchor = anchorView;
+        whenClearToPresent(presenter, ^{
+            const std::shared_ptr<Box> box = weak.lock();
+            UIView *anchorView = weakAnchor;
+            // closed or taken away meanwhile
+            if (!box || box->controller != controller || box->hiding)
+                return;
+            UIViewController *presenter = anchorView ? presenterOf(anchorView) : nil;
+            if (!presenter) {
+                box->tearDown();
+                return;
+            }
+            [presenter presentViewController:controller
+                                    animated:NO
+                                  completion:^{
+                                      // Qt gives a child window in a foreign view no focus
+                                      // by itself
+                                      const std::shared_ptr<Box> box = weak.lock();
+                                      if (box && box->content && !box->hiding)
+                                          box->content->takeFocus();
+                                  }];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                               const std::shared_ptr<Box> box = weak.lock();
+                               // refused: nothing shows, and the box says that it could not stay
+                               if (box && box->controller == controller
+                                   && !controller.presentingViewController
+                                   && !controller.viewIfLoaded.window) {
+                                   box->tearDown();
+                               }
+                           });
+        });
         return true;
     }
 
@@ -399,6 +442,10 @@ public:
         // once: a second call starts no second animation
         if (std::exchange(box->hiding, true))
             return;
+        // from here on nothing is presented over it (presenterOf)
+        box->controller.leaving = YES;
+        // a container of the module that is presented over the box goes first
+        tellPresentedOf(box->controller);
         if (box->content)
             box->content->returnFocus();
         const std::weak_ptr<Box> weak = box;

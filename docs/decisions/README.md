@@ -53,6 +53,7 @@ before changing it.
 | [0045](0045-frame-time-from-the-display-link.md) | The frame clock takes its time from Qt's display link on iOS |
 | [0046](0046-interactive-render-thread.md) | Qt Quick's render thread in the main thread's scheduling class on iOS and macOS |
 | [0047](0047-hosted-content-in-a-glass-box.md) | A form of the app stands in a native container: the glass box |
+| [0048](0048-a-sheet-of-the-system-for-an-item-of-the-app.md) | An item of the app stands in the system's sheet |
 
 ## Adding a record
 

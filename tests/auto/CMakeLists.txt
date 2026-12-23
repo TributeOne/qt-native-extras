@@ -2,8 +2,8 @@
 # The automated tests: the host app of the comparison tests, and the Qt Test programs of
 # the media session, the audio session, the background task, the scroller's presses, its
 # trackpad scrolling, its edges under a ListView's own fixups and its end in mid-work, the
-# frame clock, the render thread's class, the keyboard's inset, alerts, the glass box and the
-# system's text size.
+# frame clock, the render thread's class, the keyboard's inset, alerts, the glass box, the
+# sheet, what rebuilds a hosted window's accessibility elements, and the system's text size.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -230,6 +230,31 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::GuiPrivate Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
     add_test(NAME glassbox COMMAND NativeExtrasGlassBoxTest -platform offscreen)
 
+    # Sheet against a recording backend, its Qt Quick backend in a window, and what it added
+    # to the hosting core (the scale, what a drag would scroll); runs on the offscreen
+    # platform.
+    qt_add_executable(NativeExtrasSheetTest sheettest.cpp testsheetbackend.h
+        testglassboxbackend.h)
+    target_link_libraries(NativeExtrasSheetTest PRIVATE
+        Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
+    add_test(NAME sheet COMMAND NativeExtrasSheetTest -platform offscreen)
+
+    # What makes Qt's iOS plugin forget the accessibility elements of a hosted window
+    # (src/dialogs/accessiblecache_p.h). The file is part of the iOS library only; it needs
+    # nothing but Foundation and is compiled into this test, which runs on a Mac.
+    if(APPLE AND NOT IOS)
+        qt_add_executable(NativeExtrasAccessibleCacheTest accessiblecachetest.mm
+            ${PROJECT_SOURCE_DIR}/src/dialogs/accessiblecache_ios.mm)
+        set_source_files_properties(accessiblecachetest.mm
+            ${PROJECT_SOURCE_DIR}/src/dialogs/accessiblecache_ios.mm
+            PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+        target_include_directories(NativeExtrasAccessibleCacheTest PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/dialogs)
+        target_link_libraries(NativeExtrasAccessibleCacheTest PRIVATE
+            Qt6::Test "-framework Foundation")
+        add_test(NAME accessiblecache COMMAND NativeExtrasAccessibleCacheTest)
+    endif()
+
     # PopupMenu with a Menu of Qt Quick Controls, against a recording backend of the system's
     # menu, and through Qt's own native menus into recording ones of Qt's platform interface
     # (testplatformmenus.h, private API of Qt Gui); runs on the offscreen platform.
@@ -337,4 +362,9 @@ if(NOT IOS AND NOT ANDROID)
     target_link_libraries(NativeExtrasTextScaleTest PRIVATE
         Qt6::Test Qt6::Qml NativeExtras::Text)
     add_test(NAME textscale COMMAND NativeExtrasTextScaleTest -platform offscreen)
+
+    # A test that does not end (a window that never shows, a program that hangs as it
+    # leaves) is ended and counted as failed
+    get_property(all_tests DIRECTORY PROPERTY TESTS)
+    set_tests_properties(${all_tests} PROPERTIES TIMEOUT 600)
 endif()

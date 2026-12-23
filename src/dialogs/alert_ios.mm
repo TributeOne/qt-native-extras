@@ -105,7 +105,16 @@ public:
         static const char endKey = 0;
         objc_setAssociatedObject(controller, &endKey, end, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         m_controller = controller;
-        [presenter presentViewController:controller animated:YES completion:nil];
+        // Not while a transition runs on what presents it, nor before a container the app
+        // has just closed there has gone: over that one the alert would go with it.
+        __weak UIView *weakView = view;
+        whenClearToPresent(presenter, ^{
+            UIView *view = weakView;
+            // closed meanwhile (hide() takes the callback away)
+            if (!view || !*callback)
+                return;
+            [presenterOf(view) presentViewController:controller animated:YES completion:nil];
+        });
     }
 
     void hide() override

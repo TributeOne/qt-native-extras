@@ -92,7 +92,8 @@ public:
     // box when it has appeared, a moment after open() returned). Does nothing while it is
     // open; without an item, with an item that is in another container, without a window to
     // show it over and where the backend has no box it warns and `opened` stays false. A box
-    // that is still on its way out after close() goes at once, without its closed().
+    // that is still on its way out after close() goes at once, without its closed() (which
+    // comes only if the new box cannot be shown after all).
     Q_INVOKABLE void open();
     // Closes it: dismissed(Closed) follows at once, closed() when the box has gone from the
     // screen.

@@ -88,11 +88,6 @@ void GlassBox::open()
         qWarning("GlassBox: contentItem is in another container, not shown");
         return;
     }
-    // a box that is still on its way out goes at once: its item may be this one
-    if (const std::unique_ptr<GlassBoxBackend> closing = std::move(m_backendInUse)) {
-        drop();
-        closing->hide(true);
-    }
     std::unique_ptr<GlassBoxBackend> backend;
     if (m_testBackend)
         backend = std::move(m_testBackend);
@@ -103,6 +98,13 @@ void GlassBox::open()
     if (!backend) {
         qWarning("GlassBox: the system has no glass box here, not shown");
         return;
+    }
+    // A box that is still on its way out goes at once: its item may be this one. Only now
+    // that there is a backend for the new one; without one it goes on as it was.
+    const bool wasClosing = m_backendInUse != nullptr;
+    if (const std::unique_ptr<GlassBoxBackend> closing = std::move(m_backendInUse)) {
+        drop();
+        closing->hide(true);
     }
     GlassBoxBackend::Request request;
     request.content = item;
@@ -134,11 +136,15 @@ void GlassBox::open()
     if (!self)
         return;
     m_showing = false;
-    if (m_backendInUse.get() != shown)
-        return; // gone inside show(): the item was deleted there
-    if (!there) {
-        drop();
-        m_backendInUse.reset();
+    if (m_backendInUse.get() != shown || !there) {
+        // gone inside show() (the item was deleted there), or not shown after all
+        if (m_backendInUse.get() == shown) {
+            drop();
+            m_backendInUse.reset();
+        }
+        // the one that was on its way out has gone for this, and nothing is open
+        if (wasClosing && self && !m_opened && !m_backendInUse)
+            emit closed();
         return;
     }
     m_opened = true;
@@ -161,8 +167,10 @@ void GlassBox::end(DismissReason reason)
     m_opened = false;
     QPointer<GlassBox> self(this);
     emit openedChanged();
-    if (self)
-        emit dismissed(reason);
+    // a handler opened it again: the box that closes is not told any further
+    if (!self || m_opened || m_backendInUse.get() != backend)
+        return;
+    emit dismissed(reason);
     // not a box the app opened again in the meantime
     if (self && m_backendInUse.get() == backend && !m_opened)
         backend->hide(false);
@@ -179,7 +187,8 @@ void GlassBox::gone()
     // without close() or a press: the box could not stay
     if (std::exchange(m_opened, false)) {
         emit openedChanged();
-        if (self)
+        // not after an open() from a handler of that: the box is open again
+        if (self && !m_opened && !m_showing && !m_backendInUse)
             emit dismissed(Withdrawn);
     }
     // not after an open() from one of those handlers: the box is open again
