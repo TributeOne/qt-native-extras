@@ -82,6 +82,13 @@ Window {
             }
         },
         PageEntry {
+            title: qsTr("Glass box")
+            description: qsTr("GlassBox: a form of the app in the system's glass")
+            page: Component {
+                GlassBoxPage {}
+            }
+        },
+        PageEntry {
             title: qsTr("Menus")
             description: qsTr("PopupMenu: a Menu as the system's menu")
             page: Component {
