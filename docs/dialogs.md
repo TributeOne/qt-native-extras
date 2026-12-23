@@ -197,6 +197,29 @@ Item {
 - A box over another container (a box opened from a form that is itself in a box, a box
   over a `Sheet`) gives the keyboard focus back to the window of the container below when
   it closes, if that is still there and shows; else to the app's window.
+- The keyboard after a container has gone (iOS, both native containers and the native
+  `Alert`). UIKit puts back
+  the first responder of the moment a view controller was presented when that controller
+  is dismissed. Where a field below had the keyboard, that responder is a text responder of
+  Qt's iOS plugin, and Qt has replaced it since: the plugin makes a new one when the keys go
+  to a field in the container and again when they come back, and it only ever resigns the
+  one it uses now. Left alone, the keyboard of the old responder stays up for good once the
+  field below loses the focus. So, once a container has left the screen, a text responder
+  of Qt that is the first responder is handed back to Qt where Qt's focus object takes
+  text (Qt then makes its own responder the first one), and resigned where nothing takes
+  text; any other first responder is left alone (`keysaftercontainer_p.h`). Qt's
+  responders are told by the class name prefix of the plugin's classes (`QIOSText`), which
+  is no public Qt API: where a later Qt names them otherwise, nothing is done, and the
+  keyboard may stay up as it did before. After an `Alert` over a field that had the
+  keyboard nothing takes text (the field lost the focus when the alert came): the keyboard
+  UIKit starts to bring back is sent down again at once.
+- Known behaviour: when a container with a field closes over a field that had the keyboard
+  before, the keyboard does not stay. It goes down for about a third of a second and is
+  back without an animation, the field below has the keys and takes text again (measured
+  on an iPhone 15 Pro Max with iOS 27.2). It comes from the container's field leaving the
+  screen, whether or not the app hides the keyboard first; a popup of Qt Quick Controls in
+  the app's own window dips as well, shorter and with the keyboard's animation on the way
+  back.
 - A change of `contentItem`, `backend` or `colorScheme` while the box is open counts from
   the next opening.
 

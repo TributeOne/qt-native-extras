@@ -151,6 +151,13 @@ comes and goes are the system's: the sheet's controller view is clear and adds n
   then on, also while no sheet is open.
 - The project calls a method of Qt's plugin that Qt may change. `accessiblecache_p.h` is the
   one place; `tests/auto/accessiblecachetest.mm` holds the guard, the manual test the rest.
+- The project tells the text responders of Qt's plugin by their class name prefix
+  (`QIOSText`), to hand back or resign the one UIKit makes first responder again after a
+  container has gone (`keysaftercontainer_p.h`, for both containers and the alert;
+  docs/dialogs.md says
+  why). Qt may rename them: then nothing is done and a keyboard may stay up after a field
+  below loses the focus. `tests/auto/keysaftercontainertest.cpp` holds the rule, the
+  manual test the rest.
 - Finding 7 stays: what UIKit itself does with the cursor's rectangle of Qt's text in a
   container (not the edit menu and the loupe of NativeExtras.Text, which map by
   themselves) is off by the window's place. To be right, the foreign window would have to

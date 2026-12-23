@@ -17,6 +17,8 @@ Mac
 - [ ] "Offer ways": an alert with the three buttons; Escape chooses Cancel.
 - [ ] Backend Qt Quick: Qt Quick dialogs; Escape chooses Cancel.
 
+- [ ] iPhone: tap a field of the page so that the keyboard is up, open an alert from a button and answer it: no keyboard is left standing afterwards with no field focused (it may start to rise and goes down at once).
+
 # Hand test: the glass box (iPhone with iOS 26 or later)
 
 Open the gallery's Glass box page. Tick off on the device; note the device and the iOS
@@ -54,7 +56,8 @@ An alert over the box
 
 The keyboard of the page and of the box
 - [ ] Tap "A field of the page": the keyboard comes, the line says an inset of the keyboard's height. "Name a playlist" with the keyboard up: the box opens above the keyboard, which stays; the line says inset 0, visible true. Type in the box's field.
-- [ ] Cancel: the box goes, the keyboard stays for the page's field, and the line says the keyboard's height again; nothing jumps on the way.
+- [ ] Cancel: the box goes; the keyboard goes down for about a third of a second and is back for the page's field without an animation (known, docs/dialogs.md); the line says the keyboard's height again and the page's field takes what is typed.
+- [ ] Then drag the page's list (or whatever on the page takes the keyboard down): the keyboard goes down and stays down; no keyboard is left standing with no field focused. Repeat a few times.
 - [ ] The same with the box closed by a tap beside it.
 
 Rotation
@@ -116,6 +119,7 @@ The keyboard
 - [ ] Type; a long press shows the system's loupe at the finger; a double tap selects a word and the system's edit menu appears at it (in the floating sheet: not shifted, not at another size).
 - [ ] The keyboard goes (Return): the sheet is as it was.
 - [ ] Tap "A field of the page" so that the keyboard is up, then open the form: the sheet comes up whole, and the keyboard follows the field that has the keys.
+- [ ] With the page's field holding the keyboard, open the form, tap its field, type, close the sheet: the page's field has the keys again; then take the keyboard down on the page (a drag on its list): it goes down and stays down.
 
 Content that changes
 - [ ] "Add rows while open" in the short list: the sheet grows with each row, floating, and becomes full when they no longer fit; "Remove rows": back.

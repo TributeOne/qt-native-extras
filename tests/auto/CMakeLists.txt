@@ -255,6 +255,14 @@ if(NOT IOS AND NOT ANDROID)
         add_test(NAME accessiblecache COMMAND NativeExtrasAccessibleCacheTest)
     endif()
 
+    # The rule for the system's first responder after a container has gone
+    # (src/dialogs/keysaftercontainer_p.h): a header, the same on every platform.
+    qt_add_executable(NativeExtrasKeysAfterContainerTest keysaftercontainertest.cpp)
+    target_include_directories(NativeExtrasKeysAfterContainerTest PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/dialogs)
+    target_link_libraries(NativeExtrasKeysAfterContainerTest PRIVATE Qt6::Test)
+    add_test(NAME keysaftercontainer COMMAND NativeExtrasKeysAfterContainerTest)
+
     # PopupMenu with a Menu of Qt Quick Controls, against a recording backend of the system's
     # menu, and through Qt's own native menus into recording ones of Qt's platform interface
     # (testplatformmenus.h, private API of Qt Gui); runs on the offscreen platform.

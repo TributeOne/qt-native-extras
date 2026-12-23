@@ -3,6 +3,7 @@
 // the window the alert belongs to. Compiled with ARC (see CMakeLists.txt). UIKit API as declared
 // in the iOS 26.2 SDK (UIAlertController.h, UIPopoverPresentationController.h).
 #include "alertbackend_p.h"
+#include "keysaftercontainer_p.h"
 #include "presenter_ios_p.h"
 
 #include <QPointer>
@@ -26,6 +27,12 @@
 @implementation NativeExtrasAlertEnd
 - (void)dealloc
 {
+    // An alert is a presented controller as a container is: UIKit puts back who had the
+    // keyboard before it came, a text responder Qt has dropped (under an alert the field
+    // below loses the focus), and its keyboard comes up again for nobody
+    // (keysaftercontainer_p.h; seen on an iPhone with iOS 27.2). Here for an alert that
+    // something else dismissed; a button and hide() say it earlier.
+    dispatch_async(dispatch_get_main_queue(), ^{ NativeExtras::settleKeysAfterContainer(); });
     void (^end)(void) = self.onEnd;
     if (!end)
         return;
@@ -84,6 +91,8 @@ public:
             [controller addAction:[UIAlertAction actionWithTitle:button.text.toNSString()
                                                            style:actionStyle(button.role)
                                                          handler:^(UIAlertAction *) {
+                                                             // the alert goes from here on
+                                                             settleKeysAfterContainer();
                                                              if (auto f = std::exchange(*callback,
                                                                                         nullptr))
                                                                  f(index);
@@ -123,8 +132,10 @@ public:
             *m_finished = nullptr;
         UIAlertController *controller = m_controller;
         m_controller = nil;
-        if (controller.presentingViewController && !controller.beingDismissed)
+        if (controller.presentingViewController && !controller.beingDismissed) {
+            settleKeysAfterContainer();
             [controller dismissViewControllerAnimated:YES completion:nil];
+        }
     }
 
 private:

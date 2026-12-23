@@ -11,6 +11,7 @@
 // UIPresentationController.h, UIGestureRecognizerSubclass.h,
 // UIViewControllerTransitionCoordinator.h). No UIKit type leaves this file.
 #include "hostedcontent_p.h"
+#include "keysaftercontainer_p.h"
 #include "presenter_ios_p.h"
 #include "sheetbackend_p.h"
 
@@ -497,6 +498,9 @@ bool nearlyEqual(CGRect a, CGRect b)
 - (void)viewDidDisappear:(BOOL)animated
 {
     [super viewDidDisappear:animated];
+    // UIKit puts back who had the keyboard before the container came: a responder Qt
+    // has replaced since (keysaftercontainer_p.h)
+    NativeExtras::settleKeysAfterContainer();
     [_watch invalidate];
     _watch = nil;
     for (UIPanGestureRecognizer *pan in _pans)
@@ -625,6 +629,9 @@ struct Shown
         NativeExtrasSheetController *shown = std::exchange(controller, nil);
         if (!shown)
             return;
+        // every way out ends here, also where the controller was taken along with what
+        // presented it and never said that it disappeared (keysaftercontainer_p.h)
+        settleKeysAfterContainer();
         shown.leaving = YES;
         shown.onAligned = nil;
         shown.onPersonDismissed = nil;

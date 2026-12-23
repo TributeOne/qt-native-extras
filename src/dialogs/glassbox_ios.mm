@@ -11,6 +11,7 @@
 // UIAccessibility.h). No UIKit type leaves this file.
 #include "glassboxbackend_p.h"
 #include "hostedcontent_p.h"
+#include "keysaftercontainer_p.h"
 #include "presenter_ios_p.h"
 
 #include <QPointer>
@@ -201,6 +202,9 @@ const NSTimeInterval boxOutDuration = 0.2;
 - (void)viewDidDisappear:(BOOL)animated
 {
     [super viewDidDisappear:animated];
+    // UIKit puts back who had the keyboard before the container came: a responder Qt
+    // has replaced since (keysaftercontainer_p.h)
+    NativeExtras::settleKeysAfterContainer();
     if (self.beingDismissed || !self.presentingViewController) {
         if (self.onDismissed)
             self.onDismissed();
@@ -292,6 +296,9 @@ struct Box
         NativeExtrasGlassBoxController *shown = std::exchange(controller, nil);
         if (!shown)
             return;
+        // every way out ends here, also where the controller was taken along with what
+        // presented it and never said that it disappeared (keysaftercontainer_p.h)
+        settleKeysAfterContainer();
         shown.leaving = YES;
         shown.onLayout = nil;
         shown.onOutside = nil;
