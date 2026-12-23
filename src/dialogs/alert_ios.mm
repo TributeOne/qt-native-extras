@@ -3,6 +3,7 @@
 // the window the alert belongs to. Compiled with ARC (see CMakeLists.txt). UIKit API as declared
 // in the iOS 26.2 SDK (UIAlertController.h, UIPopoverPresentationController.h).
 #include "alertbackend_p.h"
+#include "presenter_ios_p.h"
 
 #include <QPointer>
 #include <QQuickItem>
@@ -12,6 +13,26 @@
 #include <utility>
 
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+
+// Goes with the alert's controller and tells when that goes: an alert that something else
+// dismissed (the box it was presented over closed, say) ends as one without a button.
+// UIAlertController is not for subclassing (UIAlertController.h), and no delegate hears of
+// a dismissal from code.
+@interface NativeExtrasAlertEnd : NSObject
+@property (nonatomic, copy) void (^onEnd)(void);
+@end
+
+@implementation NativeExtrasAlertEnd
+- (void)dealloc
+{
+    void (^end)(void) = self.onEnd;
+    if (!end)
+        return;
+    // the controller may be released on any thread, and in the middle of a dismissal
+    dispatch_async(dispatch_get_main_queue(), end);
+}
+@end
 
 namespace NativeExtras {
 
@@ -28,15 +49,6 @@ UIAlertActionStyle actionStyle(AlertButton::Role role)
         break;
     }
     return UIAlertActionStyleDefault;
-}
-
-// what presents the alert: the top of what the window's root presents
-UIViewController *presenterOf(UIView *view)
-{
-    UIViewController *presenter = view.window.rootViewController;
-    while (presenter.presentedViewController && !presenter.presentedViewController.beingDismissed)
-        presenter = presenter.presentedViewController;
-    return presenter;
 }
 
 class IosAlertBackend : public AlertBackend
@@ -84,6 +96,14 @@ public:
             popover.sourceView = view;
             popover.sourceRect = rect.toCGRect();
         }
+        // without a button: only if none was chosen and hide() did not come first
+        NativeExtrasAlertEnd *end = [[NativeExtrasAlertEnd alloc] init];
+        end.onEnd = ^{
+            if (auto f = std::exchange(*callback, nullptr))
+                f(-1);
+        };
+        static const char endKey = 0;
+        objc_setAssociatedObject(controller, &endKey, end, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         m_controller = controller;
         [presenter presentViewController:controller animated:YES completion:nil];
     }
