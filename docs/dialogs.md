@@ -462,7 +462,8 @@ most twice a second while it keeps drawing) and tells UIKit that the layout chan
 they differ. It does that through
 `clearAccessibleCache`, a method of Qt's iOS plugin that is not public Qt API, and only if
 the view has it: with a Qt that has none the elements go stale as before, and nothing else
-happens. Both containers get it.
+happens. Both containers get it. The guarded call lives in Core, which Dialogs links for
+it.
 
 ### Limits
 

@@ -3,8 +3,8 @@
 //
 // Qt's iOS plugin gives each Qt window's view (QUIView) one flat list of elements
 // (QMacAccessibilityElement, one per accessible QML item, in the item tree's order; Qt 6.11,
-// quiview_accessibility.mm and quiaccessibilityelement.mm). Three gaps, filled at run time
-// on Qt's classes once native bars are installed:
+// quiview_accessibility.mm and quiaccessibilityelement.mm). Two gaps are filled at run time
+// on Qt's classes once native bars are installed, and a third by Core while they are shown:
 // - order: a ListView adds a delegate it creates for a row above the others at the end of
 //   its children, so after scrolling back the rows read out of order. Whenever Qt builds the
 //   list anew, the elements of each Flickable (ListView) are sorted by their frames, top to
@@ -12,10 +12,9 @@
 //   Qt's order.
 // - three-finger swipes: Qt's accessibilityScroll: hands them to the item's scroll actions
 //   and returns YES even without a handler, so nothing moves and VoiceOver says nothing.
-//   Instead the Flickable (ListView) around the element moves by about a visible page, so
-//   the row cut off at the bottom becomes the first one shown (back: the row cut off at the
-//   top becomes the last), VoiceOver's cursor goes to the first row fully shown and the rows
-//   are announced ("Rows 9 to 16 of 400"). Swipe up or next: further down the list.
+//   Core moves the Flickable around the element by a page instead (accessiblescroll.h, which
+//   an app without native bars turns on by itself); here it is turned on while the bars are
+//   shown, with the part of a list between the bars as the page.
 // - the cursor on a row behind a bar or below the visible area (swiping on from the last
 //   row shown reaches rows the list keeps ready below it): Qt does not scroll there, so
 //   accessibilityElementDidBecomeFocused moves the list until the row is fully shown.
@@ -24,22 +23,20 @@
 // them, the fixes are left out with a warning and VoiceOver works as Qt alone provides.
 #include "shellaccessibility_p.h"
 
+#include "accessiblescroll_p.h"
 #include "appshell.h"
 
 #include <QAccessible>
-#include <QCoreApplication>
 #include <QHash>
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
 
-#include <algorithm>
 #include <cmath>
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
-#import "NativeExtrasShell-Swift.h"
 
 namespace NativeExtras {
 
@@ -53,12 +50,6 @@ char g_qtSorted; // associated with a QUIView: its list is sorted (until Qt clea
 UIView *viewOf(QWindow *window)
 {
     return (__bridge UIView *)reinterpret_cast<void *>(window->winId());
-}
-
-void post(NSString *kind, id argument)
-{
-    if (@available(iOS 26, *))
-        [NEShellAccessibility post:kind argument:argument];
 }
 
 QQuickItem *itemOf(id element)
@@ -80,107 +71,13 @@ QQuickItem *flickableOf(QQuickItem *item)
     return nullptr;
 }
 
-// where the list's content can be seen, in window coordinates: the list, inside a shell
-// with native bars also only between the bars
-QRectF visibleBand(QQuickItem *list)
+// what shows of a list inside a shell with native bars: only what lies between the bars
+QRectF betweenBars(const QQuickItem *list, const QRectF &own)
 {
-    QRectF band = list->mapRectToScene(QRectF(0, 0, list->width(), list->height()));
-    if (g_shell && g_shell->isAncestorOf(list)) {
-        const QRectF shell = g_shell->mapRectToScene(g_shell->boundingRect());
-        band = band.intersected(shell.adjusted(0, g_shell->topInset(), 0, -g_shell->bottomInset()));
-    }
-    return band;
-}
-
-// contentY within the list's range; false if it does not move
-bool scrollListTo(QQuickItem *list, qreal y)
-{
-    const qreal origin = list->property("originY").toReal();
-    const qreal min = origin - list->property("topMargin").toReal();
-    const qreal end = origin + list->property("contentHeight").toReal() - list->height()
-            + list->property("bottomMargin").toReal();
-    const qreal max = std::max(min, end);
-    const qreal target = std::clamp(y, min, max);
-    if (std::abs(target - list->property("contentY").toReal()) < 0.5)
-        return false;
-    list->setProperty("contentY", target);
-    return true;
-}
-
-// the list's delegates fully in the band, top to bottom
-QList<QQuickItem *> rowsShown(QQuickItem *list)
-{
-    QList<QQuickItem *> rows;
-    auto *content = list->property("contentItem").value<QQuickItem *>();
-    if (!content)
-        return rows;
-    const QRectF band = visibleBand(list).adjusted(-0.5, -0.5, 0.5, 0.5);
-    for (QQuickItem *row : content->childItems()) {
-        if (row->isVisible() && row->property("index").isValid()
-            && band.contains(row->mapRectToScene(QRectF(0, 0, row->width(), row->height()))))
-            rows << row;
-    }
-    std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) {
-        return a->mapToScene(QPointF()).y() < b->mapToScene(QPointF()).y();
-    });
-    return rows;
-}
-
-// the element VoiceOver has for `row` (the row's item or one inside it), from the list Qt
-// gives VoiceOver
-id elementFor(QQuickItem *row)
-{
-    if (!row->window())
-        return nil;
-    for (id element in viewOf(row->window()).accessibilityElements) {
-        QQuickItem *item = itemOf(element);
-        if (item && (item == row || row->isAncestorOf(item)))
-            return element;
-    }
-    return nil;
-}
-
-BOOL qtAccessibilityScroll(id self, SEL, UIAccessibilityScrollDirection direction)
-{
-    QQuickItem *list = flickableOf(itemOf(self));
-    const bool forward = direction == UIAccessibilityScrollDirectionUp
-            || direction == UIAccessibilityScrollDirectionNext;
-    const bool back = direction == UIAccessibilityScrollDirectionDown
-            || direction == UIAccessibilityScrollDirectionPrevious;
-    if (!list || !(forward || back))
-        return NO; // nothing to scroll here: VoiceOver asks further up, then says so
-    const QRectF band = visibleBand(list);
-    qreal dy = forward ? band.height() : -band.height();
-    // the row cut off at the band's edge (or the next one beyond it) starts the new page
-    if (auto *content = list->property("contentItem").value<QQuickItem *>()) {
-        for (QQuickItem *row : content->childItems()) {
-            if (!row->isVisible() || !row->property("index").isValid())
-                continue;
-            const QRectF r = row->mapRectToScene(QRectF(0, 0, row->width(), row->height()));
-            if (forward && r.bottom() > band.bottom() + 0.5 && r.top() - band.top() > 0)
-                dy = std::min(dy, r.top() - band.top());
-            else if (!forward && r.top() < band.top() - 0.5 && r.bottom() - band.bottom() < 0)
-                dy = std::max(dy, r.bottom() - band.bottom());
-        }
-    }
-    if (!scrollListTo(list, list->property("contentY").toReal() + dy))
-        return NO;
-    QPointer<QQuickItem> guard(list);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!guard)
-            return;
-        const QList<QQuickItem *> rows = rowsShown(guard);
-        if (rows.isEmpty())
-            return;
-        const QString text =
-                QCoreApplication::translate("NativeExtras::AppShell", "Rows %1 to %2 of %3")
-                        .arg(rows.first()->property("index").toInt() + 1)
-                        .arg(rows.last()->property("index").toInt() + 1)
-                        .arg(guard->property("count").toInt());
-        post(@"layoutChanged", elementFor(rows.first()));
-        post(@"pageScrolled", text.toNSString());
-    });
-    return YES;
+    if (!g_shell || !g_shell->isAncestorOf(list))
+        return own;
+    const QRectF shell = g_shell->mapRectToScene(g_shell->boundingRect());
+    return own.intersected(shell.adjusted(0, g_shell->topInset(), 0, -g_shell->bottomInset()));
 }
 
 void qtAccessibilityFocused(id self, SEL)
@@ -189,7 +86,7 @@ void qtAccessibilityFocused(id self, SEL)
     QQuickItem *list = flickableOf(item);
     if (!list)
         return;
-    const QRectF band = visibleBand(list);
+    const QRectF band = AccessibleScroll::visibleBand(list);
     const QRectF r = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
     qreal dy = 0;
     if (r.top() < band.top() - 0.5 || r.height() > band.height())
@@ -197,7 +94,7 @@ void qtAccessibilityFocused(id self, SEL)
     else if (r.bottom() > band.bottom() + 0.5)
         dy = r.bottom() - band.bottom();
     if (dy != 0)
-        scrollListTo(list, list->property("contentY").toReal() + dy);
+        AccessibleScroll::scrollTo(list, list->property("contentY").toReal() + dy);
 }
 
 void qtInitAccessibility(UIView *self, SEL cmd)
@@ -260,9 +157,6 @@ void installHooks()
         qWarning("AppShell: Qt's accessibility classes not found, VoiceOver fixes not installed");
         return;
     }
-    const SEL scroll = @selector(accessibilityScroll:);
-    if (Method m = class_getInstanceMethod(element, scroll))
-        method_setImplementation(m, IMP(qtAccessibilityScroll));
     class_addMethod(element, @selector(accessibilityElementDidBecomeFocused),
                     IMP(qtAccessibilityFocused), "v@:");
     Method init = class_getInstanceMethod(view, NSSelectorFromString(@"initAccessibility"));
@@ -278,6 +172,8 @@ void installHooks()
 void setAccessibilityShell(AppShell *shell)
 {
     g_shell = shell;
+    AccessibleScroll::setBandNarrowing(shell ? betweenBars : nullptr);
+    AccessibleScroll::setActiveForShell(shell);
     if (shell)
         installHooks();
 }

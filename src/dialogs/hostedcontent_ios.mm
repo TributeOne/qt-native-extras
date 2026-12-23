@@ -13,7 +13,7 @@
 // on the screen, and what Qt reports from it is right. In a host view that is itself the
 // box, every rectangle would be relative to the box.
 #include "hostedcontent_p.h"
-#include "accessiblecache_p.h"
+#include "accessibleplugin_p.h"
 
 #include <QAccessible>
 #include <QDateTime>
@@ -86,7 +86,7 @@ const qint64 accessibilityRest = 500;
 
 } // namespace
 
-// Qt's plugin does not forget the elements of a child window (accessiblecache_p.h). Whatever
+// Qt's plugin does not forget the elements of a child window (accessibleplugin_p.h in Core). Whatever
 // changes what the item shows draws a frame: the window's frames are followed, only while
 // assistive technology is in use.
 void HostedContent::followAccessibility()

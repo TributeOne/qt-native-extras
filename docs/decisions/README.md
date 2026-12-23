@@ -54,6 +54,8 @@ before changing it.
 | [0046](0046-interactive-render-thread.md) | Qt Quick's render thread in the main thread's scheduling class on iOS and macOS |
 | [0047](0047-hosted-content-in-a-glass-box.md) | A form of the app stands in a native container: the glass box |
 | [0048](0048-a-sheet-of-the-system-for-an-item-of-the-app.md) | An item of the app stands in the system's sheet |
+| [0049](0049-voiceover-scroll-reaches-the-flickable.md) | VoiceOver's scroll gesture reaches the Flickable, for any app that asks |
+| [0050](0050-an-item-views-rows-for-assistive-technology.md) | An item view's rows are put right for assistive technology, for any app that asks |
 
 ## Adding a record
 

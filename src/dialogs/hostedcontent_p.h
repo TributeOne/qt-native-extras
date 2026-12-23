@@ -101,7 +101,7 @@ private:
     void settle();
     QWindow *focusTarget() const;
     // hostedcontent_ios.mm: what Qt's iOS plugin tells assistive technology of the window
-    // is built anew soon (accessiblecache_p.h)
+    // is built anew soon (accessibleplugin_p.h in Core)
     void followAccessibility();
     void refreshAccessibilitySoon();
 

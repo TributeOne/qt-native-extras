@@ -3,7 +3,8 @@
 # the media session, the audio session, the background task, the scroller's presses, its
 # trackpad scrolling, its edges under a ListView's own fixups and its end in mid-work, the
 # frame clock, the render thread's class, the keyboard's inset, alerts, the glass box, the
-# sheet, what rebuilds a hosted window's accessibility elements, and the system's text size.
+# sheet, the guards on Qt's iOS accessibility code, VoiceOver's scroll, an item view's rows
+# for assistive technology, and the system's text size.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -239,21 +240,35 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
     add_test(NAME sheet COMMAND NativeExtrasSheetTest -platform offscreen)
 
-    # What makes Qt's iOS plugin forget the accessibility elements of a hosted window
-    # (src/dialogs/accessiblecache_p.h). The file is part of the iOS library only; it needs
-    # nothing but Foundation and is compiled into this test, which runs on a Mac.
+    # What the modules lean on in the accessibility code of Qt's iOS plugin
+    # (src/core/accessibleplugin_p.h): the guards. The file is part of the iOS library only;
+    # it needs nothing but Foundation and is compiled into this test, which runs on a Mac.
     if(APPLE AND NOT IOS)
-        qt_add_executable(NativeExtrasAccessibleCacheTest accessiblecachetest.mm
-            ${PROJECT_SOURCE_DIR}/src/dialogs/accessiblecache_ios.mm)
-        set_source_files_properties(accessiblecachetest.mm
-            ${PROJECT_SOURCE_DIR}/src/dialogs/accessiblecache_ios.mm
+        qt_add_executable(NativeExtrasAccessiblePluginTest accessibleplugintest.mm
+            ${PROJECT_SOURCE_DIR}/src/core/accessibleplugin_ios.mm)
+        set_source_files_properties(accessibleplugintest.mm
+            ${PROJECT_SOURCE_DIR}/src/core/accessibleplugin_ios.mm
             PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-        target_include_directories(NativeExtrasAccessibleCacheTest PRIVATE
-            ${PROJECT_SOURCE_DIR}/src/dialogs)
-        target_link_libraries(NativeExtrasAccessibleCacheTest PRIVATE
+        target_include_directories(NativeExtrasAccessiblePluginTest PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/core)
+        target_link_libraries(NativeExtrasAccessiblePluginTest PRIVATE
             Qt6::Test "-framework Foundation")
-        add_test(NAME accessiblecache COMMAND NativeExtrasAccessibleCacheTest)
+        add_test(NAME accessibleplugin COMMAND NativeExtrasAccessiblePluginTest)
     endif()
+
+    # What VoiceOver's scroll gesture moves and how far (src/core/accessiblescroll_p.h): the
+    # rule on Flickables in a window; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasAccessibleScrollTest accessiblescrolltest.cpp)
+    target_link_libraries(NativeExtrasAccessibleScrollTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Core)
+    add_test(NAME accessiblescroll COMMAND NativeExtrasAccessibleScrollTest -platform offscreen)
+
+    # Which delegates of an item view are told to assistive technology after it has moved
+    # (src/core/accessiblerows_p.h): Qt's fault shown, then the repair; offscreen.
+    qt_add_executable(NativeExtrasAccessibleRowsTest accessiblerowstest.cpp)
+    target_link_libraries(NativeExtrasAccessibleRowsTest PRIVATE
+        Qt6::Test Qt6::Quick NativeExtras::Core)
+    add_test(NAME accessiblerows COMMAND NativeExtrasAccessibleRowsTest -platform offscreen)
 
     # Where the native sheet puts Qt's view (src/dialogs/sheetmotion_p.h): the function its
     # alignment calls; a header, the same on every platform.

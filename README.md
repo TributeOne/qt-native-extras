@@ -91,7 +91,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 
 | QML module | Link target | What it has |
 |---|---|---|
-| `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames), `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks) and `setInteractiveRenderThreadEnabled()` (C++: Qt Quick's render thread in the main thread's scheduling class on iOS and macOS, off unless the app asks). See [docs/core.md](docs/core.md) |
+| `NativeExtras.Core` | `NativeExtras::Core` | `FrameClock` (C++: one tick per rendered frame with a sub-millisecond time, shared by all animations here), `FrameLog` (QML singleton: frame rate and frame phases per run of frames), `setHighRefreshRateEnabled()` (C++: 120 Hz on ProMotion devices, off unless the app asks), `setInteractiveRenderThreadEnabled()` (C++: Qt Quick's render thread in the main thread's scheduling class on iOS and macOS, off unless the app asks), `setAccessibleScrollEnabled()` (C++: VoiceOver's swipe with three fingers scrolls the `Flickable` around the element, on iOS, off unless the app asks; the rule has an automated test, the gesture was sent to elements from inside a test build on an iPhone 15 Pro Max with iOS 27.2, VoiceOver itself has not been run) and `setAccessibleRowsEnabled()` (C++: the rows of a `ListView` or `GridView` stay known to assistive technology after the view was scrolled, which Qt 6.11 does not see to, on every platform, off unless the app asks; automated test, and run the same way on that iPhone). See [docs/core.md](docs/core.md) |
 | `NativeExtras.Physics` | `NativeExtras::Physics` | `PlatformScroller`: scrolls a `Flickable`/`ListView` with iOS bounce, fling and gesture rules, a port of Flutter's `BouncingScrollPhysics`, or with Android's fling, hard edges and stretch overscroll, a port of Flutter's `ClampingScrollPhysics` and `StretchingOverscrollIndicator`. Its `physics` property chooses: `Platform` (the default: Android's on Android, the iOS one everywhere else), `Bouncing` or `Clamping`. `PageScroller`: turns pages that lie side by side, a port of Flutter's `TabBarView` |
 | `NativeExtras.Navigation` | `NativeExtras::Navigation` | `PageNavigator`: a page stack with the iOS push/pop transition and an interactive back swipe, a port of Flutter's `CupertinoPageRoute`; on Android by default with Android's transition and its predictive back transition, a port of Flutter's `MaterialPageRoute` there (`pageTransition` selects either) |
 | `NativeExtras.Shell` | `NativeExtras::Shell` | `AppShell` with `ShellTab`, `ShellAccessory`, `ShellAction` and the `NavigationBar` attached properties: tab bar, navigation bar per tab, search tab and accessory bar, described once in QML. Native bars with the system's scroll edge effect on iOS 26 or later, Qt Quick Controls everywhere. `Keyboard`: the software keyboard as an inset of the window. See [docs/shell.md](docs/shell.md) |
@@ -102,7 +102,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | `NativeExtras.Menus` | `NativeExtras::Menus` | `PopupMenu`: opens a `Menu` of Qt Quick Controls as the system's menu (macOS; iOS 17.4 or later) or as itself; switchable while the app runs. See [docs/menus.md](docs/menus.md) |
 | `NativeExtras.Text` | `NativeExtras::Text` | `TextEditMenu`: the system's edit menu (Cut, Copy, Paste, Select All, Look Up, Share, the app's own) over a text selection that the app draws itself in Qt Quick. `TextLoupe`: the system's loupe over that text while a handle is dragged. iOS only, elsewhere `supported` is false and the app shows its own. `TextScale`: the text size chosen in the system's settings as a factor (Dynamic Type on iOS, 1.0 elsewhere). See [docs/text.md](docs/text.md) |
 
-Dependencies: Core ← Physics ← Navigation ← Shell. Media, Background, Dialogs, Menus and Text stand alone. Linking a module
+Dependencies: Core ← Physics ← Navigation ← Shell, and Core ← Dialogs. Media, Background, Menus and Text stand alone. Linking a module
 brings the ones it depends on. The Qt Quick backends of Shell and Dialogs use Qt Quick Controls; Menus
 opens a Menu of Qt Quick Controls.
 
@@ -283,6 +283,15 @@ Things to know:
 - Qt Quick's render thread in the main thread's scheduling class on iOS and macOS is opt-in,
   too: call `NativeExtras::setInteractiveRenderThreadEnabled(true)` (`renderthread.h`,
   `NativeExtras::Core`) in `main()`. See [docs/core.md](docs/core.md#interactive-render-thread).
+- VoiceOver's scroll gesture for the lists of a Qt Quick app on iOS is opt-in as well: call
+  `NativeExtras::setAccessibleScrollEnabled(true)` (`accessiblescroll.h`,
+  `NativeExtras::Core`) after the `QGuiApplication` is constructed. See
+  [docs/core.md](docs/core.md#voiceovers-scroll-gesture).
+- So is the repair of a `ListView`'s and a `GridView`'s rows for assistive technology,
+  which Qt loses when the view is scrolled, on every platform: call
+  `NativeExtras::setAccessibleRowsEnabled(true)` (`accessiblerows.h`, `NativeExtras::Core`)
+  after the `QGuiApplication` is constructed. See
+  [docs/core.md](docs/core.md#an-item-views-rows-for-assistive-technology).
 - iOS: use CMake's Xcode generator. The iOS backends are Objective-C++ and Swift; a
   project that adds this one with `add_subdirectory()` should call
   `enable_language(OBJCXX Swift)` in its top-level `CMakeLists.txt`.
@@ -305,7 +314,7 @@ cmake --build build-macos
 
 python3 tools/compare_physics.py    # scroll physics vs. the Flutter reference
 python3 tools/compare_route.py      # page transitions and back swipe vs. the reference
-ctest --test-dir build-macos        # media session, audio session, background task, scroller presses, trackpad, edges, alerts, the glass box, the sheet, the accessibility cache of hosted windows, menus
+ctest --test-dir build-macos        # media session, audio session, background task, scroller presses, trackpad, edges, alerts, the glass box, the sheet, the guards on Qt's iOS accessibility code, VoiceOver's scroll rule, an item view's rows for assistive technology, menus
 python3 tools/flutter_ref.py selftest
 ```
 

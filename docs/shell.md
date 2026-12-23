@@ -424,11 +424,18 @@ iPhone 15 Pro Max with iOS 27.0.1 and Qt 6.11.3).
   parent: navigation bar (buttons, title), Qt content, accessory bar, tab bar. The driven
   titles are headers; a finished page change moves the cursor to the new title; the escape
   gesture goes back. On Qt's side (`shellaccessibility_ios.mm`) the rows of a list are
-  sorted top to bottom, a three-finger swipe scrolls the list by a page and a focused row
-  behind a bar is scrolled into view. These last fixes replace methods of private classes
-  of Qt's iOS plugin by name; if a Qt version renames them, they are left out with a
-  warning. Window titles should be empty on iOS: Qt's VoiceOver bridge reads a title as an
-  element over the whole screen.
+  sorted top to bottom and a focused row behind a bar is scrolled into view; a three-finger
+  swipe scrolls the list by a page of what shows between the bars, which is Core's
+  `setAccessibleScrollEnabled()` turned on for as long as the native bars are shown
+  ([core.md](core.md#voiceovers-scroll-gesture)). Since
+  [decision 0049](decisions/0049-voiceover-scroll-reaches-the-flickable.md) a swipe up
+  goes further down the list and a swipe down back; before, it was the other way round.
+  The rows a list brings into view are known to VoiceOver only with Core's
+  `setAccessibleRowsEnabled()`, which an app turns on itself
+  ([core.md](core.md#an-item-views-rows-for-assistive-technology)). These fixes replace
+  methods of private classes of Qt's iOS plugin by name; if a Qt version renames them,
+  they are left out with a warning. Window titles should be empty on iOS: Qt's VoiceOver
+  bridge reads a title as an element over the whole screen.
 - A `ListView` that keeps a current item keeps its delegate alive however far it has
   scrolled away, and VoiceOver reads it; lists under the shell use `currentIndex: -1`.
 

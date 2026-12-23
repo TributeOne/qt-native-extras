@@ -5,11 +5,12 @@
 # glass on iOS 26 or later or a pane of Qt Quick Controls; and Sheet, the same for a sheet
 # from the lower edge, the system's on iOS 26 or later. The Qt Quick backends
 # (QtQuickAlert.qml, QtQuickContainer.qml) import QtQuick.Controls, the alert's also
-# QtQuick.Layouts: an app needs Qt Quick Controls at run time. Standalone: no dependency on
-# the other modules.
+# QtQuick.Layouts: an app needs Qt Quick Controls at run time. Core is a private dependency:
+# it has what makes Qt's iOS plugin forget a hosted window's accessibility elements
+# (accessibleplugin_p.h).
 if(IOS)
     set(platform_sources alert_ios.mm glassbox_ios.mm hostedcontent_ios.mm presenter_ios_p.h
-        sheet_ios.mm sheetmotion_p.h accessiblecache_p.h accessiblecache_ios.mm
+        sheet_ios.mm sheetmotion_p.h
         keysaftercontainer_p.h keysaftercontainer_ios.mm)
 elseif(APPLE)
     set(platform_sources alert_macos.mm glassbox_stub.cpp sheet_stub.cpp)
@@ -30,11 +31,12 @@ nativeextras_add_module(Dialogs
         quickcontainer_p.h quickcontainer.cpp
         ${platform_sources}
     QML_FILES QtQuickAlert.qml QtQuickContainer.qml
+    PRIVATE_LIBRARIES NativeExtrasCore
 )
 
 if(IOS)
     nativeextras_ios_backend(NativeExtrasDialogs alert_ios.mm glassbox_ios.mm
-        hostedcontent_ios.mm sheet_ios.mm accessiblecache_ios.mm keysaftercontainer_ios.mm)
+        hostedcontent_ios.mm sheet_ios.mm keysaftercontainer_ios.mm)
     target_link_libraries(NativeExtrasDialogs PRIVATE "-framework UIKit"
         "-framework QuartzCore")
 elseif(APPLE)

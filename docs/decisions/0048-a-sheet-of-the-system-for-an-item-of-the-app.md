@@ -142,7 +142,11 @@ comes and goes are the system's: the sheet's controller view is clear and adds n
   none); as it goes the system puts the sheet down at once, behind the keyboard.
 - **A box or an alert over the sheet** does not move it: the system pushes a sheet back
   under another sheet only. Recorded for both, over a floating and a full sheet, coming
-  and going: the sheet stays where it is in every frame.
+  and going: the sheet stays where it is in every frame. Under a second `Sheet` the
+  system gives a floating sheet the place and height of the one in front (77 points down
+  over half a second in the run) and puts it back when that one goes; the view stays
+  within 0.03 points of the sheet's corner and its rectangle is the sheet's in every
+  frame. A full sheet under a second one does not move.
 - **The keyboard's edge** is taken from the keyboard's notifications, not from a layout
   guide (finding 4). They are followed from the time an app makes its first `Sheet`: UIKit
   has no call that tells where the keyboard is, and a sheet has to know when it comes up.
@@ -203,8 +207,9 @@ comes and goes are the system's: the sheet's controller view is clear and adds n
   recognizers of the views the sheet lies in, taken away when the sheet goes.
 - Two observers of the keyboard's notifications in every app that makes a `Sheet`, from
   then on, also while no sheet is open.
-- The project calls a method of Qt's plugin that Qt may change. `accessiblecache_p.h` is the
-  one place; `tests/auto/accessiblecachetest.mm` holds the guard, the manual test the rest.
+- The project calls a method of Qt's plugin that Qt may change. `accessibleplugin_p.h` (in
+  Core since 0049) is the one place; `tests/auto/accessibleplugintest.mm` holds the guard,
+  the manual test the rest.
 - The project tells the text responders of Qt's plugin by their class name prefix
   (`QIOSText`), to hand back or resign the one UIKit makes first responder again after a
   container has gone (`keysaftercontainer_p.h`, for both containers and the alert;
