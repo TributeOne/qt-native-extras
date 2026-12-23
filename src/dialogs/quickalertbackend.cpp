@@ -2,6 +2,7 @@
 // The Alert's backend made of Qt Quick Controls: QtQuickAlert.qml, a Dialog in the overlay of
 // the window the alert belongs to, in the application's style.
 #include "alertbackend_p.h"
+#include "declared_p.h"
 
 #include <QPointer>
 #include <QQmlComponent>
@@ -25,7 +26,8 @@ public:
     {
         m_finished = std::move(finished);
         QQuickItem *anchor = request.anchor;
-        QQmlEngine *engine = anchor ? qmlEngine(anchor) : nullptr;
+        QQmlContext *context = declaredContextOf(request.owner, anchor);
+        QQmlEngine *engine = context ? context->engine() : nullptr;
         QQuickWindow *window = anchor ? anchor->window() : nullptr;
         if (!engine || !window) {
             qWarning("Alert: not in a window of a QML engine, not shown");
@@ -52,7 +54,7 @@ public:
                   { QStringLiteral("roles"), QVariant::fromValue(roles) },
                   { QStringLiteral("sheet"), request.style == Alert::ActionSheet },
                   { QStringLiteral("cancelIndex"), cancelIndex } },
-                qmlContext(anchor));
+                context);
         if (!m_dialog) {
             qWarning("Alert: QtQuickAlert: %s", qPrintable(component.errorString()));
             finishLater(-1);

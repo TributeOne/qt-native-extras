@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "alert.h"
 #include "alertbackend_p.h"
+#include "declared_p.h"
 
 #include <QCoreApplication>
 #include <QQuickItem>
@@ -109,11 +110,7 @@ bool Alert::nativeAvailable()
 
 QQuickItem *Alert::anchor() const
 {
-    for (QObject *object = parent(); object; object = object->parent()) {
-        if (auto *item = qobject_cast<QQuickItem *>(object))
-            return item;
-    }
-    return nullptr;
+    return declaredAnchorOf(this);
 }
 
 void Alert::open()
@@ -130,6 +127,7 @@ void Alert::open()
     request.message = m_message;
     request.style = m_style;
     request.anchor = anchor();
+    request.owner = this;
     bool cancel = false;
     m_shownButtons.clear();
     for (AlertButton *button : list) {

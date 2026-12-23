@@ -7,6 +7,7 @@
 #include "alert.h"
 
 #include <QList>
+#include <QObject>
 #include <QPointer>
 #include <QString>
 
@@ -32,6 +33,9 @@ public:
         Alert::Style style = Alert::Dialog;
         QList<Button> buttons; // in the app's order; at most one has the role Cancel
         QPointer<QQuickItem> anchor; // in the window to show it in; null: none known
+        // the object of the app that asks: the Qt Quick backend makes its items with that
+        // object's QML engine and context (the anchor may be an item made in C++, without one)
+        QPointer<QObject> owner;
     };
 
     virtual ~AlertBackend() = default;

@@ -27,6 +27,9 @@ public:
     {
         QPointer<QQuickItem> content;
         QPointer<QQuickItem> anchor; // an item in the window to show the box over
+        // the object of the app that asks: the Qt Quick backend makes its items with that
+        // object's QML engine and context (the anchor may be an item made in C++, without one)
+        QPointer<QObject> owner;
         Qt::ColorScheme colorScheme = Qt::ColorScheme::Unknown; // Unknown: the system's
     };
     struct Listener

@@ -3,7 +3,7 @@
 # (UIAlertController on iOS, NSAlert on macOS) or by Qt Quick Controls in the app's style, and
 # GlassBox, a box in the middle of the screen that shows an item of the app, of the system's
 # glass on iOS 26 or later or a pane of Qt Quick Controls. The Qt Quick backends
-# (QtQuickAlert.qml, QtQuickGlassBox.qml) import QtQuick.Controls, the alert's also
+# (QtQuickAlert.qml, QtQuickContainer.qml) import QtQuick.Controls, the alert's also
 # QtQuick.Layouts: an app needs Qt Quick Controls at run time. Standalone: no dependency on
 # the other modules.
 if(IOS)
@@ -14,17 +14,18 @@ else()
     set(platform_sources alert_stub.cpp glassbox_stub.cpp)
 endif()
 
-# the Qt Quick backends' items, created by quickalertbackend.cpp and quickglassboxbackend.cpp;
-# not types for apps
-set_source_files_properties(QtQuickAlert.qml QtQuickGlassBox.qml
+# the Qt Quick backends' items, created by quickalertbackend.cpp and quickcontainer.cpp; not
+# types for apps
+set_source_files_properties(QtQuickAlert.qml QtQuickContainer.qml
     PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 
 nativeextras_add_module(Dialogs
     SOURCES alert.h alert.cpp alertbackend_p.h quickalertbackend.cpp
         glassbox.h glassbox.cpp glassboxbackend_p.h quickglassboxbackend.cpp
-        hostedcontent_p.h hostedcontent.cpp
+        declared_p.h declared.cpp hostedcontent_p.h hostedcontent.cpp
+        quickcontainer_p.h quickcontainer.cpp
         ${platform_sources}
-    QML_FILES QtQuickAlert.qml QtQuickGlassBox.qml
+    QML_FILES QtQuickAlert.qml QtQuickContainer.qml
 )
 
 if(IOS)

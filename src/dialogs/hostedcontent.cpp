@@ -2,9 +2,35 @@
 #include "hostedcontent_p.h"
 
 #include <QGuiApplication>
+#include <QHash>
 #include <QSurfaceFormat>
 
 namespace NativeExtras {
+
+namespace {
+
+using ShownItems = QHash<QQuickItem *, QObject *>;
+Q_GLOBAL_STATIC(ShownItems, s_shownItems)
+
+} // namespace
+
+QObject *HostedItems::holderOf(QQuickItem *item)
+{
+    return s_shownItems->value(item);
+}
+
+void HostedItems::add(QQuickItem *item, QObject *holder)
+{
+    s_shownItems->insert(item, holder);
+}
+
+void HostedItems::remove(QQuickItem *item, QObject *holder)
+{
+    if (item && s_shownItems->value(item) == holder)
+        s_shownItems->remove(item);
+    else
+        s_shownItems->removeIf([holder](ShownItems::iterator it) { return it.value() == holder; });
+}
 
 HostedContent::HostedContent(QQuickItem *item, QQuickWindow *over, QObject *parent)
     : QObject(parent), m_item(item), m_over(over)

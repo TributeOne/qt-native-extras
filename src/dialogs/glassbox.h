@@ -42,7 +42,7 @@ class GlassBox : public QObject
     Q_OBJECT
     QML_ELEMENT
     // The item to show. Read at open(): a change while the box is open counts from the
-    // next opening. One item is in one box at a time.
+    // next opening. One item is in one container of the module at a time.
     Q_PROPERTY(QQuickItem *contentItem READ contentItem WRITE setContentItem NOTIFY
                        contentItemChanged FINAL)
     // The backend asked for. Automatic is Native. QtQuick: a pane of Qt Quick Controls in the
@@ -90,9 +90,9 @@ public:
 
     // Shows the box with contentItem in it and gives the item the keyboard focus (the native
     // box when it has appeared, a moment after open() returned). Does nothing while it is
-    // open; without an item, with an item that is in another box, without a window to show it
-    // over and where the backend has no box it warns and `opened` stays false. A box that is
-    // still on its way out after close() goes at once, without its closed().
+    // open; without an item, with an item that is in another container, without a window to
+    // show it over and where the backend has no box it warns and `opened` stays false. A box
+    // that is still on its way out after close() goes at once, without its closed().
     Q_INVOKABLE void open();
     // Closes it: dismissed(Closed) follows at once, closed() when the box has gone from the
     // screen.

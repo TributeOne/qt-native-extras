@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "glassbox.h"
 #include "glassboxbackend_p.h"
+#include "declared_p.h"
+#include "hostedcontent_p.h"
 
 #include <QCoreApplication>
-#include <QHash>
 #include <QQuickWindow>
 
 #include <utility>
 
 namespace NativeExtras {
-
-namespace {
-
-// the items that are in a box, open or on its way out: one item is in one box at a time
-using ShownItems = QHash<QQuickItem *, GlassBox *>;
-Q_GLOBAL_STATIC(ShownItems, s_shownItems)
-
-} // namespace
 
 GlassBox::GlassBox(QObject *parent) : QObject(parent) { }
 
@@ -76,13 +69,7 @@ void GlassBox::setColorScheme(Qt::ColorScheme scheme)
 
 QQuickItem *GlassBox::anchor() const
 {
-    // An ancestor may be in no window: a box declared in its own content, or in a popup
-    // that is closed, belongs to the window further up.
-    for (QObject *object = parent(); object; object = object->parent()) {
-        if (auto *item = qobject_cast<QQuickItem *>(object); item && item->window())
-            return item;
-    }
-    return nullptr;
+    return declaredAnchorOf(this);
 }
 
 void GlassBox::open()
@@ -96,8 +83,9 @@ void GlassBox::open()
         qWarning("GlassBox: no contentItem, not shown");
         return;
     }
-    if (const GlassBox *other = s_shownItems->value(item); other && other != this) {
-        qWarning("GlassBox: contentItem is in another box, not shown");
+    // in a box or in another container of the module
+    if (const QObject *other = HostedItems::holderOf(item); other && other != this) {
+        qWarning("GlassBox: contentItem is in another container, not shown");
         return;
     }
     // a box that is still on its way out goes at once: its item may be this one
@@ -119,6 +107,7 @@ void GlassBox::open()
     GlassBoxBackend::Request request;
     request.content = item;
     request.anchor = anchor();
+    request.owner = this;
     request.colorScheme = m_colorScheme;
     QPointer<GlassBox> self(this);
     GlassBoxBackend *shown = backend.get();
@@ -138,7 +127,7 @@ void GlassBox::open()
     };
     m_backendInUse = std::move(backend);
     m_shownItem = item;
-    s_shownItems->insert(item, this);
+    HostedItems::add(item, this);
     m_showing = true;
     m_closeAsked = false;
     const bool there = shown->show(request, std::move(listener));
@@ -201,10 +190,7 @@ void GlassBox::gone()
 // the item is in no box of this object any more
 void GlassBox::drop()
 {
-    if (m_shownItem && s_shownItems->value(m_shownItem) == this)
-        s_shownItems->remove(m_shownItem);
-    else
-        s_shownItems->removeIf([this](ShownItems::iterator it) { return it.value() == this; });
+    HostedItems::remove(m_shownItem, this);
     m_shownItem = nullptr;
 }
 

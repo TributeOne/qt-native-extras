@@ -70,6 +70,8 @@ private slots:
     void withoutNativeBox();
 
     // the Qt Quick backend
+    void quickWhereDeclared_data();
+    void quickWhereDeclared();
     void quickWithoutAWindow();
     void quickShowsTheItemInAPane();
     void quickHeightAtEveryOpening();
@@ -1026,7 +1028,7 @@ void GlassBoxTest::goneInsideShow()
     QCOMPARE(next->shows, 1);
 }
 
-// one item is in one box at a time, also while that box is on its way out
+// one item is in one container at a time, also while that one is on its way out
 void GlassBoxTest::secondBoxWithTheSameItem()
 {
     GlassBox other(find("home"));
@@ -1034,11 +1036,11 @@ void GlassBoxTest::secondBoxWithTheSameItem()
     const std::shared_ptr<Record> first = TestGlassBoxBackend::install(box());
     const std::shared_ptr<Record> second = TestGlassBoxBackend::install(&other);
     box()->open();
-    QTest::ignoreMessage(QtWarningMsg, "GlassBox: contentItem is in another box, not shown");
+    QTest::ignoreMessage(QtWarningMsg, "GlassBox: contentItem is in another container, not shown");
     other.open();
     QVERIFY(!other.isOpened());
     box()->close();
-    QTest::ignoreMessage(QtWarningMsg, "GlassBox: contentItem is in another box, not shown");
+    QTest::ignoreMessage(QtWarningMsg, "GlassBox: contentItem is in another container, not shown");
     other.open();
     QCOMPARE(second->shows, 0);
     first->go();
@@ -1046,7 +1048,7 @@ void GlassBoxTest::secondBoxWithTheSameItem()
     QVERIFY(other.isOpened());
     QCOMPARE(second->shows, 1);
     // and the first one is refused now
-    QTest::ignoreMessage(QtWarningMsg, "GlassBox: contentItem is in another box, not shown");
+    QTest::ignoreMessage(QtWarningMsg, "GlassBox: contentItem is in another container, not shown");
     box()->open();
     QVERIFY(!box()->isOpened());
 }
@@ -1132,6 +1134,87 @@ void GlassBoxTest::countsFromTheNextOpening()
     QVERIFY(pane()->isAncestorOf(other));
     QCOMPARE(pane()->height(), 50.0);
     QCOMPARE(form()->parentItem(), find("home"));
+}
+
+// A box declared in a Page of Qt Quick Controls is a child of the page's content item, which
+// Qt Quick Controls makes in C++ and which has no QML context; one declared in the content of
+// a popup that is closed has ancestors in no window. The pane is made by the box's own engine,
+// over the window further up.
+void GlassBoxTest::quickWhereDeclared_data()
+{
+    QTest::addColumn<QByteArray>("scene");
+    QTest::newRow("in a Page") << QByteArray(R"(
+import QtQuick
+import QtQuick.Controls
+import NativeExtras.Dialogs
+
+Page {
+    width: 300
+    height: 300
+
+    Item {
+        visible: false
+
+        Item {
+            id: content
+
+            objectName: "declaredContent"
+            implicitHeight: 50
+        }
+    }
+    GlassBox {
+        objectName: "declared"
+        contentItem: content
+    }
+}
+)");
+    QTest::newRow("in the content of a closed Popup") << QByteArray(R"(
+import QtQuick
+import QtQuick.Controls
+import NativeExtras.Dialogs
+
+Item {
+    width: 300
+    height: 300
+
+    Popup {
+        Item {
+            Item {
+                id: content
+
+                objectName: "declaredContent"
+                implicitHeight: 50
+            }
+            GlassBox {
+                objectName: "declared"
+                contentItem: content
+            }
+        }
+    }
+}
+)");
+}
+
+void GlassBoxTest::quickWhereDeclared()
+{
+    QFETCH(QByteArray, scene);
+    QQmlComponent component(m_view->engine());
+    component.setData(scene, QUrl(QStringLiteral("declared.qml")));
+    std::unique_ptr<QQuickItem> holder(qobject_cast<QQuickItem *>(component.create()));
+    QVERIFY2(holder, qPrintable(component.errorString()));
+    holder->setParentItem(m_root);
+    auto *declared = holder->findChild<GlassBox *>(QStringLiteral("declared"));
+    QVERIFY(declared);
+    QQuickItem *content = declared->contentItem();
+    QVERIFY(content);
+    declared->setBackend(GlassBox::QtQuick);
+    declared->open();
+    QVERIFY(declared->isOpened());
+    QVERIFY(pane());
+    QVERIFY(pane()->isAncestorOf(content));
+    QCOMPARE(content->size(), QSizeF(320, 50));
+    declared->close();
+    QTRY_VERIFY(!pane());
 }
 
 void GlassBoxTest::quickWithoutAWindow()

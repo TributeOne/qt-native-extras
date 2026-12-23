@@ -15,6 +15,15 @@
 
 namespace NativeExtras {
 
+// One item is in one container at a time, whatever the container: who shows which item,
+// from open() until the container has gone from the screen.
+namespace HostedItems {
+QObject *holderOf(QQuickItem *item);
+void add(QQuickItem *item, QObject *holder);
+// `item` may have been deleted meanwhile: then whatever `holder` holds
+void remove(QQuickItem *item, QObject *holder);
+} // namespace HostedItems
+
 // The item lies either in an item of the container, in the window the container is shown
 // over (moveInto), or in a transparent window of its own, which a native container takes as
 // a child window of one of its views (moveIntoWindow, showIn).
@@ -58,7 +67,7 @@ public:
     // there; not if the focus has gone elsewhere in the meantime
     void returnFocus();
 
-    // Native containers (hostedcontent_ios.mm; these two are not defined elsewhere).
+    // Native containers (hostedcontent_ios.mm; not defined elsewhere).
     // Makes the window a child window of the native view `hostView` and shows it; false if
     // the platform has no window for the view.
     bool showIn(WId hostView);

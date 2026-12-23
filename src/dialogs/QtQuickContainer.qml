@@ -4,24 +4,31 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-// A GlassBox of the Qt Quick backend (quickglassboxbackend.cpp creates one in the overlay of
-// the window the box belongs to): a dim over the window and, in its middle, a Pane of Qt
-// Quick Controls in the application's style, as wide as the native box. No glass: the pane
-// has the style's surface. The backend puts the app's item into `holder` and says how high
-// it asks to be. Nothing comes or goes with an animation.
+// A container of a Qt Quick backend (quickcontainer.cpp creates one in the overlay of the
+// window the container belongs to): a dim over the window and a Pane of Qt Quick Controls in
+// the application's style, in the window's middle as wide as the native glass box, or at
+// the window's lower edge as wide as the window. No glass: the pane has the style's
+// surface. The backend puts the app's item into `holder` and says how high it asks to be.
+// Nothing comes or goes with an animation.
 //
 // Not a Popup, which would bring the dim and the focus handling: a Popup has no signal for a
 // press beside it and closes by that press or not at all, while a GlassBox tells the press
 // and leaves the closing to the app (dismissOnOutsidePress: false). So the dim, the press
-// and keeping the focus in the box are done here.
+// and keeping the focus in the container are done here.
 Item {
     id: box
 
     // an item of the window to show the box over
     required property Item anchorItem
+    // how wide the pane is at most; 0: as wide as the window lets it be
     required property real boxWidth
     // what the pane keeps free of the window's sides
     required property real margin
+    // at the window's lower edge (a sheet) instead of in its middle
+    required property bool atBottom
+    // the objectNames of the pane and of the dim, for tests
+    required property string paneName
+    required property string dimName
     // what the content asks to be high
     property real contentHeight: 0
     readonly property Item holder: holderItem
@@ -78,7 +85,7 @@ Item {
         }
     }
     Rectangle {
-        objectName: "glassBoxDim" // for tests
+        objectName: box.dimName
         anchors.fill: parent
         color: "#33000000"
     }
@@ -93,10 +100,11 @@ Item {
     Pane {
         id: pane
 
-        objectName: "glassBoxContainer" // for tests
+        objectName: box.paneName
         x: Math.round((box.width - width) / 2)
-        y: Math.round((box.height - height) / 2)
-        width: Math.max(1, Math.min(box.boxWidth, box.width - 2 * box.margin))
+        y: box.atBottom ? box.height - height : Math.round((box.height - height) / 2)
+        width: Math.max(1, Math.min(box.boxWidth > 0 ? box.boxWidth : box.width,
+                                    box.width - 2 * box.margin))
         height: Math.max(1, Math.min(Math.ceil(box.contentHeight), box.height - 2 * box.margin))
         padding: 0
 

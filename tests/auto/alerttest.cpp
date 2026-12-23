@@ -36,6 +36,8 @@ private slots:
     void activeBackend_data();
     void activeBackend();
     void quickBackendButton();
+    void quickBackendWhereDeclared_data();
+    void quickBackendWhereDeclared();
     void quickBackendEscape_data();
     void quickBackendEscape();
     void quickBackendActionSheet();
@@ -255,6 +257,76 @@ void AlertTest::quickBackendButton()
     QCOMPARE(finished.at(0).at(0).toInt(), 1);
     QCOMPARE(clicked.size(), 1);
     QVERIFY(!alert()->isOpened());
+    QTRY_VERIFY(!dialogItem());
+}
+
+// An alert declared in a Page of Qt Quick Controls is a child of the page's content item,
+// which Qt Quick Controls makes in C++: it has no QML context. One declared in the content
+// of a popup that is closed has ancestors in no window. Both belong to the window further
+// up, and the Qt Quick backend's dialog is made by the alert's own engine.
+void AlertTest::quickBackendWhereDeclared_data()
+{
+    QTest::addColumn<QByteArray>("scene");
+    QTest::newRow("in a Page") << QByteArray(R"(
+import QtQuick
+import QtQuick.Controls
+import NativeExtras.Dialogs
+
+Page {
+    width: 300
+    height: 300
+
+    Alert {
+        objectName: "declared"
+        title: "Declared in a page"
+        AlertButton { text: "Fine" }
+    }
+}
+)");
+    QTest::newRow("in the content of a closed Popup") << QByteArray(R"(
+import QtQuick
+import QtQuick.Controls
+import NativeExtras.Dialogs
+
+Item {
+    width: 300
+    height: 300
+
+    Popup {
+        Item {
+            Alert {
+                objectName: "declared"
+                title: "Declared in a popup"
+                AlertButton { text: "Fine" }
+            }
+        }
+    }
+}
+)");
+}
+
+void AlertTest::quickBackendWhereDeclared()
+{
+    QFETCH(QByteArray, scene);
+    QQmlComponent component(m_view->engine());
+    component.setData(scene, QUrl(QStringLiteral("declared.qml")));
+    std::unique_ptr<QQuickItem> holder(qobject_cast<QQuickItem *>(component.create()));
+    QVERIFY2(holder, qPrintable(component.errorString()));
+    holder->setParentItem(m_root);
+    auto *declared = holder->findChild<Alert *>(QStringLiteral("declared"));
+    QVERIFY(declared);
+    declared->setBackend(Alert::QtQuick);
+    QSignalSpy finished(declared, &Alert::finished);
+    declared->open();
+    QVERIFY(declared->isOpened());
+    QTRY_VERIFY(dialogItem());
+    QQuickItem *fine = buttonInDialog("Fine");
+    QVERIFY(fine);
+    QTRY_VERIFY(fine->isEnabled() && fine->width() > 0);
+    QTest::mouseClick(m_view.get(), Qt::LeftButton, {},
+                      fine->mapToScene(fine->boundingRect().center()).toPoint());
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).toInt(), 0);
     QTRY_VERIFY(!dialogItem());
 }
 

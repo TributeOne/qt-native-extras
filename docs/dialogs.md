@@ -53,8 +53,11 @@ Button {
 - An alert has one Cancel button. A second one counts as Default. Escape (macOS, Qt Quick)
   and a tap beside an action sheet choose it. Without one, Escape closes a Qt Quick alert
   with -1.
-- The alert belongs to the item it is declared in (its first ancestor that is an item): it
-  is shown in that item's window, and an action sheet on an iPad points at that item.
+- The alert belongs to its first ancestor that is an item in a window: it is shown in that
+  item's window, and an action sheet on an iPad points at that item. Ancestors in no window
+  are passed over, so an alert may be declared in the content of a popup that is closed, and
+  in a `Page` of Qt Quick Controls: the Qt Quick backend makes its dialog with the alert's
+  own QML engine and context.
 - Forms, lists to choose from and anything with fields are not alerts: they stay with the
   app, which can show a form in a `GlassBox`.
 
@@ -162,7 +165,8 @@ Item {
   has the keys as soon as the box has them. When the box closes, the focus is back with
   the window below and the item that had it there, unless it went elsewhere meanwhile.
 - `open()` does nothing while the box is open. Without an item, with an item that is in
-  another box (one item is in one box at a time, also while that box fades out), without a
+  another container (one item is in one container at a time, also while that one is on its
+  way out), without a
   window to show it over and where the backend has no box, it warns and `opened` stays
   false: check `opened` after `open()` and show the app's own dialog otherwise.
 - `close()` and a press beside the box (with `dismissOnOutsidePress`) tell
@@ -178,7 +182,10 @@ Item {
 - A native box that closes takes with it what is presented over it. An `Alert` shown over
   a box ends then as one closed without a button: `finished(-1)`.
 - The box belongs to the window of its first ancestor that is an item in a window; it may
-  be declared in its own item, or in a popup that is closed.
+  be declared in its own item, in a popup that is closed, or in a `Page` of Qt Quick
+  Controls (whose content item, made in C++, is then its parent). The Qt Quick backend makes
+  its pane with the box's own QML engine and context, so the box itself has to come from
+  QML, or else its anchor.
 - A change of `contentItem`, `backend` or `colorScheme` while the box is open counts from
   the next opening.
 
@@ -260,5 +267,9 @@ its dim `glassBoxDim` (in the window's overlay).
   needs Qt Quick Controls at run time.
 - The backends of each type implement one private C++ interface (`alertbackend_p.h`,
   `glassboxbackend_p.h`); recording backends in `tests/auto` test the types without showing
-  anything.
+  anything. The Qt Quick backend of `GlassBox` is a pane that other containers can share
+  (`quickcontainer_p.h`, `QtQuickContainer.qml`).
+- The Qt Quick backends make their items with the QML engine and context of the `Alert` or
+  `GlassBox` itself, so such an object may be declared where its parent item has no QML
+  context (in a `Page` of Qt Quick Controls).
 - The module stands alone. An app that does not link it gets none of it.

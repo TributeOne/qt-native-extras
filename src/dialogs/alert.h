@@ -111,7 +111,7 @@ private:
     friend class TestAlertBackend; // tests/auto/testalertbackend.h; not part of the library
 
     void done(int index);
-    // the item the alert belongs to: its first ancestor that is an item
+    // the item the alert belongs to: its first ancestor that is an item in a window
     QQuickItem *anchor() const;
 
     QString m_title;
