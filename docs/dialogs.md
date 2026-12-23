@@ -186,6 +186,9 @@ Item {
   Controls (whose content item, made in C++, is then its parent). The Qt Quick backend makes
   its pane with the box's own QML engine and context, so the box itself has to come from
   QML, or else its anchor.
+- A box over another box (a box opened from a form that is itself in a box) gives the
+  keyboard focus back to the window of the box below when it closes, if that still shows
+  and is not on its way out itself; else to the app's window.
 - A change of `contentItem`, `backend` or `colorScheme` while the box is open counts from
   the next opening.
 

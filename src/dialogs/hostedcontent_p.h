@@ -35,14 +35,14 @@ void remove(QQuickItem *item, QObject *holder);
 // sibling it lay before, with its former place, size and bindings on them, and with the
 // `focus` it had. Anchors are not handled: an anchored item is not for a container. The
 // window goes after the item, when the call has returned to the event loop: this may run
-// inside an event of that window.
+// inside an event of that window. A window that goes with the keys gives them on first.
 class HostedContent : public QObject
 {
     Q_OBJECT
 
 public:
-    // `over`: the window the container is shown over; it has the keyboard focus again after
-    // returnFocus()
+    // `over`: the window the container is shown over (the app's, or the window of a
+    // container the app's object lies in)
     explicit HostedContent(QQuickItem *item, QQuickWindow *over, QObject *parent = nullptr);
     ~HostedContent() override;
 
@@ -63,8 +63,10 @@ public:
     QQuickWindow *moveIntoWindow(qreal width);
     // The keyboard focus to the item (and to its window, if it has one of its own) ...
     void takeFocus();
-    // ... and back to the window the container is shown over, and to the item that had it
-    // there; not if the focus has gone elsewhere in the meantime
+    // ... and back to where it was: to the window that had it (the window of a container
+    // below this one, say) if that still shows and is not on its way out itself, else to the
+    // app's window, and to the item that had it there. Not if the focus has gone elsewhere
+    // in the meantime. The container is on its way out from here on.
     void returnFocus();
 
     // Native containers (hostedcontent_ios.mm; not defined elsewhere).
@@ -83,9 +85,11 @@ private:
     void take();
     void fill();
     void settle();
+    QWindow *focusTarget() const;
 
     QPointer<QQuickItem> m_item;
     QPointer<QQuickWindow> m_over;
+    QPointer<QWindow> m_base; // the app's window under every container
     QPointer<QQuickItem> m_holder; // what the item lies in: an item of the container or of m_window
     QQuickWindow *m_window = nullptr;
     QWindow *m_host = nullptr; // the foreign window of a native container's view
@@ -94,6 +98,7 @@ private:
     QPointer<QQuickItem> m_formerParent;
     QPointer<QQuickItem> m_formerNext;
     QPointer<QQuickItem> m_formerFocusItem;
+    QPointer<QWindow> m_formerFocusWindow; // with a window of its own
     QPointF m_formerPosition;
     QSizeF m_formerSize;
     QPropertyBinding<qreal> m_formerBindings[4]; // x, y, width, height
@@ -101,6 +106,7 @@ private:
     bool m_formerImplicitHeight = false;
     bool m_formerFocus = false;
     bool m_taken = false;
+    bool m_leaving = false; // returnFocus() was called
     QPointF m_reported; // hostLaidOut(): the window's place Qt was told last
 };
 

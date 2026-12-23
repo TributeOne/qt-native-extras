@@ -4,6 +4,9 @@
 #include <QGuiApplication>
 #include <QHash>
 #include <QSurfaceFormat>
+#include <QTimer>
+
+#include <utility>
 
 namespace NativeExtras {
 
@@ -11,6 +14,37 @@ namespace {
 
 using ShownItems = QHash<QQuickItem *, QObject *>;
 Q_GLOBAL_STATIC(ShownItems, s_shownItems)
+
+// the contents that lie in a window of their own, by that window
+using HostedWindows = QHash<QWindow *, HostedContent *>;
+Q_GLOBAL_STATIC(HostedWindows, s_hostedWindows)
+
+// The window that was asked to take the keys last, until Qt says which window has them.
+// Qt hears of a new focus window when the call has returned to the event loop: two
+// containers that close in one handler would both judge by the window that had the keys
+// before either closed.
+Q_GLOBAL_STATIC(QPointer<QWindow>, s_askedFocus)
+
+QWindow *focusNow()
+{
+    return *s_askedFocus ? s_askedFocus->data() : QGuiApplication::focusWindow();
+}
+
+void giveFocusTo(QWindow *window)
+{
+    static bool following = false;
+    if (!std::exchange(following, true)) {
+        QObject::connect(qApp, &QGuiApplication::focusWindowChanged, qApp,
+                         [] { s_askedFocus->clear(); });
+    }
+    *s_askedFocus = window;
+    window->requestActivate();
+    // a window that is not given them after all is not waited for
+    QTimer::singleShot(200, window, [window] {
+        if (*s_askedFocus == window)
+            s_askedFocus->clear();
+    });
+}
 
 } // namespace
 
@@ -35,6 +69,14 @@ void HostedItems::remove(QQuickItem *item, QObject *holder)
 HostedContent::HostedContent(QQuickItem *item, QQuickWindow *over, QObject *parent)
     : QObject(parent), m_item(item), m_over(over)
 {
+    // the window of a container the app's object lies in is not the app's
+    m_base = over;
+    for (int depth = 0; depth < 16; ++depth) {
+        const HostedContent *below = s_hostedWindows->value(m_base);
+        if (!below)
+            break;
+        m_base = below->m_base;
+    }
     // after the item's own destructor: it has left its parent by then
     connect(item, &QObject::destroyed, this, &HostedContent::itemDestroyed);
 }
@@ -70,6 +112,15 @@ HostedContent::~HostedContent()
         }
     }
     if (m_window) {
+        // A window that goes with the keys gives them on first: hidden with them, no window
+        // would have them. (returnFocus() has done that, unless it found another window
+        // with the keys that has given them to this one since.)
+        m_leaving = true;
+        if (focusNow() == m_window) {
+            if (QWindow *target = focusTarget())
+                giveFocusTo(target);
+        }
+        s_hostedWindows->remove(m_window);
         m_window->hide();
         m_window->deleteLater();
     }
@@ -100,7 +151,11 @@ QQuickWindow *HostedContent::moveIntoWindow(qreal width)
 {
     if (!m_item || m_holder)
         return m_window;
+    // What has the keys now, the window of a container below this one or the app's: a
+    // window that shows may get them before takeFocus() is called
+    m_formerFocusWindow = focusNow();
     m_window = new QQuickWindow;
+    s_hostedWindows->insert(m_window, this);
     // for an app's tests, which look for the window among the application's
     m_window->setObjectName(QStringLiteral("nativeExtrasHostedContent"));
     QSurfaceFormat format = m_window->format();
@@ -185,7 +240,11 @@ void HostedContent::takeFocus()
     if (!m_item)
         return;
     if (m_window) {
-        m_window->requestActivate();
+        // what has them at this moment counts, unless this window has them already
+        QWindow *focus = focusNow();
+        if (focus && focus != m_window)
+            m_formerFocusWindow = focus;
+        giveFocusTo(m_window);
     } else if (m_over) {
         QQuickItem *focusItem = m_over->activeFocusItem();
         // not the window's own item, which has it when no item has, nor one that came along
@@ -197,14 +256,34 @@ void HostedContent::takeFocus()
     m_item->forceActiveFocus(Qt::PopupFocusReason);
 }
 
+// Where the keys go when this window gives them up: to the window that had them before,
+// through every window of a container that is on its way out or does not show any more,
+// and at last to the app's.
+QWindow *HostedContent::focusTarget() const
+{
+    QWindow *target = m_formerFocusWindow;
+    for (int depth = 0; depth < 16 && target; ++depth) {
+        const HostedContent *hosted = s_hostedWindows->value(target);
+        if (!hosted || (!hosted->m_leaving && target->isVisible()))
+            break;
+        target = hosted->m_formerFocusWindow;
+    }
+    if (target && target->isVisible() && target != m_window)
+        return target;
+    return m_base;
+}
+
 void HostedContent::returnFocus()
 {
+    m_leaving = true;
     if (m_window) {
         // Not from a window that got the focus in the meantime, a second box's say. From
         // none: a container that the system took away has taken the focus with it.
-        const QWindow *focus = QGuiApplication::focusWindow();
-        if (m_over && (!focus || focus == m_window))
-            m_over->requestActivate();
+        const QWindow *focus = focusNow();
+        if (!focus || focus == m_window) {
+            if (QWindow *target = focusTarget())
+                giveFocusTo(target);
+        }
     } else if (m_formerFocusItem && m_formerFocusItem->window() == m_over) {
         m_formerFocusItem->forceActiveFocus(Qt::PopupFocusReason);
     }

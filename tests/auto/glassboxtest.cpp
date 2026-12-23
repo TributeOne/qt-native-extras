@@ -105,6 +105,12 @@ private slots:
     void windowGivesTheItemBack();
     void windowFocusInAndBack();
     void windowKeepsTheFocusOfAnotherWindow();
+    void windowReturnsTheFocusToTheContainerBelow();
+    void windowReturnsTheFocusBelowAContainerThatWent();
+    void windowFocusWhenTheLowerContainerGoesFirst();
+    void windowFocusWhenBothCloseAtOnce();
+    void windowFocusBelowAContainersOwnWindow();
+    void windowGivesTheKeysOnWhenItGoes();
     void windowReturnsTheFocusNoWindowHas();
     void windowBringsNoFocusBack();
     void windowIsMarkedAsHosted();
@@ -119,6 +125,7 @@ private:
     QQuickItem *form() const { return find("form"); }
     QQuickItem *pane() const;
     QStringList *follow(GlassBox *box);
+    bool stack(struct Stacked *stacked, bool upperOverLower);
     void click(QQuickItem *item, QPointF at);
     // one frame of the view is through: what a polish or a frame would move has moved
     bool aFrame()
@@ -1471,6 +1478,152 @@ void GlassBoxTest::windowKeepsTheFocusOfAnotherWindow()
     QCoreApplication::processEvents();
     QVERIFY(aFrame());
     QCOMPARE(QGuiApplication::focusWindow(), &other);
+}
+
+// A container over a container (a picker opened from a form that is itself in a box, a box
+// over a sheet): when the upper one goes, the window of the lower one has the keys again,
+// not the app's window under both.
+void GlassBoxTest::windowReturnsTheFocusToTheContainerBelow()
+{
+    HostedContent lower(form(), m_view.get());
+    QQuickWindow *lowerWindow = lower.moveIntoWindow(320);
+    lowerWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(lowerWindow));
+    lower.takeFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), lowerWindow);
+    {
+        HostedContent upper(find("before"), m_view.get());
+        QQuickWindow *upperWindow = upper.moveIntoWindow(320);
+        upperWindow->show();
+        QVERIFY(QTest::qWaitForWindowExposed(upperWindow));
+        upper.takeFocus();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), upperWindow);
+        upper.returnFocus();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), lowerWindow);
+        QVERIFY(find("formField")->hasActiveFocus());
+    }
+    lower.returnFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), m_view.get());
+    QVERIFY(find("pageField")->hasActiveFocus());
+}
+
+// the lower container went while the upper one was open: the app's window has the keys
+void GlassBoxTest::windowReturnsTheFocusBelowAContainerThatWent()
+{
+    auto lower = std::make_unique<HostedContent>(form(), m_view.get());
+    QQuickWindow *lowerWindow = lower->moveIntoWindow(320);
+    lowerWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(lowerWindow));
+    lower->takeFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), lowerWindow);
+    HostedContent upper(find("before"), m_view.get());
+    QQuickWindow *upperWindow = upper.moveIntoWindow(320);
+    upperWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(upperWindow));
+    upper.takeFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), upperWindow);
+    // hidden at once, deleted when the call has returned to the event loop: both cases
+    QPointer<QQuickWindow> gone(lowerWindow);
+    lower.reset();
+    upper.returnFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), m_view.get());
+    QTRY_VERIFY(!gone);
+    upper.takeFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), upperWindow);
+    upper.returnFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), m_view.get());
+}
+
+// two containers, the upper one with the keys, shown in windows of their own
+struct Stacked
+{
+    std::unique_ptr<HostedContent> lower;
+    std::unique_ptr<HostedContent> upper;
+    QQuickWindow *lowerWindow = nullptr;
+    QQuickWindow *upperWindow = nullptr;
+};
+
+bool GlassBoxTest::stack(Stacked *stacked, bool upperOverLower)
+{
+    stacked->lower = std::make_unique<HostedContent>(form(), m_view.get());
+    stacked->lowerWindow = stacked->lower->moveIntoWindow(320);
+    stacked->lowerWindow->show();
+    if (!QTest::qWaitForWindowExposed(stacked->lowerWindow))
+        return false;
+    stacked->lower->takeFocus();
+    if (!QTest::qWaitFor([&] { return QGuiApplication::focusWindow() == stacked->lowerWindow; }))
+        return false;
+    // an object declared in the lower container's item is shown over that item's window
+    stacked->upper = std::make_unique<HostedContent>(
+            find("before"), upperOverLower ? stacked->lowerWindow : m_view.get());
+    stacked->upperWindow = stacked->upper->moveIntoWindow(320);
+    stacked->upperWindow->show();
+    if (!QTest::qWaitForWindowExposed(stacked->upperWindow))
+        return false;
+    stacked->upper->takeFocus();
+    return QTest::qWaitFor([&] { return QGuiApplication::focusWindow() == stacked->upperWindow; });
+}
+
+// The lower container closes while the upper one is open, and takes the upper one with it
+// (a sheet that is closed under a box): the keys end with the app's window, not with the
+// lower container's window, which is about to go.
+void GlassBoxTest::windowFocusWhenTheLowerContainerGoesFirst()
+{
+    Stacked stacked;
+    QVERIFY(stack(&stacked, false));
+    stacked.lower->returnFocus();
+    // the upper one has the keys: nothing moves yet
+    QCoreApplication::processEvents();
+    QCOMPARE(QGuiApplication::focusWindow(), stacked.upperWindow);
+    stacked.upper->returnFocus();
+    // while both are still there: not to the lower one's window on the way
+    QTRY_COMPARE(QGuiApplication::focusWindow(), m_view.get());
+    stacked.upper.reset();
+    stacked.lower.reset();
+    QVERIFY(aFrame());
+    QCOMPARE(QGuiApplication::focusWindow(), m_view.get());
+    QVERIFY(find("pageField")->hasActiveFocus());
+}
+
+// Both close in one handler, the upper one first: Qt says which window has the keys only
+// when the handler has returned, and the lower one must not judge by the old answer.
+void GlassBoxTest::windowFocusWhenBothCloseAtOnce()
+{
+    Stacked stacked;
+    QVERIFY(stack(&stacked, false));
+    stacked.upper->returnFocus();
+    stacked.lower->returnFocus();
+    // while both are still there, as they are while they go from the screen
+    QTRY_COMPARE(QGuiApplication::focusWindow(), m_view.get());
+    QVERIFY(aFrame());
+    QCOMPARE(QGuiApplication::focusWindow(), m_view.get());
+    stacked.upper.reset();
+    stacked.lower.reset();
+    QVERIFY(aFrame());
+    QCOMPARE(QGuiApplication::focusWindow(), m_view.get());
+}
+
+// the upper container belongs to the lower one's window, which has gone when it closes
+void GlassBoxTest::windowFocusBelowAContainersOwnWindow()
+{
+    Stacked stacked;
+    QVERIFY(stack(&stacked, true));
+    stacked.lower.reset();
+    stacked.upper->returnFocus();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), m_view.get());
+    QVERIFY(aFrame());
+    QCOMPARE(QGuiApplication::focusWindow(), m_view.get());
+}
+
+// a window that goes with the keys, without a word before, gives them on
+void GlassBoxTest::windowGivesTheKeysOnWhenItGoes()
+{
+    Stacked stacked;
+    QVERIFY(stack(&stacked, false));
+    stacked.upper.reset();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), stacked.lowerWindow);
+    stacked.lower.reset();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), m_view.get());
 }
 
 // a container that the system took away has taken the focus with it: no window has it
