@@ -25,6 +25,15 @@ class KeyboardBackend;
 // follows it), and only a docked keyboard has one (a floating or split keyboard on iPad does
 // not). Elsewhere it follows QInputMethod::keyboardRectangle without animation.
 //
+// The inset counts for the window that has the keyboard, and only where that is a window of
+// the app's own on the screen. A window in a native container (the content of
+// NativeExtras.Dialogs' GlassBox) is kept above the keyboard by the container: while a field
+// in it has the keyboard, `inset` is 0, so that the pages of the window behind stay where
+// they are, and `visible` is still true. The same holds while a view of the system has the
+// keyboard, the search field of a native AppShell say (whose keyboard is in
+// AppShell.bottomInset). When the keyboard stays and the focus goes from one to the other,
+// the inset follows, in both directions.
+//
 // `followsCursor` is Qt's own way: on iOS Qt moves the whole window up so that the text
 // cursor stays above the keyboard. It cannot be turned off through Qt; with
 // `followsCursor: false` the window stays where it is (and Qt's gesture that hides the

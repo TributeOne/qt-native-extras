@@ -79,6 +79,20 @@ qreal keyboardInset(const QRectF &endFrame, const QRectF &view, KeyboardMode mod
 
 // FlutterKeyboardInsetManager.mm:41-89 with startKeyBoardAnimation (:249-315) and
 // hideKeyboardImmediately (:317-329)
+qreal keyboardInsetOf(KeyboardOwner owner, const QRectF &endFrame, const QRectF &view,
+                      KeyboardMode mode)
+{
+    return owner == KeyboardOwner::OwnWindow ? keyboardInset(endFrame, view, mode) : 0;
+}
+
+std::optional<qreal> keyboardInsetAfterFocusChange(KeyboardOwner owner, const QRectF &endFrame,
+                                                   const QRectF &view, KeyboardMode mode)
+{
+    if (mode == KeyboardMode::Hidden || owner == KeyboardOwner::None)
+        return std::nullopt;
+    return keyboardInsetOf(owner, endFrame, view, mode);
+}
+
 KeyboardInsetAnimation::Action KeyboardInsetAnimation::change(qreal target, KeyboardMode mode,
                                                               double durationSeconds,
                                                               bool showing)

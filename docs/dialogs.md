@@ -1,14 +1,21 @@
-# Alerts (`NativeExtras.Dialogs`)
+# Alerts and the glass box (`NativeExtras.Dialogs`)
 
 `Alert` asks a question or tells something, with a few buttons, as a dialog or as an action
 sheet. It is shown by the system or by Qt Quick Controls in the app's style
 ([decision 0037](decisions/0037-alerts-of-our-own.md)).
 
+`GlassBox` shows an item of the app, a form say, in a box in the middle of the screen: of the
+system's glass on iOS 26 or later
+([decision 0047](decisions/0047-hosted-content-in-a-glass-box.md)). See
+[GlassBox](#glassbox) below.
+
+## Alert
+
 Status: new. The interface and the Qt Quick backend are covered by an automated test
 (`tests/auto/alerttest.cpp`). The system's alerts build and link; they have not been run by
 hand yet (`tests/manual/dialogs.md`).
 
-## Interface
+### Interface
 
 ```qml
 import NativeExtras.Dialogs
@@ -49,9 +56,9 @@ Button {
 - The alert belongs to the item it is declared in (its first ancestor that is an item): it
   is shown in that item's window, and an action sheet on an iPad points at that item.
 - Forms, lists to choose from and anything with fields are not alerts: they stay with the
-  app.
+  app, which can show a form in a `GlassBox`.
 
-## Backends
+### Backends
 
 | | iOS | macOS | Qt Quick (everywhere) |
 |---|---|---|---|
@@ -73,6 +80,185 @@ destroys anything.
 The backends implement one private C++ interface (`alertbackend_p.h`); a recording backend
 in `tests/auto` tests the alert without showing anything.
 
-- Frameworks: UIKit on iOS, AppKit on macOS. The Qt Quick backend imports QtQuick.Controls
-  and QtQuick.Layouts.
+## GlassBox
+
+A form has fields, a line for what went wrong, buttons that are off while something runs:
+no alert of a system holds that, and an app draws it itself. `GlassBox` gives such an item a
+container of the system: a box of the system's glass in the middle of the screen, over a
+dim, that the system moves with the keyboard. What is in the box stays the app's.
+
+Status: new. The interface, the Qt Quick backend and the hosting of the item are covered by
+an automated test (`tests/auto/glassboxtest.cpp`). The native box builds and links; it was
+run on an iPhone 15 Pro Max with iOS 27.2 with touches and text injected inside Qt (its
+geometry over repeated openings, the keyboard, the rectangles told to assistive
+technology). Not run: a finger, the system's keys, VoiceOver, rotation, an iPad, and the
+gallery's page on a device (`tests/manual/dialogs.md`).
+
+### Interface
+
+```qml
+import NativeExtras.Dialogs
+
+Item {
+    // the form's place while the box is closed: nothing in it shows
+    Item {
+        visible: false
+
+        Page {
+            id: form
+            background: null   // the box is the surface
+            // a title, fields, buttons
+        }
+    }
+
+    GlassBox {
+        id: box
+
+        contentItem: form
+        dismissOnOutsidePress: false
+        onOutsidePressed: if (!form.busy) box.close()
+    }
+}
+```
+
+| Member | |
+|---|---|
+| `contentItem` | The item to show. Read at `open()` |
+| `backend` | `GlassBox.Automatic` (default), `Native`, `QtQuick`. Automatic is Native |
+| `activeBackend` (read-only) | What the next `open()` uses: `QtQuick` if that is asked for, else `Native`, which shows a box only where `nativeAvailable` |
+| `nativeAvailable` (read-only) | Whether the system has the glass: iOS 26 or later |
+| `opened` (read-only) | From `open()` until `close()` or another dismissal |
+| `dismissOnOutsidePress` | `true` (default): a press beside the box closes it. `false`: the press is only told |
+| `colorScheme` | The look of the native glass, of Qt's `Qt.ColorScheme`: `Unknown` (default) is the system's appearance; `Light` and `Dark` are for an item that brings its own colors whatever the system's appearance is. Read at `open()` |
+| `open()` | Shows the box with the item in it and gives the item the keyboard focus |
+| `close()` | Closes it |
+| `outsidePressed()` | A press beside the box, on the dim; also VoiceOver's escape gesture |
+| `dismissed(reason)` | The box is no longer open, after `openedChanged`: `GlassBox.Closed` (by `close()`), `OutsidePress`, or `Withdrawn` |
+| `closed()` | The box has gone from the screen and the item is back |
+
+- While the box is open the item lies in the box and has the box's size. The box is 320
+  wide, the width of the system's alerts, whatever the item asks for (less only where the
+  window is narrower than 352), and the item is laid out in that width. The box is as high
+  as the item then asks to be (`implicitHeight`) and follows when that changes: a line that
+  appears under a field makes the box grow. It never gets more than its room: an item that
+  gets less height than it asks for has to scroll, so a form's content belongs in a
+  `Flickable`.
+- When the box has closed, the item is back where it was: at its former parent item (or at
+  none), before the same sibling, with its former place and size, with the bindings its
+  `x`, `y`, `width` and `height` had, and with the `focus` it had. If the sibling is gone
+  or lies elsewhere by then, the item is its parent's last; an item the app moved elsewhere
+  while the box was open stays where the app put it. The box does not change the item's
+  `visible`: an item that shows nowhere else stands in a hidden parent, as above. A Qt
+  Quick Controls item leaves out of its implicit height what does not show (a `Page`'s
+  header and footer): the box takes the height the item asks for once it shows.
+- Anchors are not handled. An item that is anchored, or that a layout or a positioner
+  places, is not for a box: its anchors point at items of another parent while it is in
+  the box (Qt Quick warns and ignores them), and its neighbours move up while it is away.
+  Put such an item into a plain `Item` and give that to the box.
+- `open()` gives the item the keyboard focus. In the native box it arrives when the box
+  has appeared, a moment after `open()` returned; until then the app's window has it. A
+  field that should have the keys says so by `focus: true` (the item should be a focus
+  scope, as a `Page` or a `FocusScope` is), or gets `forceActiveFocus()` at any time: it
+  has the keys as soon as the box has them. When the box closes, the focus is back with
+  the window below and the item that had it there, unless it went elsewhere meanwhile.
+- `open()` does nothing while the box is open. Without an item, with an item that is in
+  another box (one item is in one box at a time, also while that box fades out), without a
+  window to show it over and where the backend has no box, it warns and `opened` stays
+  false: check `opened` after `open()` and show the app's own dialog otherwise.
+- `close()` and a press beside the box (with `dismissOnOutsidePress`) tell
+  `dismissed(reason)` at once; `closed()` follows when the box has gone, a moment later.
+  An `open()` in between, or from a handler of `dismissed`, takes the closing box away at
+  once, without its `closed()`, and opens a new one. A `close()` from a handler of
+  `outsidePressed` is one dismissal, `Closed`.
+- Nothing else closes a box, with one exception: it cannot stay when its item or the
+  window it is shown over is deleted, or when the system dismisses what presented it. Then
+  it is told as `dismissed(GlassBox.Withdrawn)` and `closed()`. Deleting an open box takes
+  it away at once, gives the item back and tells nothing; a box may be deleted from any of
+  its handlers.
+- A native box that closes takes with it what is presented over it. An `Alert` shown over
+  a box ends then as one closed without a button: `finished(-1)`.
+- The box belongs to the window of its first ancestor that is an item in a window; it may
+  be declared in its own item, or in a popup that is closed.
+- A change of `contentItem`, `backend` or `colorScheme` while the box is open counts from
+  the next opening.
+
+### Backends
+
+| | iOS 26 or later | Qt Quick (everywhere, on request) |
+|---|---|---|
+| Shown as | a view controller presented over the full screen from the top of the window; a `UIVisualEffectView` with `UIGlassEffect`, corner radius 34 | a `Pane` of Qt Quick Controls in the window's overlay, in the app's style; no glass |
+| The item | in a transparent Qt Quick window of its own, a child window whose view lies over the glass | in the pane, in the same window |
+| Place | the middle of the room between the upper safe area and the keyboard, 16 from each; moved with the keyboard by UIKit (`keyboardLayoutGuide`) | the middle of the window, 16 from its edges; knows no keyboard |
+| Dim | black at 20 % | black at 20 % |
+| Comes and goes | as an alert: fades and settles from slightly larger in 250 ms, fades out in 200 ms | at once; `closed()` after one turn of the event loop |
+| `colorScheme` | the glass's look | ignored: the pane has the style's colors |
+| Press beside it | a tap on the dim, VoiceOver's escape | a press on the dim; nothing behind the box gets a press, a hover or a wheel |
+| Keys | the item's window has them | the focus stays in the pane: Tab does not walk to the items behind the dim |
+| Assistive technology | `accessibilityViewIsModal`; the item's elements are Qt's, with their true screen rectangles | Qt's, as the rest of the window |
+
+`Automatic` and `Native` show a box only where `nativeAvailable`. The Qt Quick backend
+exists for an app's tests, which run the same path on a desktop (the item moves, takes the
+box's size, comes back; the same signals in the same order), and for an app that wants one
+container everywhere. It imitates nothing: it has the style's surface, not the glass. It is
+not a `Popup`: a Popup has no signal for a press beside it and closes by that press or not
+at all.
+
+The native box needs one more window per open box: the Qt Quick window of the item, with a
+scene graph and a render thread of its own, made at `open()` and deleted after `closed()`.
+`Keyboard.inset` (NativeExtras.Shell) is 0 while a field in the box has the keyboard, so
+the pages behind stay where they are ([Keyboard](shell.md#keyboard)).
+
+The system's edit menu and loupe (NativeExtras.Text) take the view of the window the text
+lies in, so they need nothing for a box. They are part of the hand test.
+
+For an app's tests: the native box's window has the `objectName` `nativeExtrasHostedContent`
+(among `QGuiApplication::allWindows()`), the Qt Quick backend's pane `glassBoxContainer` and
+its dim `glassBoxDim` (in the window's overlay).
+
+### Limits
+
+- In the native box the item lies in another window. What it took from the window it came
+  from, or from its parents there, does not come along: the font, palette and locale that
+  Qt Quick Controls pass from parent to child (an `ApplicationWindow`'s among them), a
+  style's attached properties set on the window or on a parent, `Window.window`,
+  `ApplicationWindow.window`, `Overlay.overlay`. Set on the item itself what it needs, or
+  bind it from an object of the app. In the Qt Quick backend the window is the same and
+  only the parents differ.
+- An explicit width or height that equals the one the item asks for cannot be told from
+  none and comes back as none: the item follows its implicit size afterwards.
+- iPhone is the target. On an iPad the box is the same 320 wide box in the middle; a
+  floating or split keyboard does not move it (the keyboard layout guide follows a docked
+  keyboard only). Not run on an iPad.
+- Rotation: Auto Layout puts the box into the middle of the new room, and Qt's window
+  follows its view. In landscape with the keyboard up the room is low (it has a floor of
+  44, for which its upper edge gives way), and most forms scroll. Not run on a device.
+- The item is laid out before the box takes its height (layouts and positioners are
+  polished at once: on the iPhone the box's window got one size at a first opening). An
+  item whose height settles only later (an image that loads, a text that is set) makes
+  the box follow in steps.
+- While the system animates the box to a new height, Qt draws the item at the new size at
+  once: for the length of the animation the item's lower edge is cut or shows glass.
+- Text larger than the fixed width allows is the item's matter: at large system text sizes
+  a row of buttons may need to wrap.
+- When accessibility is switched on for the first time while a box is open, Qt's iOS
+  plugin logs about a dozen lines "Could not create a11y element for
+  QAccessibleInterface(0x0)" (quiaccessibilityelement.mm: an interface none of whose
+  ancestors has a window). Asking again, closing the box and opening it again logged
+  none, and the box's elements had the right rectangles. The cause was not followed into
+  Qt, and VoiceOver itself has not been run: that is part of the hand test.
+- UIKit puts a presentation off while a dismissal is under way, so a box opened while the
+  one before it fades out appears a moment later. If UIKit ever refuses a presentation
+  outright (it logs that itself), the box counts as open without showing: there is no
+  public sign of it at the time of the call.
+- The transition is not the system's own: UIKit has no public alert container for a view
+  of an app. Duration, scale and dim were set by eye against a `UIAlertController`.
+
+## The module
+
+- Frameworks: UIKit and QuartzCore on iOS, AppKit on macOS.
+- The Qt Quick backends import QtQuick.Controls; the alert's also QtQuick.Layouts. An app
+  needs Qt Quick Controls at run time.
+- The backends of each type implement one private C++ interface (`alertbackend_p.h`,
+  `glassboxbackend_p.h`); recording backends in `tests/auto` test the types without showing
+  anything.
 - The module stands alone. An app that does not link it gets none of it.

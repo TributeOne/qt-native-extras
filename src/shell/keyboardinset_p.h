@@ -59,6 +59,22 @@ KeyboardMode keyboardMode(KeyboardNotification notification, const QRectF &endFr
 // docked keyboard has one. Both rectangles in the same coordinates (points).
 qreal keyboardInset(const QRectF &endFrame, const QRectF &view, KeyboardMode mode);
 
+// Not from Flutter: whose keyboard it is (keyboard.h). None: nothing that takes text has
+// the focus. OwnWindow: a window of the app's own on the screen. HostedWindow: a window in a
+// native container, which keeps it above the keyboard. SystemView: a view of the system,
+// which the system keeps above it.
+enum class KeyboardOwner { None, OwnWindow, HostedWindow, SystemView };
+// The inset a keyboard is to its owner: keyboardInset() of the owner's window `view` for a
+// window of the app's own, 0 for every other owner.
+qreal keyboardInsetOf(KeyboardOwner owner, const QRectF &endFrame, const QRectF &view,
+                      KeyboardMode mode);
+// The focus went elsewhere while the keyboard stays, without a notification: the inset for
+// the new owner, by the same rule. Nothing while no keyboard is shown, and nothing while
+// nothing that takes text has the focus: the keyboard is about to go then, and its
+// notification moves the inset along with it.
+std::optional<qreal> keyboardInsetAfterFocusChange(KeyboardOwner owner, const QRectF &endFrame,
+                                                   const QRectF &view, KeyboardMode mode);
+
 // handleKeyboardNotification's decisions and the inset per frame
 // (handleKeyboardAnimationCallbackWithTargetTime). The platform animates a hidden view along
 // with the keyboard: if UIKit gives that animation as a spring, the inset is the spring's

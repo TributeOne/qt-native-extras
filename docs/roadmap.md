@@ -20,6 +20,7 @@ component wherever the platform has one users know
 | Media (audio session led by the app, system volume) | native, not yet run on a device | – | – | – | – |
 | Background (background time) | native, not yet run on a device | – | – | – | – |
 | Dialogs (alerts) | native, not yet run by hand | Qt Quick backend | native, not yet run by hand | Qt Quick backend | Qt Quick backend |
+| Dialogs (glass box) | native on iOS 26 and later, run on an iPhone with iOS 27.2 with injected touches, not yet run by hand | Qt Quick backend on request | Qt Quick backend on request | Qt Quick backend on request | Qt Quick backend on request |
 | Menus (popup menus) | Qt Quick backend | Qt Quick backend | native through Qt, not yet run by hand | Qt Quick backend | Qt Quick backend |
 
 "Qt Quick backend" means plain Qt Quick Controls, which is not yet tested on Linux or

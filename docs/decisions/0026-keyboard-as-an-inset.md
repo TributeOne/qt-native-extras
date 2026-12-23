@@ -1,6 +1,7 @@
 # 0026. The keyboard is an inset the app pads with; Qt's window scroll can be turned off
 
-Status: accepted (2026-12-12)
+Status: accepted (2026-12-12); amended by
+[0047](0047-hosted-content-in-a-glass-box.md) (for which window the inset counts)
 
 ## Context
 

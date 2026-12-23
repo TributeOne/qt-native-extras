@@ -1,18 +1,79 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Keyboard's inset: the port of Flutter's iOS keyboard following (keyboardinset.cpp) against
 // the reference tools/keyboard_ref.py, its decisions on successive notifications, and the
-// Keyboard singleton running the inset on the frame clock. The iOS backend (the
-// notifications, the hidden view's animation, Qt's window scroll) is checked on the
-// simulator and on a device. Runs offscreen.
+// Keyboard singleton running the inset on the frame clock, and whose keyboard is an inset:
+// the rule as a table, and the backend without a platform of its own under an input context
+// that stands in for a system's keyboard. The iOS backend (the notifications, the first
+// responder, the hidden view's animation, Qt's window scroll) is checked on the simulator
+// and on a device. Runs offscreen.
+
+// the input context is a plugin inside this program
+#define QT_STATICPLUGIN
+
 #include "frameclock.h"
 #include "keyboard.h"
+#include "keyboard_p.h"
 #include "keyboardinset_p.h"
 
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWindow>
+
+#include <QtPlugin>
+#include <qpa/qplatforminputcontext.h>
+#include <qpa/qplatforminputcontextplugin_p.h>
+#include <qpa/qwindowsysteminterface.h>
 
 Q_DECLARE_METATYPE(NativeExtras::KeyboardSpring)
+Q_DECLARE_METATYPE(NativeExtras::KeyboardOwner)
+Q_DECLARE_METATYPE(NativeExtras::KeyboardMode)
+
+namespace NativeExtras {
+
+// a keyboard the test shows and hides: its rectangle in the focus window's coordinates
+class InputContext : public QPlatformInputContext
+{
+public:
+    static inline InputContext *instance = nullptr;
+
+    InputContext() { instance = this; }
+    bool isValid() const override { return true; }
+    bool isInputPanelVisible() const override { return !m_rect.isEmpty(); }
+    QRectF keyboardRect() const override { return m_rect; }
+    void show(const QRectF &rect)
+    {
+        m_rect = rect;
+        emitKeyboardRectChanged();
+        emitInputPanelVisibleChanged();
+    }
+
+private:
+    QRectF m_rect;
+};
+
+} // namespace NativeExtras
+
+class InputContextPlugin : public QPlatformInputContextPlugin
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID QPlatformInputContextFactoryInterface_iid FILE "keyboardtest.json")
+public:
+    QPlatformInputContext *create(const QString &, const QStringList &) override
+    {
+        return new NativeExtras::InputContext;
+    }
+};
+
+Q_IMPORT_PLUGIN(InputContextPlugin)
+
+// the focus window as a platform plugin tells it; a failure ends the test that asks
+#define FOCUS(window) \
+    do { \
+        QWindowSystemInterface::handleFocusWindowChanged(window); \
+        QCoreApplication::processEvents(); \
+        QCOMPARE(QGuiApplication::focusWindow(), static_cast<QWindow *>(window)); \
+    } while (false)
 
 namespace NativeExtras {
 
@@ -37,6 +98,13 @@ private Q_SLOTS:
     void keyboardFollowsTheClock();
     void keyboardSampledAnimation();
     void followsCursorProperty();
+    void insetOfTheOwner_data();
+    void insetOfTheOwner();
+    void hostedWindow();
+    void insetOfTheFocusWindow();
+    void noInsetOfAHostedWindow();
+    void focusGoesWhileTheKeyboardStays();
+    void noInsetWithoutAFocusWindow();
 };
 
 void KeyboardTest::springMatchesReference_data()
@@ -244,7 +312,175 @@ void KeyboardTest::followsCursorProperty()
     QCOMPARE(spy.size(), 2);
 }
 
+// Whose keyboard it is decides the inset: at a notification, and when the focus goes
+// elsewhere while the keyboard stays. A keyboard 336 high under a window 844 high.
+void KeyboardTest::insetOfTheOwner_data()
+{
+    QTest::addColumn<KeyboardOwner>("owner");
+    QTest::addColumn<KeyboardMode>("mode");
+    QTest::addColumn<qreal>("atNotification");
+    // -1: nothing is done, the inset stays
+    QTest::addColumn<qreal>("afterFocusChange");
+
+    const auto docked = KeyboardMode::Docked;
+    const auto floating = KeyboardMode::Floating;
+    const auto hidden = KeyboardMode::Hidden;
+    QTest::newRow("own window") << KeyboardOwner::OwnWindow << docked << 336.0 << 336.0;
+    QTest::newRow("hosted window") << KeyboardOwner::HostedWindow << docked << 0.0 << 0.0;
+    QTest::newRow("system view") << KeyboardOwner::SystemView << docked << 0.0 << 0.0;
+    QTest::newRow("none") << KeyboardOwner::None << docked << 0.0 << -1.0;
+    QTest::newRow("own window, floating") << KeyboardOwner::OwnWindow << floating << 0.0 << 0.0;
+    QTest::newRow("hosted window, floating")
+            << KeyboardOwner::HostedWindow << floating << 0.0 << 0.0;
+    QTest::newRow("own window, no keyboard") << KeyboardOwner::OwnWindow << hidden << 0.0 << -1.0;
+    QTest::newRow("hosted window, no keyboard")
+            << KeyboardOwner::HostedWindow << hidden << 0.0 << -1.0;
+    QTest::newRow("system view, no keyboard")
+            << KeyboardOwner::SystemView << hidden << 0.0 << -1.0;
+    QTest::newRow("none, no keyboard") << KeyboardOwner::None << hidden << 0.0 << -1.0;
+}
+
+void KeyboardTest::insetOfTheOwner()
+{
+    QFETCH(KeyboardOwner, owner);
+    QFETCH(KeyboardMode, mode);
+    QFETCH(qreal, atNotification);
+    QFETCH(qreal, afterFocusChange);
+    const QRectF keyboard(0, 508, 390, 336);
+    const QRectF view(0, 0, 390, 844);
+    QCOMPARE(keyboardInsetOf(owner, keyboard, view, mode), atNotification);
+    const std::optional<qreal> after = keyboardInsetAfterFocusChange(owner, keyboard, view, mode);
+    QCOMPARE(after.value_or(-1), afterFocusChange);
+}
+
+// a window in a native container says so itself; a child of a foreign window alone is none
+void KeyboardTest::hostedWindow()
+{
+    QWindow window;
+    QWindow container;
+    container.setFlags(Qt::ForeignWindow);
+    QWindow embedded(&container);
+    QWindow hosted(&container);
+    hosted.setProperty("_nativeextras_hosted", true);
+    QVERIFY(!keyboardWindowIsHosted(nullptr));
+    QVERIFY(!keyboardWindowIsHosted(&window));
+    QVERIFY(!keyboardWindowIsHosted(&embedded));
+    QVERIFY(keyboardWindowIsHosted(&hosted));
+}
+
+// where the toolkit has no backend of its own (keyboard_stub.cpp)
+void KeyboardTest::insetOfTheFocusWindow()
+{
+    QVERIFY(InputContext::instance);
+    QWindow window;
+    window.resize(400, 500);
+    FOCUS(&window);
+    Keyboard keyboard;
+    QCOMPARE(keyboard.inset(), 0.0);
+
+    InputContext::instance->show(QRectF(0, 300, 400, 300));
+    QCOMPARE(keyboard.inset(), 200.0);
+    QVERIFY(keyboard.isVisible());
+
+    InputContext::instance->show(QRectF());
+    QCOMPARE(keyboard.inset(), 0.0);
+    QVERIFY(!keyboard.isVisible());
+    FOCUS(nullptr);
+}
+
+// The keyboard of a window in a native container is shown, but is no inset: the pages of
+// the window behind stay where they are.
+void KeyboardTest::noInsetOfAHostedWindow()
+{
+    QVERIFY(InputContext::instance);
+    QWindow hosted;
+    hosted.setProperty("_nativeextras_hosted", true);
+    hosted.resize(320, 400);
+    Keyboard keyboard;
+    QSignalSpy inset(&keyboard, &Keyboard::insetChanged);
+    QSignalSpy target(&keyboard, &Keyboard::targetInsetChanged);
+
+    FOCUS(&hosted);
+    InputContext::instance->show(QRectF(0, 300, 400, 300));
+    QVERIFY(keyboard.isVisible());
+    QCOMPARE(keyboard.inset(), 0.0);
+    InputContext::instance->show(QRectF());
+    QVERIFY(!keyboard.isVisible());
+    QCOMPARE(inset.size(), 0);
+    QCOMPARE(target.size(), 0);
+    FOCUS(nullptr);
+}
+
+// A page field has the keyboard, a box with a field opens over it and closes again, and no
+// keyboard notification comes in between: the inset goes and comes back with the focus.
+void KeyboardTest::focusGoesWhileTheKeyboardStays()
+{
+    QVERIFY(InputContext::instance);
+    QWindow window;
+    window.resize(400, 500);
+    QWindow hosted;
+    hosted.setProperty("_nativeextras_hosted", true);
+    hosted.resize(320, 400);
+    Keyboard keyboard;
+
+    FOCUS(&window);
+    InputContext::instance->show(QRectF(0, 300, 400, 300));
+    QCOMPARE(keyboard.inset(), 200.0);
+    FOCUS(&hosted);
+    QCOMPARE(keyboard.inset(), 0.0);
+    QVERIFY(keyboard.isVisible());
+    FOCUS(&window);
+    QCOMPARE(keyboard.inset(), 200.0);
+    QVERIFY(keyboard.isVisible());
+    // and once more
+    FOCUS(&hosted);
+    QCOMPARE(keyboard.inset(), 0.0);
+    FOCUS(&window);
+    QCOMPARE(keyboard.inset(), 200.0);
+
+    InputContext::instance->show(QRectF());
+    QCOMPARE(keyboard.inset(), 0.0);
+    // without a keyboard a focus change is nothing
+    FOCUS(&hosted);
+    FOCUS(&window);
+    QCOMPARE(keyboard.inset(), 0.0);
+    FOCUS(nullptr);
+}
+
+// what a view of the system is on iOS: a keyboard that no window of Qt's has
+void KeyboardTest::noInsetWithoutAFocusWindow()
+{
+    QVERIFY(InputContext::instance);
+    QWindow window;
+    window.resize(400, 500);
+    Keyboard keyboard;
+
+    FOCUS(&window);
+    InputContext::instance->show(QRectF(0, 300, 400, 300));
+    QCOMPARE(keyboard.inset(), 200.0);
+    // the focus goes to it while the keyboard stays, and comes back
+    FOCUS(nullptr);
+    QCOMPARE(keyboard.inset(), 0.0);
+    QVERIFY(keyboard.isVisible());
+    FOCUS(&window);
+    QCOMPARE(keyboard.inset(), 200.0);
+    // the keyboard comes up for it
+    InputContext::instance->show(QRectF());
+    FOCUS(nullptr);
+    InputContext::instance->show(QRectF(0, 300, 400, 300));
+    QVERIFY(keyboard.isVisible());
+    QCOMPARE(keyboard.inset(), 0.0);
+    InputContext::instance->show(QRectF());
+}
+
 } // namespace NativeExtras
 
-QTEST_MAIN(NativeExtras::KeyboardTest)
+int main(int argc, char *argv[])
+{
+    qputenv("QT_IM_MODULE", "keyboardtest");
+    QGuiApplication app(argc, argv);
+    NativeExtras::KeyboardTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
 #include "keyboardtest.moc"

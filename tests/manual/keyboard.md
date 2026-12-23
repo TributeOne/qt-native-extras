@@ -17,6 +17,11 @@ Qt's window scroll on (switch on, keyboard hidden first)
 - [ ] Tap the field on the keyboard: Qt moves the window up as before; the bar stays on the keyboard (the inset does not change by the move).
 - [ ] Switch it off while the keyboard is up: the window stays moved until the keyboard hides, and does not move again on the next tap.
 
+Whose keyboard it is (Glass box page and the Search tab)
+- [ ] Glass box page, "A field of the page" has the keyboard: the line under it says an inset of the keyboard's height. Open the box, type in its field, close it: inset 0 while the box's field has the keyboard, the keyboard's height again afterwards (`tests/manual/dialogs.md` has the steps).
+- [ ] Native shell, Search tab: the system's field has the keyboard. The results are padded by the shell's inset alone: the last row stands on the keyboard, neither covered by it nor lifted by twice its height.
+- [ ] From a field of a page straight to the Search tab's field and back: the same, without a row jumping.
+
 iPad
 - [ ] A floating keyboard: inset 0, the bar stays at the bottom.
 - [ ] A docked keyboard: as on the iPhone.

@@ -350,6 +350,25 @@ or a Done button. On iOS it is the faster way: the app stands still for half as 
 `focus = false` ([decision 0036](decisions/0036-keyboard-closes-first.md)). `PageNavigator` closes
 the keyboard the same way when it changes the page.
 
+The inset counts for the window that has the keyboard, and only where that is a window of
+the app's own on the screen
+([decision 0047](decisions/0047-hosted-content-in-a-glass-box.md)):
+
+- A window in a native container, as the item of `NativeExtras.Dialogs`' `GlassBox` has
+  one, is kept above the keyboard by the container. While a field in it has the keyboard,
+  `inset` is 0 and `visible` is true: the pages of the window behind stay where they are.
+- While a view of the system has the keyboard, the inset is 0 as well. The search field of
+  a native `AppShell` is such a view; its keyboard is part of `AppShell.bottomInset`.
+- When the keyboard stays and the focus goes from one to the other (a page field has the
+  keyboard, a box with a field opens over it and closes again), the inset follows in both
+  directions, along the keyboard's last duration.
+
+On iOS whose keyboard it is is asked of UIKit's first responder, at every keyboard
+notification and at every change of Qt's focus window. Elsewhere it is Qt's focus window. A
+window in a native container says that it is one, with the dynamic property
+`_nativeextras_hosted`; a child of a foreign window alone is none, since an app's main Qt
+window may lie in a native UI.
+
 On iOS the inset is a port of the Flutter engine's keyboard handling: a hidden view is
 animated inside the keyboard notification, where UIKit gives it the keyboard's curve, and
 the spring of that animation is evaluated at each frame of the frame clock, one display

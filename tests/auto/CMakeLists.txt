@@ -2,7 +2,8 @@
 # The automated tests: the host app of the comparison tests, and the Qt Test programs of
 # the media session, the audio session, the background task, the scroller's presses, its
 # trackpad scrolling, its edges under a ListView's own fixups and its end in mid-work, the
-# frame clock, the render thread's class, the keyboard's inset and the system's text size.
+# frame clock, the render thread's class, the keyboard's inset, alerts, the glass box and the
+# system's text size.
 # The host's test code (physicstest.cpp, routetest.cpp) is compiled into this app only; it
 # reaches into the modules' classes as a friend.
 if(ANDROID)
@@ -222,6 +223,13 @@ if(NOT IOS AND NOT ANDROID)
         Qt6::Test Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
     add_test(NAME alert COMMAND NativeExtrasAlertTest -platform offscreen)
 
+    # GlassBox against a recording backend, its Qt Quick backend in a window, and the hosting
+    # of an item in a window of its own; runs on the offscreen platform.
+    qt_add_executable(NativeExtrasGlassBoxTest glassboxtest.cpp testglassboxbackend.h)
+    target_link_libraries(NativeExtrasGlassBoxTest PRIVATE
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick Qt6::QuickControls2 NativeExtras::Dialogs)
+    add_test(NAME glassbox COMMAND NativeExtrasGlassBoxTest -platform offscreen)
+
     # PopupMenu with a Menu of Qt Quick Controls, against a recording backend of the system's
     # menu, and through Qt's own native menus into recording ones of Qt's platform interface
     # (testplatformmenus.h, private API of Qt Gui); runs on the offscreen platform.
@@ -314,11 +322,12 @@ if(NOT IOS AND NOT ANDROID)
         PROPERTIES ENVIRONMENT "QSG_RENDER_LOOP=threaded;RENDERTHREAD_ENABLE_FIRST=1")
 
     # Keyboard's inset: the port of Flutter's iOS keyboard following against
-    # tools/keyboard_ref.py, and the singleton on the frame clock; runs on the offscreen
+    # tools/keyboard_ref.py, the singleton on the frame clock, and whose keyboard is an inset,
+    # with an input context that stands in for a system's keyboard; runs on the offscreen
     # platform.
     qt_add_executable(NativeExtrasKeyboardTest keyboardtest.cpp)
     target_link_libraries(NativeExtrasKeyboardTest PRIVATE
-        Qt6::Test Qt6::Quick NativeExtras::Shell NativeExtras::Core)
+        Qt6::Test Qt6::GuiPrivate Qt6::Quick NativeExtras::Shell NativeExtras::Core)
     add_test(NAME keyboard COMMAND NativeExtrasKeyboardTest -platform offscreen)
 
     # TextScale: the table of the system's text sizes against the Flutter engine's numbers,

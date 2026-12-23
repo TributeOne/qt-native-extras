@@ -13,6 +13,11 @@
 
 namespace NativeExtras {
 
+bool keyboardWindowIsHosted(const QWindow *window)
+{
+    return window && window->property("_nativeextras_hosted").toBool();
+}
+
 Keyboard::Keyboard(QObject *parent)
     : QObject(parent)
 {

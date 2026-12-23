@@ -52,10 +52,13 @@ before changing it.
 | [0044](0044-system-text-size-as-a-factor.md) | The system's text size is a factor in `NativeExtras.Text` |
 | [0045](0045-frame-time-from-the-display-link.md) | The frame clock takes its time from Qt's display link on iOS |
 | [0046](0046-interactive-render-thread.md) | Qt Quick's render thread in the main thread's scheduling class on iOS and macOS |
+| [0047](0047-hosted-content-in-a-glass-box.md) | A form of the app stands in a native container: the glass box |
 
 ## Adding a record
 
 - One decision per file, named `NNNN-short-title.md` with the next free number.
 - Sections: Context (the situation and the options), Decision, Consequences.
 - A record is not rewritten when a decision changes. Add a new record and set the old
-  one's status to `superseded by NNNN`.
+  one's status to `superseded by NNNN`. Where a new record changes one point of an old one
+  that otherwise stands, add `amended by NNNN` to the old one's status line, with the
+  point.

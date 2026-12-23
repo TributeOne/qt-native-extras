@@ -71,6 +71,7 @@ Early. The APIs are not stable and nothing is packaged.
 | Android | Edge to edge with the shell's insets, Android's page transition, the system's back gesture with its preview, the media session, the comparison tests on a device. Run in an emulator with Android 16 only, not yet on a real device. See [docs/android.md](docs/android.md) |
 | Media session | iOS backend, passed its hand test (`tests/manual/media.md`) on iPhones with iOS 26.7 and iOS 27.2. Android backend, run in an emulator only. macOS backend, run on macOS 15 under the control of a script; its hand test has not been done yet. Automated test of the platform-independent part. No Linux or Windows backend yet |
 | Alerts, menus | `Alert`: the system's alert on iOS and macOS, Qt Quick Controls elsewhere or on request. `PopupMenu`: the system's menu on macOS through Qt and on iOS 17.4 or later as a UIMenu of its own, Qt Quick Controls elsewhere or on request. Automated tests of the interface and of the Qt Quick backends, and of what the iOS menu is given and does with a choice; the iOS menu was opened and an entry chosen on an iPhone; the hand tests of the system's alerts and menus have not been done yet (`tests/manual/dialogs.md`, `tests/manual/menus.md`) |
+| Glass box | `GlassBox`: an item of the app, a form say, in a box of the system's glass in the middle of the screen, on iOS 26 or later; a pane of Qt Quick Controls on request. Automated tests of the interface, of the Qt Quick backend and of the hosting of the item. The native box was run on an iPhone 15 Pro Max with iOS 27.2 with touches and text injected inside Qt (geometry over repeated openings, the keyboard, the rectangles told to assistive technology); not yet under a finger, with VoiceOver, rotated or on an iPad, and its hand test has not been done (`tests/manual/dialogs.md`) |
 | Edit menu and loupe over Qt's text | `TextEditMenu`: the system's edit menu on iOS. `TextLoupe`: the system's loupe on iOS 17 or later; whether it shows Qt's content cleanly is still to be seen on a device. Automated tests of the interfaces against recording backends; not yet run on a device (`tests/manual/text.md`) |
 | System text size | `TextScale`: iOS reads the system's text size (Dynamic Type) and follows it while the app runs, with the Flutter engine's factors; 1.0 elsewhere. Automated test of the table against Flutter's numbers and of the change signals on the desktop; not yet run on a device (`tests/manual/text.md`) |
 | Audio session led by the app, system volume, background time | iOS only. Build and link; not run on a device from this repo yet. Setting the volume has no documented interface on iOS ([docs/media.md](docs/media.md#setting-the-systems-volume-systemvolume)) |
@@ -96,7 +97,7 @@ trademark of The Qt Company; Flutter is a trademark of Google LLC.
 | `NativeExtras.Media` | `NativeExtras::Media` | `MediaSession`: what the app's own player plays, shown in the system's media controls (lock screen, Control Center, headphone buttons), with the system's commands, interruptions and the audio session coming back as signals. It never plays audio. Backends: iOS, Android and macOS; elsewhere it does nothing. `AudioSession` (C++, iOS): the audio session led by the app, with the system's answer to an activation, and the output volume. `SystemVolume` (C++, iOS): sets the system's volume, without a documented interface of iOS. See [docs/media.md](docs/media.md) |
 
 | `NativeExtras.Background` | `NativeExtras::Background` | `BackgroundTask`: time to finish something after the app left the foreground. Backend: iOS; elsewhere a task is granted and never expires. See [docs/background.md](docs/background.md) |
-| `NativeExtras.Dialogs` | `NativeExtras::Dialogs` | `Alert` with `AlertButton`: a question or a notice with a few buttons, also as an action sheet. Backends: the system's alert on iOS and macOS, Qt Quick Controls in the app's style everywhere; switchable while the app runs. See [docs/dialogs.md](docs/dialogs.md) |
+| `NativeExtras.Dialogs` | `NativeExtras::Dialogs` | `Alert` with `AlertButton`: a question or a notice with a few buttons, also as an action sheet. Backends: the system's alert on iOS and macOS, Qt Quick Controls in the app's style everywhere; switchable while the app runs. `GlassBox`: shows an item of the app in a box in the middle of the screen, of the system's glass on iOS 26 or later, moved with the keyboard by the system; a pane of Qt Quick Controls on request. See [docs/dialogs.md](docs/dialogs.md) |
 | `NativeExtras.Menus` | `NativeExtras::Menus` | `PopupMenu`: opens a `Menu` of Qt Quick Controls as the system's menu (macOS; iOS 17.4 or later) or as itself; switchable while the app runs. See [docs/menus.md](docs/menus.md) |
 | `NativeExtras.Text` | `NativeExtras::Text` | `TextEditMenu`: the system's edit menu (Cut, Copy, Paste, Select All, Look Up, Share, the app's own) over a text selection that the app draws itself in Qt Quick. `TextLoupe`: the system's loupe over that text while a handle is dragged. iOS only, elsewhere `supported` is false and the app shows its own. `TextScale`: the text size chosen in the system's settings as a factor (Dynamic Type on iOS, 1.0 elsewhere). See [docs/text.md](docs/text.md) |
 
@@ -303,7 +304,7 @@ cmake --build build-macos
 
 python3 tools/compare_physics.py    # scroll physics vs. the Flutter reference
 python3 tools/compare_route.py      # page transitions and back swipe vs. the reference
-ctest --test-dir build-macos        # media session, audio session, background task, scroller presses, trackpad, edges, alerts, menus
+ctest --test-dir build-macos        # media session, audio session, background task, scroller presses, trackpad, edges, alerts, the glass box, menus
 python3 tools/flutter_ref.py selftest
 ```
 
@@ -484,10 +485,10 @@ adb shell am force-stop org.qtproject.example.NativeExtrasGallery
 |---|---|
 | `src/core`, `src/physics`, `src/navigation`, `src/shell`, `src/media`, `src/background`, `src/dialogs`, `src/menus` | The modules |
 | `tests/auto` | Test host app with the comparison tests, the media session's test and the scroller's press and trackpad tests |
-| `tests/manual` | Hand tests on a device (the shell's native backend, the media session, the keyboard, alerts, menus) |
+| `tests/manual` | Hand tests on a device (the shell's native backend, the media session, the keyboard, alerts, the glass box, menus) |
 | `tools` | Python reference of the Flutter behavior, the compare scripts, and the generators of the gallery's test tones and cover images |
 | `examples/gallery` | The gallery app: one page per feature, the shell's host and example |
-| `docs` | `shell.md`: the app shell, its backends and their constraints. `media.md`: the media session. `dialogs.md`, `menus.md`: alerts and menus. `flutter-reference.md`: the Flutter behavior the ports follow. `decisions/`: why things are the way they are |
+| `docs` | `shell.md`: the app shell, its backends and their constraints. `media.md`: the media session. `dialogs.md`, `menus.md`: alerts, the glass box and menus. `flutter-reference.md`: the Flutter behavior the ports follow. `decisions/`: why things are the way they are |
 
 ## License
 
