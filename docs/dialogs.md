@@ -487,8 +487,23 @@ happens. Both containers get it.
   the height and the keyboard's edge are there is not known.
 - UIKit says nothing when it refuses a presentation. A sheet that has not come up a second
   after `open()` (seen in no run) is given up and told as `Withdrawn`.
-- While the system animates a sheet to a new height, or between floating and full, Qt
-  draws the item at the new size at once.
+- While the system animates a sheet to a new height (rows that come or go, the change
+  between floating and full, the keyboard, the spring back after a drag upward beyond the
+  sheet's height), the item has the new height at once and the shown sheet gets there
+  over the length of the system's spring, about 0.4 s. Until then a sheet that gets lower
+  shows a band of bare sheet below the item; a sheet that gets higher cuts the item at
+  its shown lower edge (the system's own clipping, round corners included); and what the
+  item anchors to its own lower edge jumps to its last place and waits there. Measured
+  for a footer 40 points above the lower edge on an iPhone 15 Pro Max, its largest
+  distance from its place on the shown sheet: 49 points after such a drag, 77 when rows
+  were removed, 191 when rows were added, 397 from floating to full, 533 back. What hangs
+  from the item's top stays where it is through all of them, within a point. So build a
+  sheet's item from the top down, and keep buttons below the content in the flow instead
+  of anchoring them to the lower edge
+  ([decision 0048](decisions/0048-a-sheet-of-the-system-for-an-item-of-the-app.md)).
+- Under a finger that drags a sheet very slowly upward beyond its height, the item moves
+  in whole points while the sheet's edge moves in pixels: against the edge it steps by up
+  to a point (measured; the same decision).
 - The item's `scale` and `transformOrigin` are the sheet's while it is open and come back
   afterwards.
 

@@ -87,8 +87,62 @@ comes and goes are the system's: the sheet's controller view is clear and adds n
   the system's spring is through. For what UIKit does not tell there is a watch, only while
   a sheet is open: four times a second it compares where the sheet lies with where it lay,
   and aligns when the sheet rests elsewhere than the stage was aligned for. Nothing is
-  written unless the mapping moved. The detent delegate is not used (finding 3). During a
-  drag nothing needs to follow: stage and Qt's view move with the sheet.
+  written unless the mapping moved. The detent delegate is not used (finding 3). While a
+  finger drags the sheet down nothing needs to follow: stage and Qt's view move with the
+  sheet. A drag upward beyond its height is no move: the system makes the sheet higher,
+  and each step is a layout that aligns.
+- **Never animated.** The system lays the sheet out inside its own animations (the spring
+  after a finger let go of the rubber band, a sheet that grows, floating to full, the
+  keyboard), and what is written to a view there is animated along. The stage and Qt's view
+  are written without an animation all the same (`performWithoutAnimation`): Qt draws for
+  its view's size at once, and a view animated from one size to another showed that picture
+  stretched or squeezed for the length of the motion (rows that jumped down at the lift of
+  a sheet dragged beyond its height, 37 frames long; squeezed content while a sheet grew,
+  53 frames); and the stage's scale, its place and the view's place, each animated on its
+  own, were up to 26 points off the sheet between floating and full. The view's upper left
+  corner stands at the sheet's own whatever the sheet's place, less than a point off, so
+  it needs no animation to go with the sheet: the system moves and scales the view with
+  the sheet it lies in. The rectangle is one function, `contentFrame()` in
+  `sheetmotion_p.h`, tested for the measured places (`tests/auto/sheetmotiontest.cpp`).
+  Measured after, per frame at 120 Hz: the view's upper and left edge within 0.9 points of
+  the sheet's through every motion; the view shown at a size its picture was not drawn for
+  in single frames only (four in an overdrag and its lift, one as the keyboard comes),
+  where a layout of the system wrote a size between two of ours.
+- **The lower edge is the price.** While the system animates the sheet's height, the view
+  has the height of the end from the first frame on, and the shown sheet gets there over
+  the length of the spring. A sheet that gets lower shows bare sheet below the view until
+  then; a sheet that gets higher has the view reach beyond its shown lower edge, where the
+  system's own clipping view cuts it, round corners included; and an item anchored to the
+  view's lower edge stands at the end's place at once, so it jumps against the shown
+  edge. Measured with a footer 40 points above the lower edge, its largest distance from
+  its place: 49 points at the lift after an overdrag, 77 when rows are removed, 191 when
+  rows are added, 397 from floating to full, 533 from full to floating. Following the
+  shown sheet frame by frame (a display link that writes the view from the presentation
+  layer) was built and measured against it: 34, 27, 64, 146 and 171 points, about three
+  times nearer and not exact, because Qt does not draw a new size in every frame at
+  120 Hz (68 frames drawn in the 108 of the lift's spring) and the view lagged one to two
+  frames behind the sheet. Not taken: a resize per frame for a result that still jumps.
+  A sheet's content hangs from the top, where nothing moves; that is a limit of `Sheet`
+  (`docs/dialogs.md`).
+- **Whole points under a slow finger.** The system moves a sheet in pixels, Qt's window
+  lies on whole points. While a finger drags a sheet slowly upward beyond its height (60
+  points of finger in 3 s), the sheet's edge went a third of a point a frame at most and
+  the view a whole point at every third step: seen from the sheet the content stands 0,
+  a third and two thirds of a point above the edge in turn, a sawtooth of up to a point.
+  A stage that carried the part of a point would remove it and would no longer be where
+  the window is: everything Qt maps to the screen (the rectangles told to assistive
+  technology, 0.5 points exact today) would be off by that part. Not built.
+- **The keyboard and the sheet's layout in one frame.** The alignment after a keyboard
+  notification waits one turn of the main queue, until the system has laid the sheet out
+  for the keyboard. Per frame, three times up and three times down: the sheet's place,
+  the view's rectangle, Qt's window and the keyboard's edge change in the same frame of
+  the display; no frame shows a view cut to the keyboard on a sheet that is still low,
+  none a view as high as the lifted sheet. As the keyboard comes the view rides up with
+  the sheet (the sheet's views carry the system's animations, the stage and Qt's view
+  none); as it goes the system puts the sheet down at once, behind the keyboard.
+- **A box or an alert over the sheet** does not move it: the system pushes a sheet back
+  under another sheet only. Recorded for both, over a floating and a full sheet, coming
+  and going: the sheet stays where it is in every frame.
 - **The keyboard's edge** is taken from the keyboard's notifications, not from a layout
   guide (finding 4). They are followed from the time an app makes its first `Sheet`: UIKit
   has no call that tells where the keyboard is, and a sheet has to know when it comes up.

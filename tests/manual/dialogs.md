@@ -123,6 +123,10 @@ The keyboard
 
 Content that changes
 - [ ] "Add rows while open" in the short list: the sheet grows with each row, floating, and becomes full when they no longer fit; "Remove rows": back.
+- [ ] Watch the title and the first rows while rows are added and removed, also on the step between floating and full: they keep their place on the sheet and their shape, nothing is stretched or squeezed on the way. The new rows are there at once and the sheet's lower edge uncovers them as it grows; when rows are removed, bare sheet shows below the last row until the edge has come up (a limit, `docs/dialogs.md`).
+- [ ] Drag the short list upward beyond its height (the sheet gives a little and gets higher) and let go: the rows stay on the sheet while the edge springs back, without a jump down at the lift. Three times, also with the long list and with the form.
+- [ ] The same on the form with the keyboard up.
+- [ ] An item at the lower edge: the gallery's sheets have none, all of them hang from the top. In an app's sheet with a footer anchored to its lower edge, the footer jumps to its last place at the lift and when rows come or go, while the edge follows (the same limit); a footer below the content in the flow does not.
 
 A box and an alert over the sheet
 - [ ] "Rename" in the form opens a glass box over the sheet; type, Cancel: the sheet's field has the keyboard again and takes what is typed.

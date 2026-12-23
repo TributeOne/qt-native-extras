@@ -9,8 +9,8 @@
 # the other modules.
 if(IOS)
     set(platform_sources alert_ios.mm glassbox_ios.mm hostedcontent_ios.mm presenter_ios_p.h
-        sheet_ios.mm accessiblecache_p.h accessiblecache_ios.mm keysaftercontainer_p.h
-        keysaftercontainer_ios.mm)
+        sheet_ios.mm sheetmotion_p.h accessiblecache_p.h accessiblecache_ios.mm
+        keysaftercontainer_p.h keysaftercontainer_ios.mm)
 elseif(APPLE)
     set(platform_sources alert_macos.mm glassbox_stub.cpp sheet_stub.cpp)
 else()

@@ -14,6 +14,7 @@
 #include "keysaftercontainer_p.h"
 #include "presenter_ios_p.h"
 #include "sheetbackend_p.h"
+#include "sheetmotion_p.h"
 
 #include <QPointer>
 #include <QQuickItem>
@@ -387,19 +388,22 @@ bool nearlyEqual(CGRect a, CGRect b)
 
     const CGAffineTransform toView = CGAffineTransformInvert(toWindow);
     UIView *stage = self.stage;
-    stage.transform = CGAffineTransformIdentity;
-    stage.bounds = bounds;
-    stage.center = CGPointApplyAffineTransform(
-            CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)), toView);
-    stage.transform = CGAffineTransformMake(toView.a, toView.b, toView.c, toView.d, 0, 0);
-
-    // Whole points, as Qt's window has them; never less high than the sheet gives, so that
-    // an item that just fits does not come to scroll
-    const CGFloat bottom = std::min(CGRectGetMaxY(sheet), keyboard);
-    const CGFloat left = std::round(CGRectGetMinX(sheet));
-    const CGFloat top = std::floor(CGRectGetMinY(sheet) + 0.01);
-    content.frame = CGRectMake(left, top, std::round(CGRectGetMaxX(sheet)) - left,
-                               std::max<CGFloat>(1, std::ceil(bottom - 0.01) - top));
+    const CGRect frame =
+            NativeExtras::SheetMotion::contentFrame(QRectF::fromCGRect(sheet), keyboard)
+                    .toCGRect();
+    // Never animated, also where the system lays the sheet out inside an animation of its
+    // own (sheetmotion_p.h): Qt's view's corner stands at the sheet's before and after, so
+    // it goes with the sheet as it is, and Qt's picture is not shown stretched to sizes on
+    // the way that it was not drawn for. The price is at the lower edge while the system
+    // animates the sheet's height: the view has the height of the end at once.
+    [UIView performWithoutAnimation:^{
+        stage.transform = CGAffineTransformIdentity;
+        stage.bounds = bounds;
+        stage.center = CGPointApplyAffineTransform(
+                CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)), toView);
+        stage.transform = CGAffineTransformMake(toView.a, toView.b, toView.c, toView.d, 0, 0);
+        content.frame = frame;
+    }];
     _shownSize = content.frame.size;
     if (self.onAligned)
         self.onAligned();

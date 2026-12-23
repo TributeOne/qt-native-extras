@@ -255,6 +255,14 @@ if(NOT IOS AND NOT ANDROID)
         add_test(NAME accessiblecache COMMAND NativeExtrasAccessibleCacheTest)
     endif()
 
+    # Where the native sheet puts Qt's view (src/dialogs/sheetmotion_p.h): the function its
+    # alignment calls; a header, the same on every platform.
+    qt_add_executable(NativeExtrasSheetMotionTest sheetmotiontest.cpp)
+    target_include_directories(NativeExtrasSheetMotionTest PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/dialogs)
+    target_link_libraries(NativeExtrasSheetMotionTest PRIVATE Qt6::Test)
+    add_test(NAME sheetmotion COMMAND NativeExtrasSheetMotionTest)
+
     # The rule for the system's first responder after a container has gone
     # (src/dialogs/keysaftercontainer_p.h): a header, the same on every platform.
     qt_add_executable(NativeExtrasKeysAfterContainerTest keysaftercontainertest.cpp)
